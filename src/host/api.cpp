@@ -39,6 +39,7 @@
 #include "packages.hpp"
 #include "pluginnet.hpp"
 #include "screen.hpp"
+#include "recording.hpp"
 #include "splitref.hpp"
 #include "localrecords.hpp"
 #include "json.hpp"
@@ -465,6 +466,8 @@ void SetTextAlign(ui::Widget* w, int align) {
 }
 void SetWidgetVisible(ui::Widget* w, bool visible) { w->visible = visible; }
 bool GetWidgetVisible(ui::Widget* w) { return w->visible; }
+void SetWidgetEnabled(ui::Widget* w, bool enabled) { w->enabled = enabled; }
+bool GetWidgetEnabled(ui::Widget* w) { return w->enabled; }
 void WinSetMovable(ui::Window* w, bool movable) { ui::SetMovable(w, movable, plugins::CurrentId()); }
 bool WinGetMovable(ui::Window* w) { return w->movable; }
 bool WinGetHovered(ui::Window* w) { return ui::windows::Hovered(w); }
@@ -480,6 +483,8 @@ void SliderSet(ui::Widget* w, float v) {
     if (!w->dragging) w->value = v < 0 ? 0 : (v > 1 ? 1 : v);        // the user's drag wins
 }
 bool SliderDragging(ui::Widget* w) { return w->dragging; }
+float SliderStepGet(ui::Widget* w) { return w->step; }
+void SliderStepSet(ui::Widget* w, float v) { w->step = v < 0 ? 0 : (v > 1 ? 1 : v); }
 void DropdownAdd(ui::Widget* w, const std::string& s) { ui::AddOption(w, s); }
 void DropdownClear(ui::Widget* w) { ui::ClearOptions(w); }
 int DropdownGet(ui::Widget* w) { return w->selected; }
@@ -811,6 +816,7 @@ void RegisterCore() {
     Global("void Error(const string &in)", asFUNCTION(LogError));
     Global("uint LineCount()", asFUNCTION(LogLineCount));
     Global("string Line(uint)", asFUNCTION(LogLine));
+    Global("void OpenFile()", asFUNCTION(hostlog::OpenFile));
 
     e->SetDefaultNamespace("Host");
     Global("string Version()", asFUNCTION(HostVersion));
@@ -985,6 +991,10 @@ void RegisterUi() {
         Method(type, "void set_visible(bool) property", asFUNCTION(SetWidgetVisible));
         Method(type, "bool get_visible() property", asFUNCTION(GetWidgetVisible));
     }
+    for (const char* type : {"Button", "Slider", "Dropdown", "TextInput", "CheckBox"}) {
+        Method(type, "void set_enabled(bool) property", asFUNCTION(SetWidgetEnabled));
+        Method(type, "bool get_enabled() property", asFUNCTION(GetWidgetEnabled));
+    }
     Method("Text", "void set_size(float) property", asFUNCTION(SetTextSize));
     Method("Text", "float get_size() property", asFUNCTION(GetTextSize));
     Method("Text", "void SetWidth(float)", asFUNCTION(SetTextWidth));
@@ -1000,6 +1010,8 @@ void RegisterUi() {
     Method("Slider", "float get_value() property", asFUNCTION(SliderGet));
     Method("Slider", "void set_value(float) property", asFUNCTION(SliderSet));
     Method("Slider", "bool get_dragging() property", asFUNCTION(SliderDragging));
+    Method("Slider", "float get_step() property", asFUNCTION(SliderStepGet));
+    Method("Slider", "void set_step(float) property", asFUNCTION(SliderStepSet));
     Method("Dropdown", "void AddOption(const string &in)", asFUNCTION(DropdownAdd));
     Method("Dropdown", "void ClearOptions()", asFUNCTION(DropdownClear));
     Method("Dropdown", "int get_selected() property", asFUNCTION(DropdownGet));
@@ -1155,6 +1167,38 @@ bool HudSetPartColor(const std::string& key, const std::string& part, float r, f
 void HudResetPartColor(const std::string& key, const std::string& part) { hud::ResetPartColor(key, part); }
 
 bool RaceNextBounce(double& strength, double& x, double& y, double& z, double& nx, double& ny, double& nz, bool& ground);
+
+bool RecordingEnable(int width, int height, int fps, int megabits, int audioKbps, const std::string& directory,
+                     const std::string& format, int spillMinutes, const std::string& save, int maxFileMb, bool reencode,
+                     bool deleteOriginal, const std::string& codec, bool border,
+                     bool hardware, bool autoBitrate, bool rawOutput, const std::string& reencodeCodec,
+                     bool reencodeHardware) {
+    return recording::Enable(plugins::Current(), plugins::CurrentId(), width, height, fps, megabits, audioKbps, directory,
+                             format, spillMinutes, save, maxFileMb, reencode, deleteOriginal, codec, border, hardware,
+                             autoBitrate, rawOutput, reencodeCodec, reencodeHardware);
+}
+void RecordingDisable() { recording::RemoveOwner(plugins::Current()); }
+std::string RecordingState() { return recording::State(plugins::Current()); }
+std::string RecordingError() { return recording::Error(plugins::Current()); }
+std::string RecordingLastSaved() { return recording::LastSaved(plugins::Current()); }
+std::string RecordingDefaultFolder() { return recording::DefaultFolder(); }
+std::string RecordingResolveFolder(const std::string& directory) { return recording::ResolveFolder(directory); }
+bool RecordingGameSize(int& width, int& height) { return recording::GameSize(width, height); }
+void RegisterRecording() {
+    e->SetDefaultNamespace("Recording");
+    Global("bool Enable(int width, int height, int fps, int megabits, int audioKbps, const string &in directory, const string &in format, "
+           "int spillMinutes = 2, const string &in save = \"pb\", int maxFileMb = 0, bool reencode = false, "
+           "bool deleteOriginal = false, const string &in codec = \"h264\", bool border = true, "
+           "bool hardware = false, bool autoBitrate = false, bool rawOutput = false, "
+           "const string &in reencodeCodec = \"\", bool reencodeHardware = false)", asFUNCTION(RecordingEnable));
+    Global("void Disable()", asFUNCTION(RecordingDisable));
+    Global("string State()", asFUNCTION(RecordingState));
+    Global("string Error()", asFUNCTION(RecordingError));
+    Global("string LastSaved()", asFUNCTION(RecordingLastSaved));
+    Global("string DefaultFolder()", asFUNCTION(RecordingDefaultFolder));
+    Global("string ResolveFolder(const string &in directory)", asFUNCTION(RecordingResolveFolder));
+    Global("bool GameSize(int &out width, int &out height)", asFUNCTION(RecordingGameSize));
+}
 
 void RegisterRace() {
     e->SetDefaultNamespace("Race");
@@ -2876,6 +2920,7 @@ void Register(asIScriptEngine* engine) {
     RegisterRuns();
     RegisterSources();
     RegisterRace();
+    RegisterRecording();
     RegisterHud();
     RegisterEditor();
     RegisterPrefabs();

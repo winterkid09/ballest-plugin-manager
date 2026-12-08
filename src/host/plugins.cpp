@@ -27,6 +27,7 @@
 #include "leaderboard.hpp"
 #include "pluginnet.hpp"
 #include "screen.hpp"
+#include "recording.hpp"
 #include "steam.hpp"
 #include "tracks.hpp"
 #include "splitref.hpp"
@@ -187,6 +188,7 @@ void Stop(Plugin& p, const std::string& why) {
     p.status = why;
     hostlog::Write("error", p.id, why);
     const int index = static_cast<int>(&p - gPlugins.data());
+    recording::RemoveOwner(index);
     ui::HideOwner(index);
     game::RequestCursor(index, false);
     together::PluginStopped(index);     // a session its plugin no longer runs ends (its windows are gone)
@@ -514,6 +516,7 @@ void Release(size_t i) {
     replay::RemoveOwner(static_cast<int>(i));
     pluginnet::RemoveOwner(static_cast<int>(i));
     screen::RemoveOwner(static_cast<int>(i));
+    recording::RemoveOwner(static_cast<int>(i));
     steam::ForgetWebTicket(static_cast<int>(i));
     splitref::Clear(static_cast<int>(i));
 }

@@ -34,6 +34,7 @@
 #include "packages.hpp"
 #include "plugins.hpp"
 #include "race.hpp"
+#include "recording.hpp"
 #include "splitref.hpp"
 #include "localrecords.hpp"
 #include "runs.hpp"
@@ -92,6 +93,7 @@ void AfterFault() {
     const std::string where = "host +" + hostlog::Hex(gFaultAt - gHostStart);
     if (plugins::RecoverFromFault(where)) return;               // logged as that plugin's status
     gHostOff = true;
+    recording::Shutdown();
     hostlog::Error("the host crashed (" + where + "); plugins are off until the game restarts");
 }
 std::wstring gGameDir, gPluginsDir;
@@ -118,6 +120,7 @@ void HostFrame(float dt) {
     lobby::Frame();
     createpage::Frame();
     race::Frame();
+    recording::Frame();
     runs::Frame();                  // the player's own recent runs (after race: it reads the run)
     localrecords::Frame();          // the game's records cleared for a plugin, once their map is raced
     splitref::Frame();              // a plugin's split reference in the timer's delta box (after runs: the finish)

@@ -183,6 +183,7 @@ std::string ScreenJson() {
             firstItem = false;
             j += "{\"id\":\"" + Id(&it) + "\",\"kind\":\"" + KindName(it.kind) + "\",\"row\":" + std::to_string(it.row) +
                  ",\"side\":" + (it.inSidebar ? "true" : "false") + ",\"visible\":" + (it.visible ? "true" : "false") +
+                 ",\"enabled\":" + (it.enabled ? "true" : "false") +
                  ",\"text\":\"" + Escape(it.text) + "\",\"size\":" + Num(it.size) + ",\"width\":" + Num(it.width) +
                  ",\"height\":" + Num(it.height) + ",\"textWidth\":" + Num(it.textWidth) + ",\"justify\":" +
                  std::to_string(it.justify) + ",\"font\":\"" + Escape(it.font) + "\",\"fill\":" + (it.fill ? "true" : "false") +
@@ -298,7 +299,7 @@ void ApplyInput(const std::string& body) {
         return;
     }
     ui::Widget* it = FindWidget(id);
-    if (!it) return;
+    if (!it || !it->enabled) return;
     if (type == "click") it->clickPending = true;
     else if (type == "hover") it->hovered = value == "1";
     else if (type == "slider") {

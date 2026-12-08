@@ -100,6 +100,7 @@ struct Track {
     std::string key, name, author;
     std::string image;              // custom tracks: the .jpg beside the map file, if there is one
     double authorTime = 0;          // seconds, 0 if unknown
+    double goldTime = 0, silverTime = 0, bronzeTime = 0;   // the other medals' times (the goals group's ActiveMedalTimeMap, else its rows), 0 if unknown
     bool custom = false;
     std::string file;               // custom tracks: the map file the game loaded (its full path)
 };

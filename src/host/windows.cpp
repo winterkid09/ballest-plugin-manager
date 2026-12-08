@@ -563,6 +563,8 @@ void Build(Window& win) {
         item.outer = eng::MakeWeak(widget);
         if (!item.tooltip.empty()) w::SetToolTip(eng::Get(item.main), item.tooltip);
         item.normalVisibility = widget ? eng::Call(widget, "GetVisibility").ReturnAs<uint8_t>(0) : 0;
+        if (widget && !item.enabled) eng::Call(widget, "SetIsEnabled", uint8_t{0});
+        item.shownEnabled = item.enabled;
         item.shownVisible = true;
         if (!item.visible) {
             w::SetVisibility(widget, w::kCollapsed);
@@ -672,6 +674,19 @@ void Sync(Widget& item) {
         w::SetVisibility(eng::Get(item.outer), item.visible ? item.normalVisibility : w::kCollapsed);
         item.shownVisible = item.visible;
     }
+    if (item.enabled != item.shownEnabled) {
+        eng::Call(eng::Get(item.outer), "SetIsEnabled", static_cast<uint8_t>(item.enabled));
+        item.shownEnabled = item.enabled;
+        if (!item.enabled) {
+            item.clickPending = false;
+            item.changedPending = false;
+            item.submitPending = false;
+            item.wasPressed = false;
+            item.dragging = false;
+            item.keyRepeatAt = 0;
+            item.hovered = false;
+        }
+    }
     if (item.placed && item.placeDirty) {
         if (Obj slot = eng::Get(item.placedSlot)) {
             eng::Call(slot, "SetPosition", w::Vec2{item.px, item.py});
@@ -740,8 +755,34 @@ void Sync(Widget& item) {
             item.wasPressed = pressed;
             break;
         }
-        case Kind::Slider:
+        case Kind::Slider: {
+            if (!item.enabled) {
+                item.dragging = false;
+                item.hovered = false;
+                item.keyRepeatAt = 0;
+                break;
+            }
             item.dragging = eng::Call(main, "HasMouseCapture").ReturnBool();
+            // The pointer's position is compared with the slider's bounds (as Hovered does for windows).
+            {
+                const ux::Rect r = ux::Bounds(main);
+                double mx = 0, my = 0;
+                item.hovered = eng::Call(main, "IsHovered").ReturnBool() ||
+                               (r.ok && game::MousePosition(&mx, &my) && mx >= r.x && mx < r.Right() && my >= r.y && my < r.y + r.h);
+            }
+            // Arrow keys step the slider under the cursor (the slider itself never takes keyboard focus).
+            if (item.step > 0 && item.hovered && !item.dragging && !gTyping) {
+                const bool fresh = input::Pressed(VK_RIGHT) || input::Pressed(VK_UP) || input::Pressed(VK_LEFT) || input::Pressed(VK_DOWN);
+                const int right = input::Down(VK_RIGHT) || input::Down(VK_UP) || input::Pressed(VK_RIGHT) || input::Pressed(VK_UP) ? 1 : 0;
+                const int left = input::Down(VK_LEFT) || input::Down(VK_DOWN) || input::Pressed(VK_LEFT) || input::Pressed(VK_DOWN) ? 1 : 0;
+                const unsigned long long now = GetTickCount64();
+                if (right != left && (fresh || (item.keyRepeatAt && now >= item.keyRepeatAt))) {
+                    item.value = std::clamp(item.value + (right ? item.step : -item.step), 0.0f, 1.0f);
+                    item.keyRepeatAt = now + (fresh ? 400 : 50);
+                } else if (right == left) {
+                    item.keyRepeatAt = 0;
+                }
+            }
             if (gSimulatedSlider >= 0) {
                 item.dragging = true;
                 item.value = gSimulatedSlider;
@@ -752,7 +793,9 @@ void Sync(Widget& item) {
             }
             item.shownValue = item.value;
             break;
+        }
         case Kind::Dropdown:
+            if (!item.enabled) break;
             item.hovered = eng::Call(main, "IsHovered").ReturnBool();
             if (item.selected != item.shownSelected) {
                 eng::Call(main, "SetSelectedIndex", static_cast<int32_t>(item.selected));
@@ -772,6 +815,7 @@ void Sync(Widget& item) {
                 w::SetTextColor(eng::Get(item.label), item.color);
                 item.colorDirty = false;
             }
+            if (!item.enabled) break;
             const bool now = eng::Call(main, "IsChecked").ReturnBool();
             if (now != item.shownChecked) {             // the player clicked it
                 item.checked = item.shownChecked = now;
@@ -804,6 +848,11 @@ void Sync(Widget& item) {
             break;
         }
         case Kind::TextInput: {
+            if (!item.enabled) {
+                item.focused = false;
+                item.focusRequested = false;
+                break;
+            }
             if (item.valuePending) {
                 w::SetText(main, item.pendingValue);
                 item.typed = item.pendingValue;
@@ -1219,8 +1268,10 @@ bool SimulateClick(const std::string& label) {
     }
     for (auto& win : gWindows)
         for (auto& item : win->items)
-            if (!item->retired && (item->kind == Kind::Button || item->kind == Kind::IconButton || item->kind == Kind::CheckBox) &&
+            if (!item->retired &&
+                (item->kind == Kind::Button || item->kind == Kind::IconButton || item->kind == Kind::CheckBox) &&
                 (item->text == wanted || wanted == "icon") && --nth == 0) {
+                if (!item->enabled) return false;
                 if (item->kind != Kind::CheckBox) return item->clickPending = true;
                 item->checked = !item->checked;             // shown on the next refresh, as a click on it would
                 return item->changedPending = true;
@@ -1247,7 +1298,8 @@ bool SimulateClickAt(double x, double y, std::string* what) {
     for (auto& win : gWindows) {
         if (!win->shownVisible) continue;
         for (auto& item : win->items) {
-            if (item->retired || !(item->kind == Kind::Button || item->kind == Kind::IconButton || item->kind == Kind::CheckBox)) continue;
+            if (item->retired || !item->enabled ||
+                !(item->kind == Kind::Button || item->kind == Kind::IconButton || item->kind == Kind::CheckBox)) continue;
             if (!item->inSidebar && item->row >= 0) {
                 const int view = win->rowView[static_cast<size_t>(item->row)];
                 if (view >= 0 && view != win->shownView) continue;     // a view not on screen
@@ -1290,7 +1342,7 @@ bool SimulateSelect(const std::string& firstOption, int index) {
         for (auto& win : gWindows)
             if (pass == 1 || win->shownVisible)
                 for (auto& item : win->items)
-                    if (!item->retired && item->kind == Kind::Dropdown && !item->options.empty() && item->options[0] == firstOption &&
+                    if (!item->retired && item->enabled && item->kind == Kind::Dropdown && !item->options.empty() && item->options[0] == firstOption &&
                         index >= 0 && index < static_cast<int>(item->options.size())) {
                         item->selected = index;
                         item->changedPending = true;
@@ -1312,7 +1364,7 @@ bool SimulateSubmit(const std::string& command) {
         for (auto& win : gWindows)
             if (pass == 1 || win->shownVisible)
                 for (auto& item : win->items)
-                    if (!item->retired && item->kind == Kind::TextInput && (pass == 1 || item->visible) && item->text.find(hint) != std::string::npos) {
+                    if (!item->retired && item->enabled && item->kind == Kind::TextInput && (pass == 1 || item->visible) && item->text.find(hint) != std::string::npos) {
                         item->submitted = text;
                         return item->submitPending = true;
                     }
@@ -1330,7 +1382,7 @@ bool SimulateType(const std::string& command) {
         for (auto& win : gWindows)
             if (pass == 1 || win->shownVisible)
                 for (auto& item : win->items)
-                    if (!item->retired && item->kind == Kind::TextInput && (pass == 1 || item->visible) && item->text.find(hint) != std::string::npos) {
+                    if (!item->retired && item->enabled && item->kind == Kind::TextInput && (pass == 1 || item->visible) && item->text.find(hint) != std::string::npos) {
                         item->pendingValue = text;
                         return item->valuePending = true;
                     }

@@ -7,6 +7,99 @@ Format:
                                               UI::Window.visible for a property)
   description (markdown), then a line "--", then the example (AngelScript) up to the next @@ or ==
 
+@@ Recording
+Native recording of the game window and game-only sound, with PB detection owned by the host. Requires host 0.40.0
+and Windows build 20348+. No desktop capture, external recorder, or console commands. Only one plugin can record at
+a time. The recorder is removed automatically if its plugin stops, even on a script error.
+
+== Recording::Enable
+Enable capture for future attempts, or change the settings of a recorder that is already on. `width` and `height`
+must be even (256-7680 by 144-4320), `fps` is 1-240, `megabits` is 1-150 and `audioKbps` is one of 32, 64, 96, 128,
+160, 192, 256 or 320 (AAC). `fps` and `megabits` are ceilings: the video is constant frame rate, so a slow game repeats
+frames rather than changing the rate. It initializes asynchronously; check
+`State` and `Error`. A run already underway is not partially recorded, and calling `Enable` again while recording
+never changes an attempt under way: the new settings apply from the next attempt.
+`directory` is resolved by `ResolveFolder` (environment variables are expanded, an empty or relative path is
+placed in `DefaultFolder`); `format` is `mp4` or `mkv`.
+`spillMinutes` (1-1440, default 2) controls how long an attempt stays in memory before spilling to disk. Spilling
+also starts at 80% system memory use and is limited to twice the video bitrate until a run is saved. Recording
+stops at 95% memory use; Windows may independently page memory to disk.
+`save` chooses which runs are kept: `wr` (a world record), `top10` (a top 10 place), `author`, `gold`, `silver` or
+`bronze` (a personal best faster than that medal time) or `pb` (default, any personal best). Runs that don't
+qualify are discarded. A world record or top 10 place needs the official leaderboard, which is fetched when the
+attempt starts.
+With `reencode`, a saved run is re-encoded to an `.mp4` (also when the original is `.mkv`) of at most `maxFileMb`
+megabytes (1 MB is 1,048,576 bytes, as Windows shows sizes; 0 means no size limit, only the format changes). The
+limit is a ceiling, never a target. An
+`.mp4` that is already under 98% of the limit is kept as it is, and any other original under the limit is converted
+once to the smallest visually transparent file (rates and the software-AV1 CRF measured with VMAF against real
+recordings; see `tools/tests/reencode_lab.cpp`) — the limit is a ceiling the conversion never grows toward. An original over the limit has its video bitrate computed from 98% of
+the limit minus the audio and 2% for the container, the result is measured, and the bitrate is corrected (up to five
+tries, stopping at one between 95% and 100% of the limit); the closest file under the limit is kept.
+`deleteOriginal` removes the full size file once the re-encode is under the limit; otherwise the original is kept
+and the copy is named `... (re-encoded).mp4`.
+`codec` is `h264` (default; High profile, CABAC, four reference frames, 8-bit limited range BT.709), `h265` or `av1`
+(10-bit full range BT.709 where the encoder takes it, else 8-bit and/or limited range on the same encoder); re-encodes
+use the same codec. `hardware` prefers the graphics card's encoder to a software one (default: software; SVT-AV1 for
+AV1); for H.264 and AV1 either falls back to the other, and H.265 is only encoded by graphics cards. `reencodeCodec`
+and `reencodeHardware` (host 0.40.0) give the re-encode an encoder of its own; an empty `reencodeCodec`
+re-encodes with `codec` and `hardware`. `border` (default true) keeps Windows' yellow frame around the
+captured game; only Windows 11 can hide it. `autoBitrate` (default false) marks `megabits` as an Auto value worked
+out for 10-bit H.265/AV1: an encoder that only records 8-bit uses it divided by 1.25 (rounded up to whole Mbps).
+`rawOutput` (default false) writes uncompressed 8-bit NV12 video and AAC audio to MKV; it forces the container to MKV
+and ignores `megabits` and `autoBitrate` for capture. `megabits` remains available to uncapped re-encodes. Raw captures spill to disk immediately and may require a fast drive and
+substantial free space. If `reencode` is enabled, the selected codec and encoder apply to that later re-encode.
+Attempts are skipped if their official leaderboard has not loaded at the start. The game image is letterboxed to preserve aspect ratio. Unsupported hardware/settings and an
+encoder unable to sustain the target FPS are errors. Ask the player to enable recording explicitly.
+--
+if (!Recording::Enable(1920, 1080, 60, 20, 192, "%USERPROFILE%\\Videos\\Ballest", "mp4", 2, "gold", 50, true, false, "h265", true, true))
+    Log::Warn(Recording::Error());
+
+== Recording::DefaultFolder
+The recordings folder used when none is given: the player's Videos folder, `Ballest`, as a full path. Empty if it
+can't be found.
+--
+folderInput.text = Recording::DefaultFolder();
+
+== Recording::ResolveFolder
+Turns `directory` into the full path `Enable` would use: environment variables are expanded, `.` and `..` are
+resolved, and an empty or relative path is placed in `DefaultFolder`. Returns an empty string for a path that can't be
+used, so a settings window can warn without wrongly calling a relative path invalid.
+--
+folderInput.text = Recording::ResolveFolder(folderInput.text);
+
+== Recording::GameSize
+Gets the size in pixels of the game window's drawing area. Returns `false` (and sets both to 0) when the game has no
+visible window. Use it to offer resolutions with the game's aspect ratio.
+--
+int gameWidth, gameHeight;
+if (Recording::GameSize(gameWidth, gameHeight))
+    Log::Info("game " + gameWidth + "x" + gameHeight);
+
+== Recording::Disable
+Stop capture and discard the unfinished temporary recording.
+--
+Recording::Disable();
+
+== Recording::State
+`off`, `starting`, `armed`, `recording`, or `error`. `armed` waits for a new attempt; `error` requires
+disable/re-enable after correcting the reported problem.
+--
+status.text = Recording::State();
+
+== Recording::Error
+The latest capture/save error, or empty. Refusals and capture failures are also logged.
+--
+error.text = Recording::Error();
+
+== Recording::LastSaved
+The most recent automatically saved run's full path, or empty (the re-encoded file when it replaced the original).
+The host uses the game's accepted result and its personal-best flag, not a plugin-local best. Runs that don't meet
+the `save` rule, incomplete runs, practice and tainted runs are discarded.
+Existing files are not overwritten. If a final move fails, the temporary recording is retained and Error gives its path.
+--
+location.text = Recording::LastSaved();
+
 @@ Log
 Writes to the host log, `%LOCALAPPDATA%\Ballest\Saved\PluginManager\host.log`. It's recreated each time the game
 starts and is the first place to look when a plugin misbehaves. Every line is tagged with the plugin's id.
@@ -52,6 +145,13 @@ uint count = Log::LineCount();
 for (uint i = count > 20 ? count - 20 : 0; i < count; i++)
     text += Log::Line(i) + "\n";
 logArea.text = text;
+
+== Log::OpenFile
+Opens `host.log` in the player's program for `.log` files (Notepad unless they chose another), without waiting for
+it to start. For a "view the full log" button. Requires host 0.40.0.
+--
+if (openLog.Clicked())
+    Log::OpenFile();
 
 @@ Host
 The plugin host itself: its version, a clock, and opening web pages.
@@ -1036,6 +1136,12 @@ rectangles, are simply not drawn).
 pauseButton.visible = UI::CursorShown();
 resetButton.visible = UI::CursorShown();
 
+== UI::Button.enabled UI::Slider.enabled UI::Dropdown.enabled UI::TextInput.enabled UI::CheckBox.enabled
+Whether the interactive widget accepts input. Disabled widgets are dimmed and ignore pointer, keyboard, and simulated
+input. Requires host 0.40.0.
+--
+bitrateSlider.enabled = !rawOutput;
+
 == UI::Text.SetGapBefore UI::Button.SetGapBefore UI::Slider.SetGapBefore UI::Dropdown.SetGapBefore UI::TextArea.SetGapBefore UI::TextInput.SetGapBefore UI::Image.SetGapBefore UI::CheckBox.SetGapBefore
 Pixels between this widget and the one before it in its row (14 before a text, 8 before anything else); a negative value puts
 the default back. Has no effect on the first widget of a row. Requires host 0.23.6.
@@ -1216,6 +1322,13 @@ if (!slider.dragging)
 --
 if (slider.dragging)
     Replay::Seek(slider.value * Replay::Length());
+
+== UI::Slider.step
+How far the arrow keys move the slider while the mouse is over it, as a part of its 0 to 1 range (0 by default: the
+keys do nothing). Holding a key repeats. For a slider over 256 to 7680, use `2.0f / (7680 - 256)` for steps of 2.
+Requires host 0.40.0.
+--
+slider.step = 1.0f / 239; // a 1 to 240 slider moves by 1
 
 @@ UI::Dropdown
 A dropdown in a window (from `Window.AddDropdown`).

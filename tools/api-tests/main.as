@@ -650,6 +650,25 @@ void RegisterCore()
         return All(c);
     });
 
+    Add("core", "Open full log", "Log::OpenFile", function() {
+        return "SKIP: opens the player's external log viewer; checked by hand";
+    });
+    Add("core", "Recording paths and refusal", "Recording::DefaultFolder,Recording::ResolveFolder,Recording::Enable,Recording::Disable,Recording::State,Recording::Error,Recording::LastSaved,Recording::GameSize", function() {
+        Recording::Disable();
+        string base = Recording::DefaultFolder();
+        if (base == "" || Recording::ResolveFolder("") != base
+            || Recording::ResolveFolder("api-test\\..") != base)
+            return "Recording::ResolveFolder did not resolve relative paths beneath DefaultFolder";
+        int w = -1, h = -1;
+        bool sized = Recording::GameSize(w, h);
+        if ((sized && (w <= 0 || h <= 0)) || (!sized && (w != 0 || h != 0)))
+            return "Recording::GameSize returned inconsistent dimensions";
+        if (Recording::Enable(257, 144, 30, 2, 192, base, "mp4"))
+            return "Recording::Enable accepted an odd width";
+        return Is(Recording::State() == "off" && Recording::Error() != "" && Recording::LastSaved() == "",
+                  "Recording refusal did not leave capture off with an error and no saved file");
+    });
+
     Add("core", "Host version and time", "Host::Version,Host::Time", function() {
         if (step == 0)
         {
@@ -993,6 +1012,47 @@ void RegisterUi()
                            Is(line.findFirst("text[api placed]") >= 0, "Window.AddTextAt: the placed text is not on screen"),
                            Is(win.visible && win.zOrder == 150, "Window.zOrder/Window.visible read back wrong")};
         return All(c);
+    });
+    Add("ui", "UI disabled controls reject input", "Button.enabled,Slider.enabled,Dropdown.enabled,TextInput.enabled,CheckBox.enabled,Slider.step", function() {
+        if (win is null)
+            return "no window";
+        if (step == 0)
+        {
+            uButton.Clicked();
+            uCheck.Changed();
+            uInput.Submitted();
+            uDrop.Changed();
+            uDrop.selected = 0;
+            uCheck.checked = false;
+            uSlider.step = 0.1f;
+            uButton.enabled = false;
+            uSlider.enabled = false;
+            uDrop.enabled = false;
+            uInput.enabled = false;
+            uCheck.enabled = false;
+            step = 1;
+            return WAIT;
+        }
+        if (step == 1)
+        {
+            Console::Run("click api button");
+            Console::Run("click api check");
+            Console::Run("select apifirst 1");
+            Console::Run("submit @api hint|disabled");
+            step = 2;
+            return WAIT;
+        }
+        bool rejected = !uButton.Clicked() && !uCheck.Changed() && !uCheck.checked
+            && !uDrop.Changed() && uDrop.selected == 0 && !uInput.Submitted();
+        bool disabled = !uButton.enabled && !uSlider.enabled && !uDrop.enabled
+            && !uInput.enabled && !uCheck.enabled && Abs(uSlider.step - 0.1f) < 0.001;
+        uButton.enabled = true;
+        uSlider.enabled = true;
+        uDrop.enabled = true;
+        uInput.enabled = true;
+        uCheck.enabled = true;
+        uSlider.step = 0;
+        return Is(rejected && disabled, "disabled controls accepted simulated input or lost their configuration");
     });
     Add("ui", "UI fonts and gaps", "Text.SetFont,Text.SetFill,Window.SetPadding,Window.SetRowGap,Text.SetGapBefore,Button.SetGapBefore,Slider.SetGapBefore,Dropdown.SetGapBefore,TextArea.SetGapBefore,TextInput.SetGapBefore,Image.SetGapBefore,CheckBox.SetGapBefore", function() {
         if (win is null)

@@ -275,6 +275,18 @@ void TakeParsed() {
 
 }  // namespace
 
+bool ActiveLeaderboardReady() {
+    uint64_t handle = 0;
+    std::string name;
+    return ActiveLeaderboard(&handle, &name) && handle != 0;
+}
+
+uint64_t ActiveLeaderboardHandle() {
+    uint64_t handle = 0;
+    std::string name;
+    return ActiveLeaderboard(&handle, &name) ? handle : 0;
+}
+
 void ForgetCrowds();
 void BuildCrowdTrails();
 
