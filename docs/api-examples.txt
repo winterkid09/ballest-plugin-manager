@@ -32,8 +32,8 @@ With `reencode`, a saved run is re-encoded to an `.mp4` (also when the original 
 megabytes (1 MB is 1,048,576 bytes, as Windows shows sizes; 0 means no size limit, only the format changes). The
 limit is a ceiling, never a target. An
 `.mp4` that is already under 98% of the limit is kept as it is, and any other original under the limit is converted
-once at its own quality — hardware encoders at the original's measured video bitrate, software AV1 with a
-VMAF-tuned quality CRF — never grown toward the limit. An original over the limit has its video bitrate computed from 98% of
+once to the smallest visually transparent file (rates and the software-AV1 CRF measured with VMAF against real
+recordings; see `tools/tests/reencode_lab.cpp`) — the limit is a ceiling the conversion never grows toward. An original over the limit has its video bitrate computed from 98% of
 the limit minus the audio and 2% for the container, the result is measured, and the bitrate is corrected (up to five
 tries, stopping at one between 95% and 100% of the limit); the closest file under the limit is kept.
 `deleteOriginal` removes the full size file once the re-encode is under the limit; otherwise the original is kept

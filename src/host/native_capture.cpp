@@ -1770,12 +1770,14 @@ bool ReencodeToMp4(const std::wstring& path, const Options& settings, std::wstri
     double bitrate;
     if (!convert)
         bitrate = std::min<double>(kMaxVideoBitsPerSecond, ReencodeVideoBitrate(options.maxBytes, seconds, static_cast<unsigned>(audioBits)));
-    else if (settings.rawOutput)
-        bitrate = options.bitrate;    // an uncompressed original's size says nothing about quality; the configured bitrate does
     else {
-        // The original's measured video bit rate: converting at it keeps the original's quality, not the cap's size.
-        bitrate = std::clamp(static_cast<double>(FileBytes(path)) * 8 / seconds - audioBits,
-                             static_cast<double>(kMinVideoBitsPerSecond), static_cast<double>(kMaxVideoBitsPerSecond));
+        // The smallest rate measured transparent for the codec at this resolution and frame rate, and never above
+        // the original's own video bit rate: a conversion saves space, it must not grow the file.
+        const double pixels = static_cast<double>(options.width) * options.height * options.fps;
+        double target = kConversionBitsPerPixel[static_cast<int>(options.codec)] * pixels;
+        if (!settings.rawOutput)
+            target = std::min(target, static_cast<double>(FileBytes(path)) * 8 / seconds - audioBits);
+        bitrate = std::clamp(target, static_cast<double>(kMinVideoBitsPerSecond), static_cast<double>(kMaxVideoBitsPerSecond));
         options.autoBitrate = false;  // a measured rate, not Auto's 10-bit value
     }
     unsigned crf = convert ? kConversionCrf : 44;
