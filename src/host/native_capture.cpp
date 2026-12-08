@@ -1764,10 +1764,21 @@ bool ReencodeToMp4(const std::wstring& path, const Options& settings, std::wstri
     const bool qualityMode = options.codec == Codec::AV1 && !options.hardware;
     const SvtAv1Mode svtMode = qualityMode ? SvtAv1Mode::Offline : SvtAv1Mode::Realtime;
     const unsigned attempts = options.maxBytes ? kReencodeAttempts : 1;
-    double bitrate = options.maxBytes
-                         ? std::min<double>(kMaxVideoBitsPerSecond, ReencodeVideoBitrate(options.maxBytes, seconds, static_cast<unsigned>(audioBits)))
-                         : options.bitrate;
-    unsigned crf = 44;
+    // The cap is a ceiling, never a target: an original already under it (always the case when only the container
+    // changes) is converted once at its own quality instead of being grown to fill the cap.
+    const bool convert = FitsAsIs(FileBytes(path), options.maxBytes);
+    double bitrate;
+    if (!convert)
+        bitrate = std::min<double>(kMaxVideoBitsPerSecond, ReencodeVideoBitrate(options.maxBytes, seconds, static_cast<unsigned>(audioBits)));
+    else if (settings.rawOutput)
+        bitrate = options.bitrate;    // an uncompressed original's size says nothing about quality; the configured bitrate does
+    else {
+        // The original's measured video bit rate: converting at it keeps the original's quality, not the cap's size.
+        bitrate = std::clamp(static_cast<double>(FileBytes(path)) * 8 / seconds - audioBits,
+                             static_cast<double>(kMinVideoBitsPerSecond), static_cast<double>(kMaxVideoBitsPerSecond));
+        options.autoBitrate = false;  // a measured rate, not Auto's 10-bit value
+    }
+    unsigned crf = convert ? kConversionCrf : 44;
     // Around the tested range, a 9-point CRF increase roughly halves the file.
     constexpr double kCrfPerSizeDoubling = 9;
     std::vector<std::wstring> tries;
@@ -1795,7 +1806,8 @@ bool ReencodeToMp4(const std::wstring& path, const Options& settings, std::wstri
             }
             if (!options.maxBytes) break;
             const double cap = static_cast<double>(options.maxBytes);
-            if (fits && static_cast<double>(size) >= cap * kAcceptFraction) break;
+            // A conversion is done as soon as it fits; only an original over the cap aims near the cap.
+            if (fits && (convert || static_cast<double>(size) >= cap * kAcceptFraction)) break;
             if (qualityMode) {
                 const double targetBytes = std::max(1.0, ReencodeUsableBits(options.maxBytes) / 8);
                 const double ratio = size ? static_cast<double>(size) / targetBytes : 2;

@@ -73,6 +73,11 @@ int64_t CaptureClock();
 constexpr double kKeepFraction = 0.98, kReencodeFraction = 0.98, kContainerOverhead = 0.02, kRetryFraction = 0.90,
                  kAcceptFraction = 0.95;
 constexpr unsigned kReencodeAttempts = 5, kMinVideoBitsPerSecond = 50000, kMaxVideoBitsPerSecond = 150000000;
+// A conversion (an original already under the cap, re-encoded only to become an MP4) is one quality-targeted try,
+// never grown toward the cap: hardware encoders at the original's measured video bit rate, software AV1 at this
+// VMAF-tuned CRF (aiming at a high, roughly VMAF-95 quality on game footage; recalibrate against
+// tools/tests/vmaf_capture_test's raw reference with an external VMAF tool).
+constexpr unsigned kConversionCrf = 35;
 inline uint64_t MegabytesToBytes(unsigned megabytes) { return static_cast<uint64_t>(megabytes) * 1048576; }
 inline bool FitsAsIs(uint64_t bytes, uint64_t maxBytes) { return maxBytes == 0 || static_cast<double>(bytes) <= static_cast<double>(maxBytes) * kKeepFraction; }
 inline bool UnderCap(uint64_t bytes, uint64_t maxBytes) { return maxBytes == 0 || bytes < maxBytes; }

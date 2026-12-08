@@ -307,6 +307,21 @@ int main(int argc, char** argv) {
         ok = ok && bytes(both) > 0 && bytes(copy) > 0 && bytes(copy) < cap;
         if (!ok) std::fprintf(stderr, "re-encode: original %llu cap %llu small %llu copy %llu\n", static_cast<unsigned long long>(original),
                               static_cast<unsigned long long>(cap), static_cast<unsigned long long>(bytes(small)), static_cast<unsigned long long>(bytes(copy)));
+        // A cap far above the original is a ceiling, not a target: an MP4 under it is kept as it is, and a
+        // conversion is encoded at the original's quality, never grown toward the cap.
+        const std::wstring convert = L"build\\recorder-convert" + ext;
+        const std::wstring convertCopy = L"build\\recorder-convert (re-encoded).mp4";
+        for (const auto& file : {convert, convertCopy}) DeleteFileW(file.c_str());
+        const uint64_t wideCap = original * 10;
+        fourth->options.maxBytes = wideCap;
+        ok = record(10, convert) && ok;
+        if (state->options.mp4)
+            ok = ok && bytes(convert) > 0 && GetFileAttributesW(convertCopy.c_str()) == INVALID_FILE_ATTRIBUTES;
+        else
+            ok = ok && bytes(convert) > 0 && bytes(convertCopy) > 0 && bytes(convertCopy) < wideCap * 2 / 3;
+        if (!ok) std::fprintf(stderr, "convert: original %llu wide cap %llu converted %llu\n", static_cast<unsigned long long>(bytes(convert)),
+                              static_cast<unsigned long long>(wideCap), static_cast<unsigned long long>(bytes(convertCopy)));
+        for (const auto& file : {convert, convertCopy}) DeleteFileW(file.c_str());
         fourth->stop = true;
         fourthWorker.join();
     }
