@@ -103,6 +103,7 @@ struct Widget {
     eng::Weak placedSlot;
     bool retired = false;               // cleared from its view
     bool visible = true;                // hidden widgets take no space
+    bool enabled = true, shownEnabled = true;
     std::string text;                   // text, button label, icon name ("play" / "pause"), text input hint, or image file
     float size = 16;                    // text size
     std::string font, typeface;         // a game font asset and typeface ("": the window's, else the engine's)
@@ -128,6 +129,8 @@ struct Widget {
     bool colorSet = false;              // a colour was given (check box labels keep white otherwise)
     bool clickPending = false, hovered = false, wasPressed = false;         // buttons
     float value = 0;                                                        // slider, 0..1
+    float step = 0;                                                         // slider: what an arrow key moves it by (0..1), 0 = not
+    unsigned long long keyRepeatAt = 0;                                     // slider: when a held arrow key steps again
     bool dragging = false;
     std::vector<std::string> options;                                       // dropdown
     int selected = 0;

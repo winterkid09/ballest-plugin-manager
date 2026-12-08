@@ -169,11 +169,14 @@ The local copy serves them from disk through its `release_base`, which the host 
 | `src/proxy/` | The `version.dll` export stubs (generated from the system DLL's export table) |
 | `plugins/` | The bundled plugins: Plugin Manager (the footer entry; with the Classic theme, its classic menu: console, plugin browser) and Hello World (an example) |
 | `third_party/angelscript/` | AngelScript 2.38.0 (zlib license): the engine and the string, array and script builder add-ons |
+| `third_party/svt-av1/` | SVT-AV1's license and patent notices. `build.sh` builds the library itself (v4.3.0, pinned to a commit) from source into `build/svtav1/` |
 
 ## Build
 
 Needs [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) (the x86_64 UCRT build) extracted to
-`tools/llvm-mingw`, and bash (Git Bash is fine). No Visual Studio.
+`tools/llvm-mingw`, and bash (Git Bash is fine). No Visual Studio. The first build also needs git,
+[CMake](https://cmake.org/download/) and [NASM](https://www.nasm.us/) (on PATH, or extracted to `tools/cmake` and
+`tools/nasm`) to build SVT-AV1.
 
 ```bash
 ./build.sh            # build/version.dll (plus build/version.sym.dll with symbols, for tools/symbolize.py)

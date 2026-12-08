@@ -1,5 +1,25 @@
 # Ballest plugin manager
 
+## Recorder development fork
+
+Branch `recorder/native-capture` ports native window recording onto upstream v0.39.0,
+preserving its editor APIs. This fork identifies itself as **0.39.1** so plugins using
+`Recording::`, enabled controls and slider steps do not load on stock v0.39.0.
+This is a development build, not an upstream release.
+
+The recorder plugin is maintained separately; it is not bundled or added to the
+public registry. Build locally with `./build.sh`; compiled files must not be committed.
+SVT-AV1 is built from pinned source on the first build (CMake and NASM required).
+Run `tools/tests/run.sh` for offline tests, optionally passing an external plugin folder.
+Set `RECORDING_TEST=1` to also exercise native capture and re-encoding.
+
+For isolated game testing, use `python tools/sandbox.py` first to inspect occupied
+slots, then `start next --interactive --host <built DLL> --plugin <plugin folder>
+--only --open 3805348161`. Install the recorder under the lowercase folder name
+`pb-recorder`; a differently cased repository folder should first be staged under that
+name in `build/`. Do not replace the player's installed host while the game is running.
+The installed release updater still points upstream; do not use it to update this test build.
+
 ## About
 
 A plugin manager for **Ballest of Them All**, like Openplanet for Trackmania. It adds a **plugins** button to the

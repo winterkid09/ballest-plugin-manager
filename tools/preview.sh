@@ -10,6 +10,8 @@ CXX=tools/llvm-mingw/bin/x86_64-w64-mingw32-clang++
 AS=third_party/angelscript
 OBJS=$(ls build/host/*.o | grep -v "/main.o\|/exports.o\|/exports_stubs.o")
 $CXX -std=c++20 -O1 -Wall -Wextra -isystem $AS/include -isystem $AS/add_on -c tools/preview/preview.cpp -o build/preview.o
-$CXX -static -o build/preview.exe build/preview.o $OBJS build/as/*.o -lkernel32 -luser32 -lws2_32 -lshell32 -lole32 -luuid
+$CXX -static -o build/preview.exe build/preview.o $OBJS build/as/*.o build/svtav1/libSvtAv1Enc.a \
+  -lkernel32 -luser32 -lws2_32 -lshell32 -lole32 -luuid -lwindowscodecs -lbcrypt -ld3d11 \
+  -lmfplat -lmfreadwrite -lmfuuid -lwmcodecdspuuid -lmmdevapi -lruntimeobject
 [ "${1:-}" = "--build-only" ] && exit 0
 exec build/preview.exe "$@"

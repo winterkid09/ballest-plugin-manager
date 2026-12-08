@@ -265,8 +265,25 @@ void ReadTrack() {
     }
     if (t.name.empty()) t.name = TextProperty(controller, "NameOfMap");
     double rowTime = 0;
-    if (Obj goals = eng::ReadObj(ui, "WBP_IngameGoalsGroup"))
-        rowTime = ParseTime(w::ReadText(eng::ReadObj(eng::ReadObj(goals, "WBP_AuthorGoal"), "UserGoal_Numeric")));
+    t.goldTime = t.silverTime = t.bronzeTime = 0;
+    if (Obj goals = eng::ReadObj(ui, "WBP_IngameGoalsGroup")) {
+        auto row = [&](const char* name) { return ParseTime(w::ReadText(eng::ReadObj(eng::ReadObj(goals, name), "UserGoal_Numeric"))); };
+        rowTime = row("WBP_AuthorGoal");
+        t.goldTime = row("WBP_GoldGoal");
+        t.silverTime = row("WBP_SilverGoal");
+        t.bronzeTime = row("WBP_BronzeGoal");
+        // ActiveMedalTimeMap: Map<Byte<Enum_MedalGranted>, Double> (1 bronze, 2 silver, 3 gold, 4 author), the times the
+        // goals group works with; the rows show only the goals still ahead, so the map is the one to trust
+        eng::ForEachMapEntry(goals, "ActiveMedalTimeMap", 1, 8, [&](const uint8_t* key, const uint8_t* value) {
+            double seconds = 0;
+            std::memcpy(&seconds, value, sizeof seconds);
+            if (!(seconds > 0 && seconds < 360000)) return;
+            if (*key == 1) t.bronzeTime = seconds;
+            else if (*key == 2) t.silverTime = seconds;
+            else if (*key == 3) t.goldTime = seconds;
+            else if (*key == 4 && rowTime <= 0) rowTime = seconds;
+        });
+    }
     // only the goals row counts (the controller's AuthorTime was a default, 17.243, and the 2026-11-02 update removed it)
     t.authorTime = rowTime;
     if (t.custom) {
@@ -327,7 +344,9 @@ void ReadTrack() {
     if (changed || gTrackDone) {
         char buf[160];
         std::snprintf(buf, sizeof buf, "%.3f (medal row %.3f)%s", t.authorTime, rowTime, gTrackDone ? "" : ", still reading");
-        hostlog::Info("race: track " + t.key + " \"" + t.name + "\" by \"" + t.author + "\", author time " + buf);
+        char medals[96];
+        std::snprintf(medals, sizeof medals, "; gold %.3f, silver %.3f, bronze %.3f", t.goldTime, t.silverTime, t.bronzeTime);
+        hostlog::Info("race: track " + t.key + " \"" + t.name + "\" by \"" + t.author + "\", author time " + buf + medals);
     }
 }
 
