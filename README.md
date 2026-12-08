@@ -13,12 +13,17 @@ SVT-AV1 is built from pinned source on the first build (CMake and NASM required)
 Run `tools/tests/run.sh` for offline tests, optionally passing an external plugin folder.
 Set `RECORDING_TEST=1` to also exercise native capture and re-encoding.
 
-For isolated game testing, use `python tools/sandbox.py` first to inspect occupied
-slots, then `start next --interactive --host <built DLL> --plugin <plugin folder>
---only --open 3805348161`. Install the recorder under the lowercase folder name
-`pb-recorder`; a differently cased repository folder should first be staged under that
-name in `build/`. Do not replace the player's installed host while the game is running.
-The installed release updater still points upstream; do not use it to update this test build.
+To install this build into your game, close the game and run `./build.sh` then
+`./install.sh --from-build` (plain `./install.sh` downloads the upstream v0.39.0
+release and would overwrite the recorder host). Copy the recorder plugin's
+`info.toml` and `main.as` into the game's `Binaries\Win64\plugins\pb-recorder`
+(the folder name is the plugin's lowercase id); the plugin-manager's in-game
+updater won't downgrade this build, but a future upstream release offered in
+game would remove the recorder API — decline it while testing.
+
+For isolated game testing without touching the installed game, use
+`python tools/sandbox.py` (race tests only on the test map 3805348161 or your
+own create-mode maps).
 
 ## About
 
