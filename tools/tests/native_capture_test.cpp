@@ -122,6 +122,8 @@ int main(int argc, char** argv) {
     state->options.mp4 = std::string(argv[4]) == "mp4";
     state->options.rawOutput = rawTest;
     if (rawTest) state->options.mp4 = false;
+    state->options.reencodeCodec = state->options.codec;  // re-encode with the recording's encoder, as before
+    state->options.reencodeHardware = state->options.hardware;
     state->options.directory = L"build";
     state->options.border = false;  // exercises hiding Windows' capture border
     const std::wstring ext = state->options.mp4 ? L".mp4" : L".mkv";

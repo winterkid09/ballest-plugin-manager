@@ -1554,7 +1554,12 @@ public:
     int64_t duration = 0;
     struct Item { bool video; int64_t at, length; Bytes data; };
     explicit Source(const std::wstring& path, bool preferTenBit = false) {
-        Check(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &reader_), "open the recording to shrink it");
+        // An explicitly read-only stream: resolving the path as a URL goes through installed media handlers, which
+        // may open the recording with write access and disturb its timestamps.
+        ComPtr<IMFByteStream> stream;
+        Check(MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, path.c_str(), &stream),
+              "open the recording to shrink it");
+        Check(MFCreateSourceReaderFromByteStream(stream.Get(), nullptr, &reader_), "read the recording to shrink it");
         for (DWORD i = 0;; ++i) {
             ComPtr<IMFMediaType> type;
             const HRESULT hr = reader_->GetNativeMediaType(i, 0, &type);
@@ -1752,8 +1757,9 @@ bool ReencodeToMp4(const std::wstring& path, const Options& settings, std::wstri
     Options options = settings;
     options.mp4 = true;
     options.rawOutput = false;
-    // A size-targeted bit rate is measured, not Auto's.
-    if (options.maxBytes) options.autoBitrate = false;
+    options.codec = settings.reencodeCodec;        // the re-encode's own encoder, independent of the recording's
+    options.hardware = settings.reencodeHardware;
+    options.autoBitrate = false;                   // every rate below is computed, never Auto's 10-bit value
     double seconds = 0;
     {
         Source source(path);
@@ -1764,23 +1770,22 @@ bool ReencodeToMp4(const std::wstring& path, const Options& settings, std::wstri
     const bool qualityMode = options.codec == Codec::AV1 && !options.hardware;
     const SvtAv1Mode svtMode = qualityMode ? SvtAv1Mode::Offline : SvtAv1Mode::Realtime;
     const unsigned attempts = options.maxBytes ? kReencodeAttempts : 1;
-    // The cap is a ceiling, never a target: an original already under it (always the case when only the container
-    // changes) is converted once at its own quality instead of being grown to fill the cap.
-    const bool convert = FitsAsIs(FileBytes(path), options.maxBytes);
-    double bitrate;
-    if (!convert)
-        bitrate = std::min<double>(kMaxVideoBitsPerSecond, ReencodeVideoBitrate(options.maxBytes, seconds, static_cast<unsigned>(audioBits)));
-    else {
-        // The smallest rate measured transparent for the codec at this resolution and frame rate, and never above
-        // the original's own video bit rate: a conversion saves space, it must not grow the file.
-        const double pixels = static_cast<double>(options.width) * options.height * options.fps;
-        double target = kConversionBitsPerPixel[static_cast<int>(options.codec)] * pixels;
-        if (!settings.rawOutput)
-            target = std::min(target, static_cast<double>(FileBytes(path)) * 8 / seconds - audioBits);
-        bitrate = std::clamp(target, static_cast<double>(kMinVideoBitsPerSecond), static_cast<double>(kMaxVideoBitsPerSecond));
-        options.autoBitrate = false;  // a measured rate, not Auto's 10-bit value
-    }
-    unsigned crf = convert ? kConversionCrf : 44;
+    // The target is the smallest visually transparent file and the cap is a ceiling, never aimed at: the transparent
+    // rate for the codec at this resolution and frame rate (never above a compressed original's own video bit rate,
+    // which its quality cannot exceed), lowered to the cap's rate only when the transparent size would still miss
+    // the cap. Quality re-encodes (software AV1) start at the transparent CRF for the same reason.
+    const double capRate = options.maxBytes
+        ? std::min<double>(kMaxVideoBitsPerSecond,
+                           ReencodeVideoBitrate(options.maxBytes, seconds, static_cast<unsigned>(audioBits)))
+        : kMaxVideoBitsPerSecond;
+    double transparent = kConversionBitsPerPixel[static_cast<int>(options.codec)] *
+                         static_cast<double>(options.width) * options.height * options.fps;
+    if (!settings.rawOutput)
+        transparent = std::min(transparent, static_cast<double>(FileBytes(path)) * 8 / seconds - audioBits);
+    transparent = std::clamp(transparent, static_cast<double>(kMinVideoBitsPerSecond), static_cast<double>(kMaxVideoBitsPerSecond));
+    const bool transparentFits = !options.maxBytes || transparent <= capRate;
+    double bitrate = transparentFits ? transparent : capRate;
+    unsigned crf = kConversionCrf;
     // Around the tested range, a 9-point CRF increase roughly halves the file.
     constexpr double kCrfPerSizeDoubling = 9;
     std::vector<std::wstring> tries;
@@ -1808,8 +1813,8 @@ bool ReencodeToMp4(const std::wstring& path, const Options& settings, std::wstri
             }
             if (!options.maxBytes) break;
             const double cap = static_cast<double>(options.maxBytes);
-            // A conversion is done as soon as it fits; only an original over the cap aims near the cap.
-            if (fits && (convert || static_cast<double>(size) >= cap * kAcceptFraction)) break;
+            // A transparent-quality try is done as soon as it fits; only a size-targeted one climbs near the cap.
+            if (fits && (qualityMode || transparentFits || static_cast<double>(size) >= cap * kAcceptFraction)) break;
             if (qualityMode) {
                 const double targetBytes = std::max(1.0, ReencodeUsableBits(options.maxBytes) / 8);
                 const double ratio = size ? static_cast<double>(size) / targetBytes : 2;
@@ -1867,6 +1872,9 @@ void SavePb(const std::shared_ptr<CaptureState>& state, ComPtr<BufferedStream> b
                 if (options.mp4) FixMp4Headers(original, options, false);
                 // A recording already an MP4 that is within the cap needs no second file.
                 if (options.reencode && (!options.mp4 || !FitsAsIs(FileBytes(original), options.maxBytes))) {
+                    WIN32_FILE_ATTRIBUTE_DATA savedTimes{};
+                    const bool haveTimes =
+                        GetFileAttributesExW(original.c_str(), GetFileExInfoStandard, &savedTimes) != FALSE;
                     try {
                         std::wstring made;
                         const bool fits = ReencodeToMp4(original, options, made);
@@ -1885,6 +1893,16 @@ void SavePb(const std::shared_ptr<CaptureState>& state, ComPtr<BufferedStream> b
                         }
                     } catch (const Failure& failure) {
                         error = "PB saved at full size; could not re-encode it: " + failure.message;
+                    }
+                    // A kept original's dates stay the moment it was saved, whatever read it during the re-encode.
+                    if (haveTimes) {
+                        const HANDLE touch = CreateFileW(original.c_str(), FILE_WRITE_ATTRIBUTES,
+                                                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                        if (touch != INVALID_HANDLE_VALUE) {
+                            SetFileTime(touch, &savedTimes.ftCreationTime, nullptr, &savedTimes.ftLastWriteTime);
+                            CloseHandle(touch);
+                        }
                     }
                 }
             }

@@ -34,6 +34,8 @@ struct Options {
     std::string save = "pb";
     bool reencode = false, deleteOriginal = false;
     bool rawOutput = false;
+    Codec reencodeCodec = Codec::H264;  // the re-encode's own codec and encoder, independent of the recording's
+    bool reencodeHardware = false;
 };
 struct Clip {
     uint64_t id = 0;

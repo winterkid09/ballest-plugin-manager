@@ -3,7 +3,7 @@
 ## Recorder development fork
 
 Branch `recorder/native-capture` ports native window recording onto upstream v0.39.0,
-preserving its editor APIs. This fork identifies itself as **0.39.1** so plugins using
+preserving its editor APIs. This fork identifies itself as **0.39.2** so plugins using
 `Recording::`, enabled controls and slider steps do not load on stock v0.39.0.
 This is a development build, not an upstream release.
 

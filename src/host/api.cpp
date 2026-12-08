@@ -1171,10 +1171,11 @@ bool RaceNextBounce(double& strength, double& x, double& y, double& z, double& n
 bool RecordingEnable(int width, int height, int fps, int megabits, int audioKbps, const std::string& directory,
                      const std::string& format, int spillMinutes, const std::string& save, int maxFileMb, bool reencode,
                      bool deleteOriginal, const std::string& codec, bool border,
-                     bool hardware, bool autoBitrate, bool rawOutput) {
+                     bool hardware, bool autoBitrate, bool rawOutput, const std::string& reencodeCodec,
+                     bool reencodeHardware) {
     return recording::Enable(plugins::Current(), plugins::CurrentId(), width, height, fps, megabits, audioKbps, directory,
                              format, spillMinutes, save, maxFileMb, reencode, deleteOriginal, codec, border, hardware,
-                             autoBitrate, rawOutput);
+                             autoBitrate, rawOutput, reencodeCodec, reencodeHardware);
 }
 void RecordingDisable() { recording::RemoveOwner(plugins::Current()); }
 std::string RecordingState() { return recording::State(plugins::Current()); }
@@ -1188,7 +1189,8 @@ void RegisterRecording() {
     Global("bool Enable(int width, int height, int fps, int megabits, int audioKbps, const string &in directory, const string &in format, "
            "int spillMinutes = 2, const string &in save = \"pb\", int maxFileMb = 0, bool reencode = false, "
            "bool deleteOriginal = false, const string &in codec = \"h264\", bool border = true, "
-           "bool hardware = false, bool autoBitrate = false, bool rawOutput = false)", asFUNCTION(RecordingEnable));
+           "bool hardware = false, bool autoBitrate = false, bool rawOutput = false, "
+           "const string &in reencodeCodec = \"\", bool reencodeHardware = false)", asFUNCTION(RecordingEnable));
     Global("void Disable()", asFUNCTION(RecordingDisable));
     Global("string State()", asFUNCTION(RecordingState));
     Global("string Error()", asFUNCTION(RecordingError));

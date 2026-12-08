@@ -291,7 +291,8 @@ bool GameSize(int& width, int& height) {
 bool Enable(int owner, const std::string& plugin, int width, int height, int fps, int megabits, int audioKbps,
             const std::string& directory, const std::string& format, int spillMinutes, const std::string& save,
             int maxFileMb, bool reencode, bool deleteOriginal, const std::string& codec, bool border,
-            bool hardware, bool autoBitrate, bool rawOutput) {
+            bool hardware, bool autoBitrate, bool rawOutput, const std::string& reencodeCodec,
+            bool reencodeHardware) {
     if (owner < 0) return RefuseOwner();
     if (gCapture && !Owns(owner)) {
         hostlog::Write("warn", plugin, "Another plugin's recorder is already enabled");
@@ -308,6 +309,9 @@ bool Enable(int owner, const std::string& plugin, int width, int height, int fps
         return Fail(gEnableError = "Choose an audio bitrate of 32, 64, 96, 128, 160, 192, 256 or 320 kb/s");
     if (format != "mp4" && format != "mkv") return Fail(gEnableError = "Choose mp4 or mkv");
     if (codec != "h264" && codec != "h265" && codec != "av1") return Fail(gEnableError = "Choose h264, h265 or av1");
+    const std::string recodec = reencodeCodec.empty() ? codec : reencodeCodec;
+    if (recodec != "h264" && recodec != "h265" && recodec != "av1")
+        return Fail(gEnableError = "Choose h264, h265 or av1 to re-encode with");
     Save criterion = Save::PersonalBest;
     if (!ParseSave(save, criterion))
         return Fail(gEnableError = "Choose wr, top10, author, gold, silver, bronze or pb to decide which runs are saved");
@@ -330,6 +334,8 @@ bool Enable(int owner, const std::string& plugin, int width, int height, int fps
     options.mp4 = !rawOutput && format == "mp4";
     options.rawOutput = rawOutput;
     options.codec = codec == "h265" ? Codec::H265 : codec == "av1" ? Codec::AV1 : Codec::H264;
+    options.reencodeCodec = recodec == "h265" ? Codec::H265 : recodec == "av1" ? Codec::AV1 : Codec::H264;
+    options.reencodeHardware = reencodeCodec.empty() ? hardware : reencodeHardware;
     options.border = border;
     options.hardware = hardware;
     options.spillSeconds = static_cast<unsigned>(spillMinutes) * 60;

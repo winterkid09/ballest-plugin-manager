@@ -41,7 +41,9 @@ and the copy is named `... (re-encoded).mp4`.
 `codec` is `h264` (default; High profile, CABAC, four reference frames, 8-bit limited range BT.709), `h265` or `av1`
 (10-bit full range BT.709 where the encoder takes it, else 8-bit and/or limited range on the same encoder); re-encodes
 use the same codec. `hardware` prefers the graphics card's encoder to a software one (default: software; SVT-AV1 for
-AV1); for H.264 and AV1 either falls back to the other, and H.265 is only encoded by graphics cards. `border` (default true) keeps Windows' yellow frame around the
+AV1); for H.264 and AV1 either falls back to the other, and H.265 is only encoded by graphics cards. `reencodeCodec`
+and `reencodeHardware` (this fork's host 0.39.2) give the re-encode an encoder of its own; an empty `reencodeCodec`
+re-encodes with `codec` and `hardware`. `border` (default true) keeps Windows' yellow frame around the
 captured game; only Windows 11 can hide it. `autoBitrate` (default false) marks `megabits` as an Auto value worked
 out for 10-bit H.265/AV1: an encoder that only records 8-bit uses it divided by 1.25 (rounded up to whole Mbps).
 `rawOutput` (default false) writes uncompressed 8-bit NV12 video and AAC audio to MKV; it forces the container to MKV
