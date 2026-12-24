@@ -31,41 +31,11 @@ struct Session {
     bool byGame = false;                                // opened by the game's own EnsureNativeGhostSession
 };
 Session gSession;
-// Real skins: the replay's ghost materials replaced by its real ones (skinMaterial for ghostSkinMaterial; the
-// accessory's ghost material left out, so the accessory mesh keeps its own), so the game draws the ghost in the
-// player's actual, opaque look. Applied to every replay handed over here when SetRealSkins is on.
+// Real skins (SetRealSkins): the ghosts drawn in the player's actual, opaque look. The replay itself stays as it is
+// (measured: the game's ghost renderer looks its skin, ghost skin and special class up together in its native catalog;
+// a changed set isn't there and the ghost gets the generic white body), so the real look comes from the session's
+// appearance instead (ApplyRealSkins).
 bool gRealSkins = false;
-std::string JsonStringValue(const std::string& text, const std::string& key, size_t* start, size_t* end) {
-    const size_t k = text.find("\"" + key + "\"");
-    if (k == std::string::npos) return "";
-    const size_t colon = text.find(':', k);
-    const size_t open = colon == std::string::npos ? std::string::npos : text.find('"', colon);
-    if (open == std::string::npos || open > colon + 4) return "";
-    size_t close = open + 1;
-    while (close < text.size() && text[close] != '"') close += text[close] == '\\' ? 2 : 1;
-    if (close >= text.size()) return "";
-    *start = open;
-    *end = close + 1;
-    return text.substr(open + 1, close - open - 1);
-}
-std::string RealSkin(const std::string& json) {
-    // measured: the game's ghost renderer looks the replay's (skin, ghost skin, special class) tuple up in its native
-    // catalog; a changed tuple isn't there and the ghost gets the generic white body. So the replay stays as it is
-    // and the real look comes from the session's appearance instead (ApplyRealSkins).
-    if (true) return json;
-    std::string text = json;
-    size_t a = 0, b = 0;
-    const std::string skin = JsonStringValue(text, "skinMaterial", &a, &b);
-    if (skin.empty() || skin == "None") return json;
-    a = b = 0;
-    JsonStringValue(text, "ghostSkinMaterial", &a, &b);
-    if (b > a) text.replace(a, b - a, "\"" + skin + "\"");
-    a = b = 0;
-    JsonStringValue(text, "accessoryGhostMaterial", &a, &b);
-    if (b > a) text.replace(a, b - a, "\"None\"");
-    return text;
-}
-
 
 Obj Subsystem() {
     Obj controller = game::PlayerController();
@@ -358,7 +328,7 @@ bool Load(const std::string& steamId, const std::string& replayJson, std::string
     const size_t open = at == std::string::npos ? std::string::npos : text.find('{', at);
     const size_t close = open == std::string::npos ? std::string::npos : text.find('}', open);
     if (close != std::string::npos && close - at < 80) text.replace(open, close - open + 1, "{\"result\":" + steamId + "}");
-    const std::wstring wide = eng::Widen(RealSkin(text));
+    const std::wstring wide = eng::Widen(text);
     Params accept(eng::FunctionOn(sub, "AcceptReplayJson"));
     accept.Set("Ticket", ticket, kTicketSize);
     accept.Set("RawJson", eng::FString{wide.c_str(), static_cast<int32_t>(wide.size() + 1), static_cast<int32_t>(wide.size() + 1)});
@@ -406,14 +376,6 @@ bool Select(const std::string& steamId, int visibility, std::string* error) {
     if (!eng::Invoke(sub, p) || !ResultOk(p, error)) return false;
     hostlog::Info("native ghost: " + steamId + " selection " + std::to_string(visibility));
     return true;
-}
-
-bool Visible(const std::string& steamId) {
-    Obj sub = Subsystem();
-    if (!CurrentSession(sub)) return false;
-    const uint8_t* key = KeyOf(sub, steamId, nullptr);
-    std::array<uint8_t, kRecordSize> rec{};
-    return key && Record(sub, key, &rec) && rec[At(sub).visible];
 }
 
 bool Watch(const std::string& steamId, std::string* error) {
@@ -547,7 +509,7 @@ void HookedRivalRequest(Obj context, uint8_t* frame, void* result) {
         auto it = gRivalJson.find(steamId);
         if (it != gRivalJson.end()) {
             Obj sub = Subsystem();
-            const std::wstring wide = eng::Widen(RealSkin(WithSteamId(it->second, steamId)));
+            const std::wstring wide = eng::Widen(WithSteamId(it->second, steamId));
             Params done(eng::FunctionOn(sub, "CompleteRivalReplayRead"));
             done.Set("Ticket", params + 0x68, kTicketSize);
             done.Set("RawJson", eng::FString{wide.c_str(), static_cast<int32_t>(wide.size() + 1), static_cast<int32_t>(wide.size() + 1)});

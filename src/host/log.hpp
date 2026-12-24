@@ -15,4 +15,5 @@ std::wstring DataDir();          // %LOCALAPPDATA%\Ballest\Saved\PluginManager
 
 size_t LineCount();              // lines written this session
 std::string Line(size_t index);  // one of the recent lines, or "" once it has been dropped from memory
+void OpenFile();                 // opens host.log in the player's viewer for .log files, without waiting
 }

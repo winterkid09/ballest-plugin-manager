@@ -15,8 +15,10 @@
 // preview (tools/preview) is a second one that draws them in a browser, without the game. The eng::Weak members and
 // the shown* bookkeeping belong to the game's screen.
 #pragma once
+#include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "manager.hpp"
 #include <vector>
@@ -81,6 +83,8 @@ void HideOwner(int owner);              // a stopped plugin: its windows and pan
 // view and fill it again (a list that changes). Cleared widgets are retired, not freed: the plugin may still hold
 // handles to them, and those stay valid but show nothing.
 enum class Kind { Text, Button, IconButton, Slider, Dropdown, Space, TextArea, TextInput, Image, CheckBox, Rect };
+// An image's path that starts with this names one of the host's own pictures (src/host/pictures), not a file.
+constexpr std::string_view kHostPicture = "host:";
 
 // Where a window lives: its own layer on screen, docked as a section of the track editor's details panel
 // (shown only while pieces are selected, since the panel's section list is), or docked as a row of the game's track
@@ -103,14 +107,19 @@ struct Widget {
     eng::Weak placedSlot;
     bool retired = false;               // cleared from its view
     bool visible = true;                // hidden widgets take no space
+    bool enabled = true, shownEnabled = true;
     std::string text;                   // text, button label, icon name ("play" / "pause"), text input hint, or image file
     float size = 16;                    // text size
     std::string font, typeface;         // a game font asset and typeface ("": the window's, else the engine's)
     float width = 200;                  // slider, dropdown, space, text area, text input and image width; 0 = fill
     float height = 0;                   // text area and image height; 0 = fill
+    Widget* heightOf = nullptr;         // image: as tall as this dropdown is drawn, its width in proportion (SetHeightOf)
+    bool circle = false;                // rectangle in a row: a circle `height` across (AddCircle)
     float textWidth = 0;                // text: a fixed width (0 = as wide as the text)
     bool wrap = false;                  // text: wraps onto more lines at its fixed width
+    bool strike = false;                // text: a line through it (left-aligned, on one line)
     std::string tooltip;                // button: shown when the cursor rests on it
+    bool tooltipDirty = false;
     uint8_t justify = 0;                // text: 0 left, 1 centre, 2 right (ETextJustify)
     bool fill = false;                  // text: takes the row's leftover width, pushing what follows to the right
     float gapBefore = -1;               // pixels between it and the widget before it in its row; -1 the default
@@ -128,6 +137,8 @@ struct Widget {
     bool colorSet = false;              // a colour was given (check box labels keep white otherwise)
     bool clickPending = false, hovered = false, wasPressed = false;         // buttons
     float value = 0;                                                        // slider, 0..1
+    float step = 0;                                                         // slider: what an arrow key moves it by (0..1), 0 = not
+    unsigned long long keyRepeatAt = 0;                                     // slider: when a held arrow key steps again
     bool dragging = false;
     std::vector<std::string> options;                                       // dropdown
     int selected = 0;
@@ -139,6 +150,12 @@ struct Widget {
     bool readOnly = false, readOnlyPending = false;                         // text input: selectable, not editable
     std::string pendingValue;                                               // text input: text for the box
     bool valuePending = false;
+    // text input: a .value set by the script while the box still has keyboard focus (Enter keeps it; see
+    // "keep typing after Enter" below) is held here instead of applied right away: setting the live text while
+    // focused doesn't reliably reach what the box shows or reads back until focus is lost, so applying it then
+    // would either be ignored or show nothing. Applied as pendingValue/valuePending once focus is lost.
+    std::string deferredValue;
+    bool deferredValuePending = false;
     bool submitPending = false, submitRequested = false, focusRequested = false, focused = false;
     bool clearButton = false, clearedPending = false;                       // text input: an x that empties it
     int focusAttempts = 0;
@@ -177,17 +194,36 @@ struct Window {
     bool defaultKept = false;            // the plugin's own place is kept (the first time the window became movable)
     bool dragging = false;
     double dragMouseX = 0, dragMouseY = 0, dragOffsetX = 0, dragOffsetY = 0;
+    // A menu's handle (SetHandle): a strip along its top that drags it, with a chevron that shrinks the window to the
+    // strip. How far the player moved it is kept apart from the plugin's own offset (Storage "window.<n>.movex/movey"),
+    // and the window is always held inside the screen.
+    bool handle = false;
+    bool collapsed = false;                     // shrunk to its handle; whole again the next time it is opened
+    float moveX = 0, moveY = 0;
+    float keepX = 0, keepY = 0;                 // what holding it inside the screen adds, as last applied
+    float fullWidth = 0, fullHeight = 0;        // its size when it isn't shrunk, once it has been laid out
+    float placedX = 0, placedY = 0;             // its slot's position as last set
+    bool placed = false;
+    bool chevronPressed = false, handleLit = false;
+    eng::Weak body, handleBox, handleGrip, handleLines, chevron, chevronIcon;
     float screenWidth = 0, screenHeight = 0;    // fraction of the screen covered, centred; 0 = fit the content
     float rectWidth = 0, rectHeight = 0;        // SetRect: a fixed size in pixels (0 = fit the content)
     bool rectPending = false;                   // SetRect on a built window: moved and sized in place, not rebuilt
     float sidebarWidth = 0;                     // 0 = no sidebar
     float paddingX = -1, paddingY = -1;         // SetPadding: space inside the edges; -1 the default
     float rowGap = -1;                          // SetRowGap: pixels between rows; -1 the default (8, 4 in a card)
+    struct RowSize {
+        float height = 0, gap = -1;             // at least this tall; pixels above it (-1: as the other rows)
+    };
+    std::map<int, RowSize> rowSizes;            // SetRowSize, by row
     bool addingToSidebar = false;
     std::vector<int> rowView{0};                // the view each row belongs to; -1 for the header
     std::vector<bool> rowRetired{false};        // rows of a cleared view
     std::vector<int> rowCard{-1};               // the card each row is in, or -1
     int openCard = -1;                          // the card new rows go into, or -1
+    std::vector<int> rowFold{-1};               // the fold (StartFold) each row is in, or -1
+    int openFold = -1;                          // the fold new rows go into, or -1
+    std::vector<bool> foldOpen;                 // by fold: its rows are shown
     int cards = 0;
     // Clickable cards (StartCard(true)): a click on the card anywhere but its buttons
     std::vector<bool> cardClickable;
@@ -195,6 +231,22 @@ struct Window {
     std::vector<bool> cardPressed, cardClickPending, cardShownHover;
     std::vector<Color> cardColor;               // SetCardStyle: this card's own colour (alpha < 0: the window's)
     std::vector<float> cardPadX, cardPadY;      // and padding (-1: the default 14 x 10)
+    struct Picture {
+        std::string path;
+        float width = 0, height = 0;
+        std::vector<std::string> slides;        // SetCardSlideshow: shown in its place in turn, while the mouse is over it
+        float slideSeconds = 0;
+        eng::Weak image;                        // the widget
+        int slide = -1;                         // the one on screen, -1: the picture itself
+        double slideSince = 0;
+    };
+    struct Frame {
+        bool on = false;
+        float left = 0, width = 0;              // where it starts in the row, and how wide it is (0: the rest of it)
+        Color color;
+    };
+    std::vector<Frame> cardFrame;               // SetCardFrame: a thin line around the card
+    std::vector<Picture> cardPicture;           // SetCardPicture: left of the card's rows; none while the width is 0
     Color cardBackground{0.12f, 0.13f, 0.16f, 1};
     int addRow = 0;                             // the row new widgets go into
     int views = 1;
@@ -207,6 +259,8 @@ struct Window {
     std::vector<eng::Weak> viewBoxes;
     std::vector<eng::Weak> rowBoxes;            // each row's box: collapsed, gap and all, while every widget in it is hidden
     std::vector<int8_t> rowShown;               // as last applied: 1 shown, 0 collapsed, -1 not yet
+    std::vector<eng::Weak> cardOuters;          // each card with its frame: collapsed while its rows are in a closed fold
+    std::vector<int8_t> cardShown;              // as last applied, like rowShown
     eng::Weak slot, dragSurface;                // the border's canvas slot, and the invisible button dragged
     int generation = -1;
     bool shownVisible = false;
@@ -230,8 +284,18 @@ void StartHeader(Window* w);            // rows added after this sit above the v
 int StartCard(Window* w, bool clickable = false);   // rows added after this share one rounded box, until EndCard
 bool CardClicked(Window* w, int card);  // a clickable card clicked (not on one of its buttons) since last asked
 void SetCardStyle(Window* w, int card, Color color, float padX, float padY);
+void SetCardFrame(Window* w, int card, float left, float width, Color color);
+void SetCardPicture(Window* w, int card, const std::string& path, float width, float height);
+void SetCardSlideshow(Window* w, int card, const std::vector<std::string>& paths, float seconds);
 void EndCard(Window* w);
+// A fold: rows added after this, cards among them, are shown and hidden together (SetFoldOpen), until EndFold or a new
+// view. Hidden they take no room. Opening one changes only visibility; nothing is rebuilt.
+int StartFold(Window* w, bool open);
+void EndFold(Window* w);
+void SetFoldOpen(Window* w, int fold, bool open);
+bool Folded(const Window& w, const Widget& item);       // it is in a closed fold
 void SetMovable(Window* w, bool movable, const std::string& pluginId);
+void SetHandle(Window* w, bool handle, const std::string& pluginId);
 void ResetPositions(const std::string& pluginId);   // movable windows of a plugin back where the plugin put them
 bool HasMovable(const std::string& pluginId);
 Widget* AddWidget(Window* w, Kind kind, const std::string& text, float sizeOrWidth);

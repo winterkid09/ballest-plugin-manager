@@ -865,7 +865,6 @@ bool Undo() {
 // plugin is stopped or unloaded. Not in a test run (there is no editing then).
 
 bool RefusedForJoiner(const char* what);
-bool StepOpen() { return gStepDepth > 0; }
 void FlushHeldStep();
 bool BeginUndoStep(const std::string& description) {
     if (RefusedForJoiner("an undo step from a plugin")) return false;
@@ -3078,7 +3077,6 @@ eng::Weak gHotkeyGroup;
 size_t gHotkeyGroupRows = 0;
 
 Obj ChildAt(Obj panel, int i) { return panel ? eng::Call(panel, "GetChildAt", int32_t{i}).ReturnObj() : nullptr; }
-int ChildCount(Obj panel) { return panel ? eng::Call(panel, "GetChildrenCount").ReturnAs<int32_t>(0) : 0; }
 void CopySlotPadding(Obj from, Obj to) {
     Obj a = from ? eng::ReadObj(from, "Slot") : nullptr, b = to ? eng::ReadObj(to, "Slot") : nullptr;
     w::Margin padding{};

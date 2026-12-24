@@ -1,5 +1,7 @@
 #include "input.hpp"
 
+#include "recorder/close_guard.hpp"
+
 #include <windows.h>
 
 #include <atomic>
@@ -12,6 +14,7 @@ namespace {
 
 bool gDown[kKeyCount] = {}, gWasDown[kKeyCount] = {};
 int gSimulated = 0;
+bool gCovered = false, gCoverHeld = false;
 bool gHeld[kKeyCount] = {};             // test hook: keys reported as held whatever the keyboard says
 
 bool GameHasFocus() {
@@ -30,6 +33,9 @@ std::atomic<int> gWheelDelta{0};
 double gWheel = 0;
 
 LRESULT CALLBACK WheelProc(HWND window, UINT message, WPARAM w, LPARAM l) {
+    if (message == WM_CLOSE && closeguard::KeepOpen(window)) return 0;
+    if (message == WM_QUERYENDSESSION) closeguard::SessionAsked(window);
+    if (message == WM_ENDSESSION && w) closeguard::SessionEnding();
     if (message == WM_MOUSEWHEEL) gWheelDelta += GET_WHEEL_DELTA_WPARAM(w);
     return CallWindowProcW(gOriginalProc, window, message, w, l);
 }
@@ -109,6 +115,9 @@ void Frame() {
         ReadPads(now);
         HookWheel();
     }
+    bool& click = now[PrimaryButton()];
+    gCoverHeld = click && (gCoverHeld || (gCovered && !gDown[PrimaryButton()]));
+    if (gCoverHeld) click = false;
     gWheel = gWheelDelta.exchange(0) / static_cast<double>(WHEEL_DELTA);
     if (!focus) gWheel = 0;
     for (int key = 1; key < kKeyCount; ++key) {
@@ -131,6 +140,9 @@ void Simulate(int key) { gSimulated = Valid(key) ? key : 0; }
 void SimulateHeld(int key, bool held) {
     if (Valid(key)) gHeld[key] = held;
 }
+
+void Cover(bool on) { gCovered = on; }
+bool CoverHeld() { return gCoverHeld; }
 
 int AnyPressed() {
     // Shift, Ctrl and Alt are reported as their left/right keys too (0xA0..0xA5); only the generic ones count here.

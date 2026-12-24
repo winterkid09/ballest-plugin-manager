@@ -181,10 +181,4 @@ void Pair::Finish() {
         if (!f.drawn && f.glow.Get()) HideOne(f);
 }
 
-void Pair::Hide() {
-    for (Fx& f : fx)
-        if (f.glow.Get()) HideOne(f);
-    current.clear();
-}
-
 }  // namespace hoverfx

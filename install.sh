@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Installs the Ballest plugin manager (Git Bash on Windows, or bash on Linux and the Steam Deck).
+# Installs the Ballest plugin manager with PB Recorder (Git Bash on Windows, or bash on Linux and the Steam Deck).
 #
 #   ./install.sh                 finds the game, downloads the latest release, checks it, installs it
-#   ./install.sh --from-build    installs this checkout's build/version.dll and plugins/ instead (developers)
+#   ./install.sh --from-build    installs what ./build.sh made here instead, and PB-Recorder from the folder next to this
+#                                one (developers; see tools/package.sh)
 #   ./install.sh --game "<dir>"  the game's Ballest\Binaries\Win64 folder, if it cannot be found
 #   ./install.sh --dry-run       shows what it would do, changes nothing
 #
-# The game is found through Steam (tools/find_game.sh). The release's version.dll is checked against the SHA-256 in
-# this repo's registry.json before anything is copied. Plugins installed from the in-game browser, and
+# The game is found through Steam (tools/find_game.sh). The download is checked against the SHA-256 published
+# with it before anything is copied. Plugins installed from the in-game browser, and
 # plugins\DISABLED, are left alone. Nothing here needs administrator rights or sudo.
 set -euo pipefail
 
-REPO="AnythingGoes-ballest/ballest-plugin-manager"
+REPO="winterkid09/PB-Recorder"       # its releases hold the plugin manager build PB Recorder needs
 FROM_BUILD=0 DRY_RUN=0 GAME=""
 
 while [ $# -gt 0 ]; do
@@ -19,7 +20,7 @@ while [ $# -gt 0 ]; do
     --from-build) FROM_BUILD=1 ;;
     --dry-run) DRY_RUN=1 ;;
     --game) GAME="$2"; shift ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -57,10 +58,8 @@ trap 'rm -rf "$WORK"' EXIT
 
 if [ $FROM_BUILD = 1 ]; then
   HERE=$(cd "$(dirname "$0")" && pwd)
-  [ -f "$HERE/build/version.dll" ] || fail "no build/version.dll here; run ./build.sh first"
-  mkdir -p "$WORK/release"
-  cp "$HERE/build/version.dll" "$WORK/release/"
-  cp -r "$HERE/plugins" "$WORK/release/plugins"
+  bash "$HERE/tools/package.sh" folder || fail "nothing to install; run ./build.sh first"
+  RELEASE="$HERE/build/release/files"
   say "installing this checkout's build"
 else
   say "looking up the latest release of $REPO"
@@ -70,28 +69,22 @@ else
   [ -n "$tag" ] && [ -n "$zip_url" ] || fail "the latest release has no zip"
   say "latest release: $tag"
   curl -fsSL -o "$WORK/release.zip" "$zip_url" || fail "download failed: $zip_url"
-  mkdir -p "$WORK/release"
-  unpack "$WORK/release.zip" "$WORK/release" || fail "could not unpack the release"
-  [ -f "$WORK/release/version.dll" ] || fail "the release zip has no version.dll"
-
-  # The DLL must be the one the registry names for this release.
-  registry=$(curl -fsSL "https://raw.githubusercontent.com/$REPO/main/registry.json") || fail "could not read registry.json"
-  expected=$(printf '%s' "$registry" | tr -d '\n' | sed -n 's/.*"host"[^}]*"dll_sha256":[[:space:]]*"\([0-9a-f]*\)".*/\1/p')
-  expected_version=$(printf '%s' "$registry" | tr -d '\n' | sed -n 's/.*"host":[[:space:]]*{[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p')
-  actual=$(sha256sum "$WORK/release/version.dll" | cut -d' ' -f1)
-  if [ "v$expected_version" = "$tag" ]; then
-    [ "$actual" = "$expected" ] || fail "version.dll does not match the SHA-256 in registry.json; not installing"
-    say "version.dll matches the registry's SHA-256"
-  else
-    say "note: the registry lists host $expected_version, not $tag, so the DLL is not checked against it"
-  fi
+  expected=$(curl -fsSL "$zip_url.sha256" | cut -d' ' -f1) || fail "download failed: $zip_url.sha256"
+  [ "$(sha256sum "$WORK/release.zip" | cut -d' ' -f1)" = "$expected" ] ||
+    fail "the download does not match its SHA-256; not installing"
+  RELEASE="$WORK/release"
+  mkdir -p "$RELEASE"
+  unpack "$WORK/release.zip" "$RELEASE" || fail "could not unpack the release"
+  [ -f "$RELEASE/version.dll" ] || fail "the release zip has no version.dll"
 fi
 
 # --- install ----------------------------------------------------------------------------------------------------
 say "installing into $GAME"
-run cp "$WORK/release/version.dll" "$GAME/version.dll"
+for file in version.dll libpyrowave-shared-1.dll THIRD-PARTY-NOTICES.txt; do
+  [ ! -f "$RELEASE/$file" ] || run cp "$RELEASE/$file" "$GAME/$file"
+done
 run mkdir -p "$GAME/plugins"
-for dir in "$WORK/release/plugins"/*/; do
+for dir in "$RELEASE/plugins"/*/; do
   name=$(basename "$dir")
   run rm -rf "$GAME/plugins/$name"
   run cp -r "$dir" "$GAME/plugins/$name"
@@ -107,4 +100,4 @@ if [ $ON_WINDOWS = 0 ]; then
   say ""
   say "without it the game starts without the plugin manager"
 fi
-say "done: start Ballest and look for 'plugins' in the footer"
+say "done: start Ballest and look for 'plugins' and 'PB recorder' in the footer"

@@ -16,6 +16,7 @@
 #include "workshop.hpp"
 #include "hub.hpp"
 #include "browser.hpp"
+#include "recorder/close_guard.hpp"
 #include "cosmetics.hpp"
 #include "customize.hpp"
 #include "models.hpp"
@@ -34,6 +35,8 @@
 #include "packages.hpp"
 #include "plugins.hpp"
 #include "race.hpp"
+#include "recorder/recording.hpp"
+#include "recorder/recorder_status.hpp"
 #include "splitref.hpp"
 #include "localrecords.hpp"
 #include "runs.hpp"
@@ -92,6 +95,8 @@ void AfterFault() {
     const std::string where = "host +" + hostlog::Hex(gFaultAt - gHostStart);
     if (plugins::RecoverFromFault(where)) return;               // logged as that plugin's status
     gHostOff = true;
+    recording::Shutdown();
+    recstatus::Shutdown();
     hostlog::Error("the host crashed (" + where + "); plugins are off until the game restarts");
 }
 std::wstring gGameDir, gPluginsDir;
@@ -118,6 +123,9 @@ void HostFrame(float dt) {
     lobby::Frame();
     createpage::Frame();
     race::Frame();
+    recording::Frame();
+    closeguard::Frame();            // asks before the game closes with a recording unsaved
+    recstatus::Frame();             // the recorder's status icon (its own window; a status change shows at once)
     runs::Frame();                  // the player's own recent runs (after race: it reads the run)
     localrecords::Frame();          // the game's records cleared for a plugin, once their map is raced
     splitref::Frame();              // a plugin's split reference in the timer's delta box (after runs: the finish)
@@ -203,7 +211,7 @@ DWORD WINAPI InitThread(LPVOID) {
     const std::wstring exe = ExePath();
     gGameDir = exe.substr(0, exe.find_last_of(L'\\'));
     hostlog::Open();
-    hostlog::Info(std::string("Ballest plugin host ") + plugins::kHostVersion + " starting");
+    hostlog::Info(std::string("Ballest plugin host ") + plugins::HostLabel() + " starting");
     // A sandboxed test copy with a plugins folder of its own (in its data folder) runs those plugins, so copies
     // being worked on side by side don't share one set; and it leaves the shared install (version.dll) alone.
     gPluginsDir = gGameDir + L"\\plugins";

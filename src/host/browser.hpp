@@ -10,7 +10,6 @@ namespace browser {
 
 void Open();
 void Close();
-bool IsOpen();
 void Frame();                   // every frame, after customize::Frame
 
 }  // namespace browser

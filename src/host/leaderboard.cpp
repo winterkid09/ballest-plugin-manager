@@ -186,7 +186,6 @@ struct ExtraRow {
     bool ghost = false, pinned = false;
     int rank = 0;                               // 0: its position in the list
     bool lit = false;                           // its ghost is the game's ghost now (SetRowGhost): lime background
-    bool operator!=(const ExtraRow& o) const { return name != o.name || time != o.time || ghost != o.ghost || pinned != o.pinned || rank != o.rank || lit != o.lit; }
 };
 // A plugin's hiscores for one track (SetSource), shown in place of the game's list while that track is raced.
 std::vector<ExtraRow> gSourceRows;

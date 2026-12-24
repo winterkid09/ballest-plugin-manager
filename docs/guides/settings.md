@@ -44,6 +44,8 @@ Numbers are kept between `min` and `max`. Allowed types: `bool`, `int`, `uint`, 
 | `name="..."` | What the settings page calls it. Without it, the variable's name is used. |
 | `description="..."` | A line of explanation under the name. |
 | `min=` and `max=` | The allowed range. With both, the setting gets a slider. |
+| `readonly` | A text your plugin shows: the player sees the value but can't change it, and it is never saved. Assign the variable whenever it changes. |
+| `button="..."` | For a `bool`: a button with this text (see below). |
 | `choices="A\|B\|C"` | For a `string`: the values it can have, separated by `\|`, shown as a dropdown (host 0.21.0 and newer; an older host shows a text box). Any other value is refused. |
 | `hidden` | Saved, but not shown on the settings page. Useful for values your plugin sets itself. |
 
@@ -61,6 +63,30 @@ void OnSettingsChanged()
 ```
 
 Call it yourself at the end of `Main()` too, so the first frame uses the saved values.
+
+## Buttons and texts
+
+A page can also show what your plugin is doing and offer an action:
+
+```cpp
+[Setting readonly name="State"]
+string State = "Waiting";
+
+[Setting button="open" name="Log file"]
+bool OpenLog = false;
+
+void OnSettingsChanged()
+{
+    if (OpenLog)
+    {
+        OpenLog = false;        // ready for the next press
+        Log::OpenFile();
+    }
+}
+```
+
+Pressing the button sets its variable to `true` and calls `OnSettingsChanged()`. Neither is saved. They require a host
+newer than 0.40.2.
 
 ## Saving
 

@@ -360,9 +360,6 @@ ux::Node& Pic(Layer& l, const std::string& key, int z, const Rect& r, const char
     return Texture(l, key, z, r, Built(picture), own ? tint : ux::Themed(tint, fade ? 0 : 2), radius);
 }
 
-ux::Node& Material(Layer& l, const std::string& key, int z, const Rect& r, const wchar_t* path, double radius, double alpha) {
-    return MaterialOf(l, key, z, r, ux::LoadMaterial(path), radius, alpha);
-}
 
 ux::Node& MaterialOf(Layer& l, const std::string& key, int z, const Rect& r, Obj material, double radius, double alpha) {
     static ux::Node none;                   // (not loaded (yet): nothing drawn, not a plain box in its place)
@@ -449,6 +446,8 @@ double Para(Layer& l, const std::string& key, int z, const std::string& s, doubl
     e.node.Text(s);
     e.node.Tint(c);
     e.node.Box(r.x, r.y, r.w, std::max(r.h, 20.0));
+    // It is only wrapped once it has been drawn: one scrolled out of sight is as wide as all its words and a line high.
+    if (e.width > r.w + 1) e.width = e.height = 0;
     Measure(e, key + "@" + std::to_string(reinterpret_cast<uintptr_t>(&l)), s + "|" + std::to_string(static_cast<int>(r.w)), true);
     return e.height;
 }

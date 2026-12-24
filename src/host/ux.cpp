@@ -414,6 +414,16 @@ struct Embedded {
 #include "pictures.inc"
 }  // namespace
 
+bool PictureBytes(const char* name, const unsigned char** data, size_t* size) {
+    for (const Embedded& e : kPictures) {
+        if (std::strcmp(e.name, name) != 0) continue;
+        *data = e.data;
+        *size = e.size;
+        return true;
+    }
+    return false;
+}
+
 Obj Picture(const char* name) {
     for (const Embedded& e : kPictures) {
         if (std::strcmp(e.name, name) != 0) continue;
@@ -828,8 +838,6 @@ bool Click::Update(const Node& hit) {
 }
 
 // --- plain pieces ----------------------------------------------------------------------------------------------------
-Obj Spawn(const char* cls, Obj tree) { return w::Spawn(cls, tree); }
-
 Obj TextBlock(Obj tree, const std::string& s, double px, const Color& c, const char* face) {
     Obj text = w::Spawn("TextBlock", tree);
     if (!text) return nullptr;

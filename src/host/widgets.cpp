@@ -203,13 +203,6 @@ void CopyFont(Obj from, Obj to, float sizeScale) {
     }
 }
 
-void SetFontObject(Obj textBlock, Obj font) {
-    if (!textBlock || !font) return;
-    eng::Prop last;
-    const int off = eng::NestedOffset(eng::ClassOf(textBlock), {"Font", "FontObject"}, &last);
-    if (off >= 0 && last.size == sizeof font) std::memcpy(textBlock + off, &font, sizeof font);
-}
-
 void WriteSlateColor(Obj widget, std::vector<const char*> path, Color c) {
     if (!widget) return;
     path.push_back("SpecifiedColor");
@@ -280,6 +273,45 @@ void NoButtonPadding(Obj button) {
         const int at = eng::NestedOffset(cls, {"WidgetStyle", which}, &margin);
         if (at >= 0 && margin.size == 16) std::memset(button + at, 0, 16);       // FMargin: four floats
     }
+}
+
+// A dropdown's open list rows, indented `extraLeft` pixels further right than its style's own left padding
+// (FComboBoxStyle.MenuRowPadding, an FMargin: left, top, right, bottom floats), so they can be lined up with the
+// closed box's own chosen value (its separate ContentPadding, untouched here) instead of starting flush with the
+// list's edge.
+void IndentDropdownRows(Obj combo, float extraLeft) {
+    if (!combo) return;
+    Obj cls = eng::ClassOf(combo);
+    eng::Prop margin;
+    const int at = eng::NestedOffset(cls, {"WidgetStyle", "MenuRowPadding"}, &margin);
+    if (at < 0 || margin.size != 16) {
+        static bool logged = false;
+        if (!logged) hostlog::Warn("dropdown row indent: MenuRowPadding is not laid out as measured; list items are not moved");
+        logged = true;
+        return;
+    }
+    float m[4];
+    std::memcpy(m, combo + at, sizeof m);
+    m[0] += extraLeft;
+    std::memcpy(combo + at, m, sizeof m);
+}
+
+// A dropdown's arrow, `left` units further from (negative: closer to) the box's right edge than its style puts it
+// (FComboButtonStyle.DownArrowPadding, an FMargin). The chosen value gets the room or gives it.
+void MoveDropdownArrow(Obj combo, float left) {
+    if (!combo) return;
+    eng::Prop margin;
+    const int at = eng::NestedOffset(eng::ClassOf(combo), {"WidgetStyle", "ComboButtonStyle", "DownArrowPadding"}, &margin);
+    if (at < 0 || margin.size != 16) {
+        static bool logged = false;
+        if (!logged) hostlog::Warn("dropdown arrow: DownArrowPadding is not laid out as expected; the arrow is not moved");
+        logged = true;
+        return;
+    }
+    float m[4];
+    std::memcpy(m, combo + at, sizeof m);
+    m[2] += left;
+    std::memcpy(combo + at, m, sizeof m);
 }
 
 // A button's state brushes (WidgetStyle.Normal / Hovered / Pressed / Disabled) as plain rounded boxes, so its

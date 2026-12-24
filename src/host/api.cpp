@@ -41,6 +41,11 @@
 #include "packages.hpp"
 #include "pluginnet.hpp"
 #include "screen.hpp"
+#include "recorder/gameusersettings.hpp"
+#include "recorder/common.hpp"
+#include "recorder/history.hpp"
+#include "recorder/history_preview.hpp"
+#include "recorder/recording.hpp"
 #include "splitref.hpp"
 #include "localrecords.hpp"
 #include "json.hpp"
@@ -119,6 +124,7 @@ std::string PluginStatus(unsigned i) { return PluginAt(i).status; }
 std::string PluginAuthor(unsigned i) { return PluginAt(i).author; }
 std::string PluginDescription(unsigned i) { return PluginAt(i).description; }
 CScriptArray* PluginNetDomains(unsigned i);       // below (StringArrayOf)
+CScriptArray* StringArrayOf(const std::vector<std::string>& values);
 std::string PluginIcon(unsigned i) { return PluginAt(i).icon; }
 bool PluginEssential(unsigned i) { return PluginAt(i).essential; }
 bool PluginInstalled(const std::string& id) { return plugins::Find(id, nullptr); }
@@ -162,6 +168,8 @@ std::string SettingPlugin(unsigned i) { return SettingAt(i).pluginId; }
 std::string SettingName(unsigned i) { return SettingAt(i).name; }
 std::string SettingDescription(unsigned i) { return SettingAt(i).description; }
 bool SettingHidden(unsigned i) { return SettingAt(i).hidden; }
+bool SettingReadOnly(unsigned i) { return SettingAt(i).readOnly; }
+std::string SettingButton(unsigned i) { return SettingAt(i).button; }
 bool SettingHasRange(unsigned i) { return SettingAt(i).hasRange; }
 double SettingMin(unsigned i) { return SettingAt(i).min; }
 double SettingMax(unsigned i) { return SettingAt(i).max; }
@@ -417,6 +425,25 @@ ui::Widget* WinTextAt(ui::Window* w, const std::string& s, float size, float x, 
 ui::Widget* WinRectAt(ui::Window* w, float x, float y, float width, float height) {
     return ui::AddPlaced(w, ui::Kind::Rect, "", 0, x, y, width, height);
 }
+// A rule in the window's own flow: a row of its own (or a share of one) as wide as the row, `height` tall, grey until
+// Rect.SetColor says otherwise.
+void WinRowSize(ui::Window* w, float height, float gap) {
+    w->rowSizes[w->addRow] = {height < 0 ? 0 : height, gap < 0 ? -1 : gap};
+    w->layoutDirty = true;
+}
+ui::Widget* WinLine(ui::Window* w, float height) {
+    ui::Widget* line = ui::AddWidget(w, ui::Kind::Rect, "", 0);
+    line->height = height < 1 ? 1 : height;
+    line->color = {0.45f, 0.45f, 0.5f, 0.8f};
+    return line;
+}
+// A filled circle in the window's own flow, white until Rect.SetColor says otherwise.
+ui::Widget* WinCircle(ui::Window* w, float diameter) {
+    ui::Widget* circle = ui::AddWidget(w, ui::Kind::Rect, "", 0);
+    circle->circle = true;
+    circle->height = diameter < 1 ? 1 : diameter;
+    return circle;
+}
 void PlacedMove(ui::Widget* item, float x, float y) { ui::Place(item, x, y, item->pw, item->ph); }
 void RectPlace(ui::Widget* item, float x, float y, float width, float height) { ui::Place(item, x, y, width, height); }
 void RectColor(ui::Widget* item, float r, float g, float b, float a) {
@@ -481,6 +508,7 @@ ui::Widget* WinImage(ui::Window* w, const std::string& path, float width, float 
     image->height = height;
     return image;
 }
+void ImageHeightOf(ui::Widget* w, ui::Widget* dropdown) { w->heightOf = dropdown; }
 ui::Widget* WinTextInput(ui::Window* w, float width, const std::string& hint, float size) {
     ui::Widget* input = ui::AddWidget(w, ui::Kind::TextInput, hint, width);
     input->size = size;
@@ -514,6 +542,11 @@ void SetWidgetGapBefore(ui::Widget* w, float gap) {
     w->gapBefore = gap < 0 ? -1 : gap;
     w->window->layoutDirty = true;
 }
+void SetTextStrike(ui::Widget* w, bool on) {
+    if (w->strike == on) return;
+    w->strike = on;
+    w->window->layoutDirty = true;
+}
 void SetTextAlign(ui::Widget* w, int align) {
     if (w->justify == static_cast<uint8_t>(align < 0 ? 0 : align > 2 ? 2 : align)) return;
     w->justify = static_cast<uint8_t>(align < 0 ? 0 : align > 2 ? 2 : align);
@@ -521,8 +554,12 @@ void SetTextAlign(ui::Widget* w, int align) {
 }
 void SetWidgetVisible(ui::Widget* w, bool visible) { w->visible = visible; }
 bool GetWidgetVisible(ui::Widget* w) { return w->visible; }
+void SetWidgetEnabled(ui::Widget* w, bool enabled) { w->enabled = enabled; }
+bool GetWidgetEnabled(ui::Widget* w) { return w->enabled; }
 void WinSetMovable(ui::Window* w, bool movable) { ui::SetMovable(w, movable, plugins::CurrentId()); }
 bool WinGetMovable(ui::Window* w) { return w->movable; }
+void WinSetHandle(ui::Window* w, bool on) { ui::SetHandle(w, on, plugins::CurrentId()); }
+bool WinGetHandle(ui::Window* w) { return w->handle; }
 bool WinGetHovered(ui::Window* w) { return ui::windows::Hovered(w); }
 std::string GetWidgetText(ui::Widget* w) { return w->text; }
 void TextColor(ui::Widget* w, float r, float g, float b, float a) {
@@ -536,6 +573,8 @@ void SliderSet(ui::Widget* w, float v) {
     if (!w->dragging) w->value = v < 0 ? 0 : (v > 1 ? 1 : v);        // the user's drag wins
 }
 bool SliderDragging(ui::Widget* w) { return w->dragging; }
+float SliderStepGet(ui::Widget* w) { return w->step; }
+void SliderStepSet(ui::Widget* w, float v) { w->step = v < 0 ? 0 : (v > 1 ? 1 : v); }
 void DropdownAdd(ui::Widget* w, const std::string& s) { ui::AddOption(w, s); }
 void DropdownClear(ui::Widget* w) { ui::ClearOptions(w); }
 int DropdownGet(ui::Widget* w) { return w->selected; }
@@ -554,8 +593,15 @@ void InputFocus(ui::Widget* w) {
 }
 void InputSubmit(ui::Widget* w) { w->submitRequested = true; }
 void InputSetValue(ui::Widget* w, const std::string& s) {
-    w->pendingValue = s;
-    w->valuePending = true;
+    // While the box has keyboard focus (Enter keeps it: "keep typing after Enter"), hold this instead of applying
+    // it right away; Sync() applies it once focus is lost.
+    if (w->focused) {
+        w->deferredValue = s;
+        w->deferredValuePending = true;
+    } else {
+        w->pendingValue = s;
+        w->valuePending = true;
+    }
 }
 void InputClearOnSubmit(ui::Widget* w, bool on) { w->clearOnSubmit = on; }
 void InputClearButton(ui::Widget* w, bool on) { w->clearButton = on; }
@@ -586,12 +632,26 @@ bool WinCardClicked(ui::Window* w, int card) { return ui::CardClicked(w, card); 
 void WinSetCardStyle(ui::Window* w, int card, float r, float g, float b, float a, float padX, float padY) {
     ui::SetCardStyle(w, card, {r, g, b, a}, padX, padY);
 }
-void ButtonTooltip(ui::Widget* w, const std::string& text) {
+void WinSetCardFrame(ui::Window* w, int card, float left, float width, float r, float g, float b, float a) {
+    ui::SetCardFrame(w, card, left, width, {r, g, b, a});
+}
+void WidgetTooltip(ui::Widget* w, const std::string& text) {
     if (w->tooltip == text) return;
     w->tooltip = text;
-    w->window->layoutDirty = true;
+    w->tooltipDirty = true;
+}
+void WinSetCardPicture(ui::Window* w, int card, const std::string& path, float width, float height) {
+    ui::SetCardPicture(w, card, path, width, height);
+}
+void WinSetCardSlideshow(ui::Window* w, int card, const CScriptArray& paths, float seconds) {
+    std::vector<std::string> files;
+    for (asUINT i = 0; i < paths.GetSize(); ++i) files.push_back(*static_cast<const std::string*>(paths.At(i)));
+    ui::SetCardSlideshow(w, card, files, seconds);
 }
 void WinEndCard(ui::Window* w) { ui::EndCard(w); }
+int WinStartFold(ui::Window* w, bool open) { return ui::StartFold(w, open); }
+void WinEndFold(ui::Window* w) { ui::EndFold(w); }
+void WinSetFoldOpen(ui::Window* w, int fold, bool open) { ui::SetFoldOpen(w, fold, open); }
 void WinCardBackground(ui::Window* w, float r, float g, float b, float a) {
     if (w->cardBackground.r == r && w->cardBackground.g == g && w->cardBackground.b == b && w->cardBackground.a == a) return;
     w->cardBackground = {r, g, b, a};
@@ -880,6 +940,7 @@ void RegisterCore() {
     Global("void Error(const string &in)", asFUNCTION(LogError));
     Global("uint LineCount()", asFUNCTION(LogLineCount));
     Global("string Line(uint)", asFUNCTION(LogLine));
+    Global("void OpenFile()", asFUNCTION(hostlog::OpenFile));
 
     e->SetDefaultNamespace("Host");
     Global("string Version()", asFUNCTION(HostVersion));
@@ -927,6 +988,8 @@ void RegisterCore() {
     Global("string Description(uint)", asFUNCTION(SettingDescription));
     Global("string Kind(uint)", asFUNCTION(SettingKind));
     Global("bool Hidden(uint)", asFUNCTION(SettingHidden));
+    Global("bool ReadOnly(uint)", asFUNCTION(SettingReadOnly));
+    Global("string Button(uint)", asFUNCTION(SettingButton));
     Global("bool HasRange(uint)", asFUNCTION(SettingHasRange));
     Global("double Min(uint)", asFUNCTION(SettingMin));
     Global("double Max(uint)", asFUNCTION(SettingMax));
@@ -992,6 +1055,7 @@ void RegisterUi() {
     Method("Window", "void SetCornerRadius(float)", asFUNCTION(WinCornerRadius));
     Method("Window", "void SetPadding(float x, float y)", asFUNCTION(WinPadding));
     Method("Window", "void SetRowGap(float)", asFUNCTION(WinRowGap));
+    Method("Window", "void SetRowSize(float height, float gap = -1)", asFUNCTION(WinRowSize));
     Method("Window", "void SetFont(const string &in font, const string &in typeface = \"\")", asFUNCTION(WinFont));
     Method("Text", "void SetFont(const string &in font, const string &in typeface = \"\")", asFUNCTION(TextFont));
     Method("Button", "void SetTextColor(float, float, float, float)", asFUNCTION(ButtonTextColor));
@@ -1007,6 +1071,8 @@ void RegisterUi() {
     Method("Window", "Text@ AddText(const string &in, float size = 16)", asFUNCTION(WinText));
     Method("Window", "Text@ AddTextAt(const string &in, float size, float x, float y)", asFUNCTION(WinTextAt));
     Method("Window", "Rect@ AddRect(float x, float y, float width, float height)", asFUNCTION(WinRectAt));
+    Method("Window", "Rect@ AddLine(float height = 1)", asFUNCTION(WinLine));
+    Method("Window", "Rect@ AddCircle(float diameter)", asFUNCTION(WinCircle));
     Method("Window", "Button@ AddButton(const string &in)", asFUNCTION(WinButton));
     Method("Window", "Button@ AddIconButton(const string &in)", asFUNCTION(WinIconButton));
     Method("Window", "Slider@ AddSlider(float)", asFUNCTION(WinSlider));
@@ -1029,13 +1095,22 @@ void RegisterUi() {
     Method("Window", "void StartHeader()", asFUNCTION(WinStartHeader));
     Method("Window", "int StartCard(bool clickable = false)", asFUNCTION(WinStartCard));
     Method("Window", "bool CardClicked(int card)", asFUNCTION(WinCardClicked));
+    Method("Window", "void SetCardFrame(int card, float left = 0, float width = 0, float r = 0.45f, float g = 0.45f, float b = 0.5f, float a = 0.8f)",
+           asFUNCTION(WinSetCardFrame));
     Method("Window", "void SetCardStyle(int card, float r, float g, float b, float a, float padX = -1, float padY = -1)", asFUNCTION(WinSetCardStyle));
+    Method("Window", "void SetCardPicture(int card, const string &in path, float width, float height)", asFUNCTION(WinSetCardPicture));
+    Method("Window", "void SetCardSlideshow(int card, const array<string> &in paths, float seconds)", asFUNCTION(WinSetCardSlideshow));
     Method("Window", "void EndCard()", asFUNCTION(WinEndCard));
+    Method("Window", "int StartFold(bool open = true)", asFUNCTION(WinStartFold));
+    Method("Window", "void EndFold()", asFUNCTION(WinEndFold));
+    Method("Window", "void SetFoldOpen(int fold, bool open)", asFUNCTION(WinSetFoldOpen));
     Method("Window", "void SetCardBackground(float, float, float, float)", asFUNCTION(WinCardBackground));
     Method("Window", "void set_zOrder(int) property", asFUNCTION(WinSetZOrder));
     Method("Window", "int get_zOrder() property", asFUNCTION(WinGetZOrder));
     Method("Window", "void set_movable(bool) property", asFUNCTION(WinSetMovable));
     Method("Window", "bool get_movable() property", asFUNCTION(WinGetMovable));
+    Method("Window", "void set_handle(bool) property", asFUNCTION(WinSetHandle));
+    Method("Window", "bool get_handle() property", asFUNCTION(WinGetHandle));
     Method("Window", "bool get_hovered() property", asFUNCTION(WinGetHovered));
     Method("Window", "void ShowView(int)", asFUNCTION(WinShowView));
     Method("Window", "void ClearView(int)", asFUNCTION(WinClearView));
@@ -1054,21 +1129,31 @@ void RegisterUi() {
         Method(type, "void set_visible(bool) property", asFUNCTION(SetWidgetVisible));
         Method(type, "bool get_visible() property", asFUNCTION(GetWidgetVisible));
     }
+    for (const char* type : {"Button", "Slider", "Dropdown", "TextInput", "CheckBox"}) {
+        Method(type, "void set_enabled(bool) property", asFUNCTION(SetWidgetEnabled));
+        Method(type, "bool get_enabled() property", asFUNCTION(GetWidgetEnabled));
+    }
     Method("Text", "void set_size(float) property", asFUNCTION(SetTextSize));
     Method("Text", "float get_size() property", asFUNCTION(GetTextSize));
     Method("Text", "void SetWidth(float)", asFUNCTION(SetTextWidth));
     Method("Text", "void SetAlign(int)", asFUNCTION(SetTextAlign));
     Method("Text", "void SetFill(bool)", asFUNCTION(SetTextFill));
     Method("Text", "void SetWrap(bool)", asFUNCTION(SetTextWrap));
+    Method("Text", "void SetStrikethrough(bool)", asFUNCTION(SetTextStrike));
     Method("Button", "bool Clicked()", asFUNCTION(Clicked));
-    Method("Button", "void SetTooltip(const string &in)", asFUNCTION(ButtonTooltip));
+    Method("Button", "void SetTooltip(const string &in)", asFUNCTION(WidgetTooltip));
     Method("Button", "bool get_hovered() property", asFUNCTION(Hovered));
     Method("Button", "void SetBackground(float, float, float, float)", asFUNCTION(ButtonBackground));
     Method("Button", "void set_label(const string &in) property", asFUNCTION(SetWidgetText));
     Method("Button", "void set_icon(const string &in) property", asFUNCTION(SetWidgetText));
+    Method("Button", "void set_size(float) property", asFUNCTION(SetTextSize));
+    Method("Button", "float get_size() property", asFUNCTION(GetTextSize));
     Method("Slider", "float get_value() property", asFUNCTION(SliderGet));
     Method("Slider", "void set_value(float) property", asFUNCTION(SliderSet));
     Method("Slider", "bool get_dragging() property", asFUNCTION(SliderDragging));
+    Method("Slider", "float get_step() property", asFUNCTION(SliderStepGet));
+    Method("Slider", "void set_step(float) property", asFUNCTION(SliderStepSet));
+    Method("Slider", "void SetColor(float, float, float, float)", asFUNCTION(CheckColor));
     Method("Dropdown", "void AddOption(const string &in)", asFUNCTION(DropdownAdd));
     Method("Dropdown", "void ClearOptions()", asFUNCTION(DropdownClear));
     Method("Dropdown", "int get_selected() property", asFUNCTION(DropdownGet));
@@ -1076,6 +1161,8 @@ void RegisterUi() {
     Method("Dropdown", "bool Changed()", asFUNCTION(DropdownChanged));
     Method("Image", "void set_path(const string &in) property", asFUNCTION(SetWidgetText));
     Method("Image", "string get_path() property", asFUNCTION(GetWidgetText));
+    Method("Image", "void SetTooltip(const string &in)", asFUNCTION(WidgetTooltip));
+    Method("Image", "void SetHeightOf(Dropdown@ dropdown)", asFUNCTION(ImageHeightOf));
     Method("TextArea", "void set_text(const string &in) property", asFUNCTION(SetWidgetText));
     Method("TextArea", "string get_text() property", asFUNCTION(GetWidgetText));
     Method("TextInput", "bool Submitted()", asFUNCTION(InputSubmitted));
@@ -1231,6 +1318,320 @@ bool HudSetPartColor(const std::string& key, const std::string& part, float r, f
 void HudResetPartColor(const std::string& key, const std::string& part) { hud::ResetPartColor(key, part); }
 
 bool RaceNextBounce(double& strength, double& x, double& y, double& z, double& nx, double& ny, double& nz, bool& ground);
+
+bool RecordingEnable(int width, int height, int fps, int megabits, int audioKbps, const std::string& directory,
+                     int spillMinutes, const std::string& save, int maxFileMb, bool reencode,
+                     bool deleteOriginal, const std::string& codec,
+                     bool hardware, bool autoBitrate, const std::string& reencodeCodec,
+                     bool reencodeHardware, int reencodeWidth, int reencodeHeight, int reencodeFps,
+                     int reencodeAudioKbps, int minVmaf, const std::string& reencodeDuringRun, int bufferMiB,
+                     bool reencodeMemory, const std::string& audioCodec, const std::string& reencodeAudioCodec) {
+    return recording::Enable(plugins::Current(), plugins::CurrentId(), width, height, fps, megabits, audioKbps, directory,
+                             spillMinutes, save, maxFileMb, reencode, deleteOriginal, codec, hardware,
+                             autoBitrate, reencodeCodec, reencodeHardware, reencodeWidth, reencodeHeight,
+                             reencodeFps, reencodeAudioKbps, minVmaf, reencodeDuringRun, bufferMiB, reencodeMemory,
+                             audioCodec, reencodeAudioCodec);
+}
+bool RecordingMemory(double& totalGiB, double& availableGiB) {
+    MEMORYSTATUSEX info{};
+    info.dwLength = sizeof info;
+    if (!GlobalMemoryStatusEx(&info)) {
+        totalGiB = availableGiB = 0;
+        return false;
+    }
+    constexpr double gib = 1073741824.0;
+    totalGiB = static_cast<double>(info.ullTotalPhys) / gib;
+    availableGiB = static_cast<double>(info.ullAvailPhys) / gib;
+    return true;
+}
+bool RecordingPlanReencode(int width, int height, int fps, int audioKbps, int reencodeWidth, int reencodeHeight,
+                           int reencodeFps, int reencodeAudioKbps, const std::string& codec, bool hardware, int maxFileMb,
+                           int minVmaf, double seconds, int& vmaf, int& files, double& megabytesPerFile,
+                           const std::string& reencodeAudioCodec) {
+    return recording::PlanReencode(width, height, fps, audioKbps, reencodeWidth, reencodeHeight, reencodeFps,
+                                   reencodeAudioKbps, codec, hardware, maxFileMb, minVmaf, seconds, vmaf, files,
+                                   megabytesPerFile, reencodeAudioCodec);
+}
+bool RecordingSetStopRules(int pausedSeconds, int freeCamSeconds, const std::string& timeLimit, double customSeconds, bool atDeath,
+                           int unfocusedSeconds) {
+    return recording::SetStopRules(plugins::Current(), pausedSeconds, freeCamSeconds, timeLimit, customSeconds, atDeath,
+                                   unfocusedSeconds);
+}
+void RecordingDisable() { recording::RemoveOwner(plugins::Current()); }
+std::string RecordingState() { return recording::State(plugins::Current()); }
+std::string RecordingError() { return recording::Error(plugins::Current()); }
+std::string RecordingProblem() { return recording::Problem(plugins::Current()); }
+std::string RecordingLastSaved() { return recording::LastSaved(plugins::Current()); }
+std::string RecordingLastReencoded() { return recording::LastReencoded(plugins::Current()); }
+void RecordingShowInFolder(bool reencoded) { recording::ShowInFolder(plugins::Current(), reencoded); }
+std::string RecordingDefaultFolder() { return recording::DefaultFolder(); }
+std::string RecordingResolveFolder(const std::string& directory) { return recording::ResolveFolder(directory); }
+bool RecordingGameSize(int& width, int& height) { return recording::GameSize(width, height); }
+bool RecordingDisplayRefreshRate(int& hertz) { return recording::DisplayRefreshRate(hertz); }
+bool RecordingHardwareEncoderSupported(int width, int height, int fps, const std::string& codec) {
+    return recording::HardwareEncoderSupported(width, height, fps, codec);
+}
+bool RecordingLoweredSize(int& width, int& height) {
+    return recording::LoweredSize(plugins::Current(), width, height);
+}
+bool RecordingLoweredFps(int& fps) { return recording::LoweredFps(plugins::Current(), fps); }
+bool RecordingGameUserSettingsFps(int& fps) {
+    double value = 0;
+    if (!gameusersettings::FrameRateLimit(value)) {
+        fps = 0;
+        return false;
+    }
+    fps = static_cast<int>(value + 0.5);
+    return true;
+}
+bool RecordingGameUserSettingsResolution(int& width, int& height) {
+    return gameusersettings::Resolution(width, height);
+}
+// The recorder's history (history.hpp). A plugin sees the recordings made for it only; ids are kept as uints.
+namespace history = recording::history;
+CScriptArray* UIntArrayOf(const std::vector<uint64_t>& values) {
+    CScriptArray* array = CScriptArray::Create(e->GetTypeInfoByDecl("array<uint>"), static_cast<asUINT>(values.size()));
+    for (asUINT k = 0; k < values.size(); ++k) *static_cast<unsigned*>(array->At(k)) = static_cast<unsigned>(values[k]);
+    return array;
+}
+bool OwnSource(unsigned id, history::Source& source) {
+    return history::Find(id, source) && source.plugin == plugins::CurrentId();
+}
+void LogRefusal(const std::string& error) {
+    if (!error.empty()) hostlog::Write("warn", plugins::CurrentId(), "re-encode: " + error);
+}
+double Megabytes(uint64_t bytes) { return static_cast<double>(bytes) / 1048576.0; }
+unsigned RecordingHistoryVersion() { return history::Version(); }
+CScriptArray* RecordingHistorySources() {
+    return UIntArrayOf(history::WithFiles(plugins::CurrentId()));
+}
+CScriptArray* RecordingHistoryReencodes(unsigned id) {
+    std::vector<uint64_t> ids;
+    history::Source source;
+    if (OwnSource(id, source))
+        for (const auto& job : history::Jobs(id)) ids.push_back(job.id);
+    return UIntArrayOf(ids);
+}
+bool RecordingHistorySource(unsigned id, std::string& map, double& seconds, std::string& recorded, std::string& path, std::string& state,
+                            double& megabytes, int& width, int& height, int& fps, int& audioKbps, std::string& codec, std::string& error) {
+    history::Source s;
+    map = recorded = path = state = codec = error = "";
+    seconds = megabytes = 0;
+    width = height = fps = audioKbps = 0;
+    if (!OwnSource(id, s)) return false;
+    map = s.track;
+    seconds = s.time;
+    const std::time_t at = static_cast<std::time_t>(s.recordedAt);
+    char text[32] = "";
+    if (const std::tm* local = std::localtime(&at)) std::strftime(text, sizeof text, "%Y-%m-%d %H:%M", local);
+    recorded = text;
+    path = history::Utf8(s.path);
+    static const char* const states[] = {"saving", "memory", "disk", "removed", "lost"};
+    state = states[static_cast<int>(s.state)];
+    megabytes = Megabytes(s.bytes);
+    width = static_cast<int>(s.options.width);
+    height = static_cast<int>(s.options.height);
+    fps = static_cast<int>(s.options.fps);
+    audioKbps = static_cast<int>(s.options.audioBitrate / 1000);
+    codec = s.options.pyrowave ? "pyrowave" : recording::CodecKey(s.options.codec);
+    error = s.error;
+    return true;
+}
+std::string RecordingHistoryAchievement(unsigned id) {
+    static const char* const names[] = {"none", "pb", "bronze", "silver", "gold", "author", "top10", "wr", ""};
+    history::Source source;
+    return OwnSource(id, source) ? names[static_cast<int>(source.achievement)] : "";
+}
+int RecordingHistoryRank(unsigned id) {
+    history::Source source;
+    return OwnSource(id, source) ? source.rank : 0;
+}
+std::string RecordingHistoryPreview(unsigned id) {
+    history::Source source;
+    return OwnSource(id, source) ? history::Utf8(history::Preview(id)) : "";
+}
+CScriptArray* RecordingHistorySlides(unsigned id) {
+    history::Source source;
+    std::vector<std::string> files;
+    if (OwnSource(id, source))
+        for (const std::wstring& file : history::Slides(id)) files.push_back(history::Utf8(file));
+    return StringArrayOf(files);
+}
+bool RecordingHistoryReencode(unsigned id, std::string& state, std::string& path, int& files, double& megabytes, std::string& error) {
+    history::Job job;
+    history::Source source;
+    state = path = error = "";
+    files = 0;
+    megabytes = 0;
+    if (!history::FindJob(id, job) || !OwnSource(static_cast<unsigned>(job.source), source)) return false;
+    static const char* const states[] = {"queued", "running", "finished", "failed"};
+    state = states[static_cast<int>(job.state)];
+    const history::Progress& now = history::Current();
+    if (now.job == id && now.paused) state = "paused";
+    path = history::Utf8(job.there);
+    files = static_cast<int>(job.outputs.size());
+    megabytes = Megabytes(job.outputBytes);
+    error = job.error;
+    return true;
+}
+bool RecordingHistorySettings(unsigned id, std::string& codec, bool& hardware, int& width, int& height, int& fps, int& audioKbps,
+                              int& maxFileMb, int& minVmaf) {
+    history::Job job;
+    history::Source source;
+    codec = "";
+    hardware = false;
+    width = height = fps = audioKbps = maxFileMb = minVmaf = 0;
+    if (!history::FindJob(id, job) || !OwnSource(static_cast<unsigned>(job.source), source)) return false;
+    const recording::Options& o = job.options;
+    codec = recording::CodecKey(o.reencodeCodec);
+    hardware = o.reencodeHardware;
+    width = static_cast<int>(o.reencodeWidth ? o.reencodeWidth : o.width);
+    height = static_cast<int>(o.reencodeHeight ? o.reencodeHeight : o.height);
+    fps = static_cast<int>(o.reencodeFps ? o.reencodeFps : o.fps);
+    audioKbps = static_cast<int>((o.reencodeAudioBitrate ? o.reencodeAudioBitrate : o.audioBitrate) / 1000);
+    maxFileMb = static_cast<int>(o.maxBytes / 1048576);
+    minVmaf = static_cast<int>(o.minVmaf);
+    return true;
+}
+bool RecordingReencodeProgress(unsigned& reencode, int& percent, int& part, int& parts, int& attempt) {
+    const history::Progress& now = history::Current();
+    const uint64_t id = now.job;
+    history::Job job;
+    history::Source source;
+    reencode = 0;
+    percent = part = parts = attempt = 0;
+    if (!id || !history::FindJob(id, job) || !OwnSource(static_cast<unsigned>(job.source), source)) return false;
+    reencode = static_cast<unsigned>(id);
+    percent = static_cast<int>(now.permille / 10);
+    part = static_cast<int>(now.part);
+    parts = static_cast<int>(now.parts);
+    attempt = static_cast<int>(now.attempt);
+    return true;
+}
+unsigned RecordingReencodeAgain(unsigned source, const std::string& codec, bool hardware, int width, int height, int fps,
+                                int audioKbps, int maxFileMb, int minVmaf, const std::string& duringRun, std::string& error,
+                                const std::string& audioCodec) {
+    const uint64_t id = recording::ReencodeAgain(plugins::CurrentId(), source, codec, hardware, width, height, fps, audioKbps,
+                                                 maxFileMb, minVmaf, duringRun, error, audioCodec);
+    LogRefusal(error);
+    return static_cast<unsigned>(id);
+}
+unsigned RecordingRetryReencode(unsigned reencode, std::string& error) {
+    const uint64_t id = recording::RetryReencode(plugins::CurrentId(), reencode, error);
+    LogRefusal(error);
+    return static_cast<unsigned>(id);
+}
+int RecordingResumeReencodes(const std::string& duringRun) { return recording::ResumeReencodes(plugins::CurrentId(), duringRun); }
+bool RecordingKeepSources(int pb, int bronze, int silver, int gold, int author, int top10, int wr) {
+    const int sizes[] = {pb, bronze, silver, gold, author, top10, wr};
+    history::KeepSizes keep{};              // (a run that is no personal best: never kept)
+    bool valid = true;
+    for (size_t i = 0; i < std::size(sizes); ++i) {
+        valid = valid && sizes[i] >= 0;
+        keep[i + 1] = static_cast<uint64_t>(std::max(sizes[i], 0)) * 1048576;
+    }
+    if (!valid) {
+        hostlog::Write("warn", plugins::CurrentId(), "Recording::KeepSources: a size cannot be negative; nothing was changed");
+        return false;
+    }
+    history::SetKeepSizes(plugins::CurrentId(), keep);
+    return true;
+}
+bool RecordingSaveSource(unsigned source) { return recording::SaveSource(plugins::CurrentId(), source); }
+bool RecordingDeleteSource(unsigned source, std::string& error) {
+    return recording::DeleteSource(plugins::CurrentId(), source, error);
+}
+bool RecordingDeleteReencode(unsigned reencode, std::string& error) {
+    return recording::DeleteReencode(plugins::CurrentId(), reencode, error);
+}
+bool RecordingCancelReencode(unsigned reencode, std::string& error) {
+    return recording::CancelReencode(plugins::CurrentId(), reencode, error);
+}
+bool RecordingSwitchToReencode(unsigned reencode, std::string& error) {
+    return recording::SwitchToReencode(plugins::CurrentId(), reencode, error);
+}
+void RecordingShowHistoryFolder(unsigned id) {
+    history::Source source;
+    if (!OwnSource(id, source)) return;
+    std::vector<std::wstring> files{source.path};
+    for (const auto& job : history::Jobs(id)) files.insert(files.end(), job.outputs.begin(), job.outputs.end());
+    recording::ShowFolder(files);
+}
+void RecordingSetIntro(bool on) { recording::SetIntro(plugins::CurrentId(), on); }
+void RecordingSetReencodeFit(bool size, bool rate) { recording::SetReencodeFit(plugins::CurrentId(), size, rate); }
+void RegisterRecording() {
+    e->SetDefaultNamespace("Recording");
+    Global("bool Enable(int width, int height, int fps, int megabits, int audioKbps, const string &in directory, "
+           "int spillMinutes = 2, const string &in save = \"pb\", int maxFileMb = 0, bool reencode = false, "
+           "bool deleteOriginal = false, const string &in codec = \"h264\", "
+           "bool hardware = false, bool autoBitrate = false, "
+           "const string &in reencodeCodec = \"\", bool reencodeHardware = false, int reencodeWidth = 0, "
+           "int reencodeHeight = 0, int reencodeFps = 0, int reencodeAudioKbps = 0, int minVmaf = 90, "
+           "const string &in reencodeDuringRun = \"pause\", int bufferMiB = 0, bool reencodeMemory = false, "
+           "const string &in audioCodec = \"auto\", const string &in reencodeAudioCodec = \"auto\")",
+           asFUNCTION(RecordingEnable));
+    Global("bool Memory(double &out totalGiB, double &out availableGiB)", asFUNCTION(RecordingMemory));
+    Global("bool PlanReencode(int width, int height, int fps, int audioKbps, int reencodeWidth, int reencodeHeight, "
+           "int reencodeFps, int reencodeAudioKbps, const string &in codec, bool hardware, int maxFileMb, int minVmaf, "
+           "double seconds, int &out vmaf, int &out files, double &out megabytesPerFile, "
+           "const string &in reencodeAudioCodec = \"auto\")", asFUNCTION(RecordingPlanReencode));
+    Global("bool SetStopRules(int pausedSeconds = -1, int freeCamSeconds = -1, const string &in timeLimit = \"never\", "
+           "double customSeconds = 0, bool atDeath = false, int unfocusedSeconds = -1)", asFUNCTION(RecordingSetStopRules));
+    Global("double StopTimeLimit(const string &in timeLimit, const string &in save = \"pb\")", asFUNCTION(recording::StopTimeLimit));
+    Global("void SetIntro(bool on)", asFUNCTION(RecordingSetIntro));
+    Global("void SetReencodeFit(bool size, bool rate)", asFUNCTION(RecordingSetReencodeFit));
+    Global("bool FitReencode(int width, int height, int fps, int audioKbps, const string &in codec, bool hardware, "
+           "int maxFileMb, int minVmaf, double seconds, bool size, bool rate, int &out fitWidth, int &out fitHeight, "
+           "int &out fitFps, const string &in audioCodec = \"auto\")", asFUNCTION(recording::FitReencode));
+    Global("double ExpectedSeconds(const string &in save)", asFUNCTION(recording::ExpectedSeconds));
+    Global("void Disable()", asFUNCTION(RecordingDisable));
+    Global("string State()", asFUNCTION(RecordingState));
+    Global("string Error()", asFUNCTION(RecordingError));
+    Global("string Problem()", asFUNCTION(RecordingProblem));
+    Global("string LastSaved()", asFUNCTION(RecordingLastSaved));
+    Global("string LastReencoded()", asFUNCTION(RecordingLastReencoded));
+    Global("void ShowInFolder(bool reencoded = false)", asFUNCTION(RecordingShowInFolder));
+    Global("string DefaultFolder()", asFUNCTION(RecordingDefaultFolder));
+    Global("string ResolveFolder(const string &in directory)", asFUNCTION(RecordingResolveFolder));
+    Global("bool GameSize(int &out width, int &out height)", asFUNCTION(RecordingGameSize));
+    Global("bool DisplayRefreshRate(int &out hertz)", asFUNCTION(RecordingDisplayRefreshRate));
+    Global("bool HardwareEncoderSupported(int width, int height, int fps, const string &in codec)",
+           asFUNCTION(RecordingHardwareEncoderSupported));
+    Global("bool LoweredSize(int &out width, int &out height)", asFUNCTION(RecordingLoweredSize));
+    Global("bool LoweredFps(int &out fps)", asFUNCTION(RecordingLoweredFps));
+    Global("bool GameUserSettingsFps(int &out fps)", asFUNCTION(RecordingGameUserSettingsFps));
+    Global("uint HistoryVersion()", asFUNCTION(RecordingHistoryVersion));
+    Global("array<uint>@ HistorySources()", asFUNCTION(RecordingHistorySources));
+    Global("array<uint>@ HistoryReencodes(uint source)", asFUNCTION(RecordingHistoryReencodes));
+    Global("bool HistorySource(uint source, string &out map, double &out seconds, string &out recorded, string &out path, "
+           "string &out state, double &out megabytes, int &out width, int &out height, int &out fps, int &out audioKbps, "
+           "string &out codec, string &out error)", asFUNCTION(RecordingHistorySource));
+    Global("string HistoryAchievement(uint source)", asFUNCTION(RecordingHistoryAchievement));
+    Global("int HistoryRank(uint source)", asFUNCTION(RecordingHistoryRank));
+    Global("string HistoryPreview(uint source)", asFUNCTION(RecordingHistoryPreview));
+    Global("array<string>@ HistorySlides(uint source)", asFUNCTION(RecordingHistorySlides));
+    Global("bool HistoryReencode(uint reencode, string &out state, string &out path, int &out files, "
+           "double &out megabytes, string &out error)", asFUNCTION(RecordingHistoryReencode));
+    Global("bool HistorySettings(uint reencode, string &out codec, bool &out hardware, int &out width, int &out height, "
+           "int &out fps, int &out audioKbps, int &out maxFileMb, int &out minVmaf)", asFUNCTION(RecordingHistorySettings));
+    Global("bool ReencodeProgress(uint &out reencode, int &out percent, int &out part, int &out parts, int &out attempt)",
+           asFUNCTION(RecordingReencodeProgress));
+    Global("uint Reencode(uint source, const string &in codec, bool hardware, int width, int height, int fps, int audioKbps, "
+           "int maxFileMb, int minVmaf, const string &in duringRun, string &out error, "
+           "const string &in audioCodec = \"auto\")", asFUNCTION(RecordingReencodeAgain));
+    Global("uint RetryReencode(uint reencode, string &out error)", asFUNCTION(RecordingRetryReencode));
+    Global("int ResumeReencodes(const string &in duringRun = \"pause\")", asFUNCTION(RecordingResumeReencodes));
+    Global("bool KeepSources(int pb, int bronze, int silver, int gold, int author, int top10, int wr)",
+           asFUNCTION(RecordingKeepSources));
+    Global("bool SaveSource(uint source)", asFUNCTION(RecordingSaveSource));
+    Global("bool DeleteReencode(uint reencode, string &out error)", asFUNCTION(RecordingDeleteReencode));
+    Global("bool CancelReencode(uint reencode, string &out error)", asFUNCTION(RecordingCancelReencode));
+    Global("bool SwitchToReencode(uint reencode, string &out error)", asFUNCTION(RecordingSwitchToReencode));
+    Global("void ShowHistoryFolder(uint source)", asFUNCTION(RecordingShowHistoryFolder));
+    Global("bool DeleteSource(uint source, string &out error)", asFUNCTION(RecordingDeleteSource));
+    Global("bool GameUserSettingsResolution(int &out width, int &out height)",
+           asFUNCTION(RecordingGameUserSettingsResolution));
+}
 
 void RegisterRace() {
     e->SetDefaultNamespace("Race");
@@ -2983,6 +3384,7 @@ void Register(asIScriptEngine* engine) {
     RegisterRuns();
     RegisterSources();
     RegisterRace();
+    RegisterRecording();
     RegisterHud();
     RegisterEditor();
     RegisterPrefabs();

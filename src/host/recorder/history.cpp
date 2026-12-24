@@ -1,0 +1,1154 @@
+#include "history.hpp"
+
+#include "buffered_stream.hpp"
+
+#include "capture_check.hpp"
+#include "common.hpp"
+#include "../json.hpp"
+#include "../log.hpp"
+
+#include <algorithm>
+#include <condition_variable>
+#include <filesystem>
+#include <cstdio>
+#include <ctime>
+#include <iterator>
+#include <map>
+#include <mutex>
+#include <set>
+#include <system_error>
+#include <thread>
+
+using Microsoft::WRL::ComPtr;
+
+namespace recording::history {
+namespace {
+constexpr size_t kMostSources = 200;            // the oldest are forgotten (the files are left alone)
+constexpr ULONGLONG kAvailabilityCheckMs = 2000;
+
+std::mutex gLock;                               // everything below but the queue's own state
+std::condition_variable gSaved;                 // a source's save to disk ended
+bool gLoaded = false, gClosedNormally = false;
+uint64_t gLastId = 0;
+std::vector<Source> gSources;                   // oldest first
+std::vector<Job> gJobs;                         // oldest first
+std::set<uint64_t> gLeftOver;                   // queued jobs of an earlier session, not given out yet
+std::map<uint64_t, ComPtr<IStream>> gHeld;      // by source
+std::map<uint64_t, HeldTry> gHeldTries;         // by job
+std::set<uint64_t> gBeingSaved;                 // sources SaveHeld is writing
+std::set<uint64_t> gBeingDeleted;               // sources and jobs marked as deleted, until their files are gone
+std::map<std::string, KeepSizes> gKeepSizes;    // by plugin
+std::atomic<unsigned> gVersion{1};
+std::atomic<bool> gChecking{false};
+ULONGLONG gNextCheck = 0;
+
+std::mutex gQueueLock;
+std::condition_variable gQueueMoved;
+std::map<uint64_t, uint64_t> gWaiting;          // the queued jobs that something runs or will run, and their Job::sooner
+bool gBusy = false;
+
+std::wstring FilePath() { return hostlog::DataDir() + L"\\recordings.json"; }
+void DropIntro(uint64_t source) { DeleteFileW(IntroFile(source).c_str()); }
+void DropPreviews(uint64_t source) {
+    DeleteFileW(PreviewFile(source).c_str());
+    DeleteFileW(OldPreviewFile(source).c_str());
+    std::error_code ignored;
+    std::filesystem::remove_all(FramesFolder(source), ignored);
+}
+
+// --- the file ----------------------------------------------------------------------------------------------------------
+const char* Name(SourceState s) {
+    switch (s) {
+        case SourceState::Saving: return "saving";
+        case SourceState::Memory: return "memory";
+        case SourceState::Disk: return "disk";
+        case SourceState::Removed: return "removed";
+        case SourceState::Lost: break;
+    }
+    return "lost";
+}
+const char* Name(JobState s) {
+    switch (s) {
+        case JobState::Queued: return "queued";
+        case JobState::Running: return "running";
+        case JobState::Finished: return "finished";
+        case JobState::Failed: break;
+    }
+    return "failed";
+}
+constexpr const char* kAchievements[] = {"none", "pb", "bronze", "silver", "gold", "author", "top10", "wr", ""};
+const char* Name(Achievement a) { return kAchievements[static_cast<size_t>(a)]; }
+Achievement AchievementFrom(const std::string& name) {
+    for (size_t i = 0; i < std::size(kAchievements); ++i)
+        if (name == kAchievements[i]) return static_cast<Achievement>(i);
+    return Achievement::Unknown;
+}
+std::string Quote(const std::string& text) {
+    std::string out = "\"";
+    for (const char c : text) {
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += c;
+        } else if (static_cast<unsigned char>(c) < 32) {
+            char code[8];
+            std::snprintf(code, sizeof code, "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
+            out += code;
+        } else out += c;
+    }
+    return out + "\"";
+}
+std::string List(const std::vector<std::wstring>& files) {
+    std::string out = "[";
+    for (const auto& file : files) out += (out.size() > 1 ? "," : "") + Quote(Utf8(file));
+    return out + "]";
+}
+std::string Write(const Options& o) {
+    const auto n = [](const char* key, uint64_t value) { return std::string(",\"") + key + "\":" + std::to_string(value); };
+    return "{\"width\":" + std::to_string(o.width) + n("height", o.height) + n("fps", o.fps) + n("bitrate", o.bitrate) +
+           n("audio", o.audioBitrate) + n("codec", static_cast<unsigned>(o.codec)) + n("mp4", o.mp4) +
+           n("raw", o.rawOutput) + n("pyrowave", o.pyrowave) + n("maxBytes", o.maxBytes) + n("minVmaf", o.minVmaf) +
+           n("deleteOriginal", o.deleteOriginal) + n("reCodec", static_cast<unsigned>(o.reencodeCodec)) +
+           n("reHardware", o.reencodeHardware) + n("reWidth", o.reencodeWidth) + n("reHeight", o.reencodeHeight) +
+           n("reFps", o.reencodeFps) + n("reAudio", o.reencodeAudioBitrate) +
+           n("intro", o.intro) + n("fitSize", o.fitSize) + n("fitRate", o.fitRate) +
+           n("audioCodec", static_cast<unsigned>(o.audioCodec)) + n("reAudioCodec", static_cast<unsigned>(o.reencodeAudioCodec)) +
+           n("throttle", o.reencodeDuringRun == RunPolicy::Throttle) + "}";
+}
+uint64_t Number(const json::Value& v, const char* key, uint64_t fallback = 0) {
+    const json::Value* n = v.Get(key);
+    return n && n->type == json::Value::Number && n->number >= 0 && n->number < 9e15 ? static_cast<uint64_t>(n->number)
+                                                                                     : fallback;
+}
+Codec CodecFrom(uint64_t n) { return n == 1 ? Codec::H265 : n == 2 ? Codec::AV1 : Codec::H264; }
+AudioCodec AudioCodecFrom(uint64_t n) { return n <= 3 ? static_cast<AudioCodec>(n) : AudioCodec::Auto; }
+Options ReadOptions(const json::Value* v) {
+    Options o;
+    if (!v) return o;
+    const auto n = [&](const char* key) { return static_cast<unsigned>(std::min<uint64_t>(Number(*v, key), UINT32_MAX)); };
+    o.width = n("width");
+    o.height = n("height");
+    o.fps = n("fps");
+    o.bitrate = n("bitrate");
+    o.audioBitrate = n("audio");
+    o.codec = CodecFrom(n("codec"));
+    o.mp4 = n("mp4") != 0;
+    o.rawOutput = n("raw") != 0;
+    o.pyrowave = n("pyrowave") != 0;
+    o.maxBytes = Number(*v, "maxBytes");
+    o.minVmaf = std::clamp(n("minVmaf"), kMinSelectableVmaf, kMaxVmaf);
+    o.reencode = true;
+    o.deleteOriginal = n("deleteOriginal") != 0;
+    o.reencodeCodec = CodecFrom(n("reCodec"));
+    o.reencodeHardware = n("reHardware") != 0;
+    o.reencodeWidth = n("reWidth");
+    o.reencodeHeight = n("reHeight");
+    o.reencodeFps = n("reFps");
+    o.reencodeAudioBitrate = n("reAudio");
+    o.intro = n("intro") != 0;
+    o.fitSize = n("fitSize") != 0;
+    o.fitRate = n("fitRate") != 0;
+    o.audioCodec = AudioCodecFrom(n("audioCodec"));
+    o.reencodeAudioCodec = AudioCodecFrom(n("reAudioCodec"));
+    o.reencodeDuringRun = n("throttle") ? RunPolicy::Throttle : RunPolicy::Pause;
+    return o;
+}
+std::vector<std::wstring> ReadList(const json::Value* v) {
+    std::vector<std::wstring> files;
+    if (v)
+        for (const auto& item : v->items) files.push_back(Wide(item.string));
+    return files;
+}
+
+std::string Write(const std::vector<Try>& tries) {
+    std::string text = "[";
+    char number[40];
+    for (const Try& t : tries) {
+        std::snprintf(number, sizeof number, "%.12g", t.setting);
+        text += std::string(text.size() > 1 ? "," : "") + "{\"start\":" + std::to_string(t.start) + ",\"codec\":" +
+                std::to_string(static_cast<unsigned>(t.codec)) + ",\"hardware\":" + (t.hardware ? "1" : "0") + ",\"setting\":" +
+                number + ",\"size\":" + std::to_string(t.size) + ",\"bytes\":" + std::to_string(t.bytes) + "}";
+    }
+    return text + "]";
+}
+std::vector<Try> ReadTries(const json::Value* v) {
+    std::vector<Try> tries;
+    if (v)
+        for (const auto& item : v->items) {
+            Try t;
+            t.start = static_cast<int64_t>(Number(item, "start"));
+            t.codec = CodecFrom(Number(item, "codec"));
+            t.hardware = Number(item, "hardware") != 0;
+            if (const json::Value* setting = item.Get("setting"); setting && setting->type == json::Value::Number) t.setting = setting->number;
+            t.size = Number(item, "size");
+            t.bytes = Number(item, "bytes");
+            tries.push_back(t);
+        }
+    return tries;
+}
+
+// Written whole to a second file that then takes the first one's place, so a crash never leaves half of one.
+void WriteFileLocked() {
+    std::string text = "{\"version\":1,\"closedNormally\":" + std::string(gClosedNormally ? "true" : "false") +
+                       ",\"lastId\":" + std::to_string(gLastId) + ",\"sources\":[";
+    char number[40];
+    for (const auto& s : gSources) {
+        std::snprintf(number, sizeof number, "%.3f", s.time);
+        text += std::string(&s == &gSources.front() ? "\n" : ",\n") + "{\"id\":" + std::to_string(s.id) + ",\"plugin\":" +
+                Quote(s.plugin) + ",\"track\":" + Quote(s.track) + ",\"time\":" + number + ",\"at\":" +
+                std::to_string(s.recordedAt) + ",\"path\":" + Quote(Utf8(s.path)) + ",\"state\":\"" + Name(s.state) +
+                "\",\"bytes\":" + std::to_string(s.bytes) + ",\"error\":" + Quote(s.error) + ",\"achievement\":\"" +
+                Name(s.achievement) + "\",\"rank\":" + std::to_string(s.rank) +
+                (s.countdown < 0 ? "" : ",\"countdown\":" + std::to_string(s.countdown)) +
+                ",\"options\":" + Write(s.options) + "}";
+    }
+    text += "],\"reencodes\":[";
+    for (const auto& j : gJobs)
+        text += std::string(&j == &gJobs.front() ? "\n" : ",\n") + "{\"id\":" + std::to_string(j.id) + ",\"source\":" +
+                std::to_string(j.source) + ",\"state\":\"" + Name(j.state) + "\",\"outputs\":" + List(j.outputs) +
+                ",\"bytes\":" + std::to_string(j.outputBytes) + ",\"error\":" + Quote(j.error) + ",\"parts\":" +
+                std::to_string(j.parts) + ",\"partsDone\":" + List(j.partsDone) + ",\"tries\":" + Write(j.tries) +
+                ",\"sooner\":" + std::to_string(j.sooner) + ",\"crashes\":" +
+                std::to_string(j.crashes) + ",\"options\":" + Write(j.options) + "}";
+    text += "]}\n";
+    const std::wstring path = FilePath(), next = path + L".new";
+    const HANDLE file = CreateFileW(next.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD written = 0;
+    bool ok = file != INVALID_HANDLE_VALUE &&
+              WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) && written == text.size();
+    if (file != INVALID_HANDLE_VALUE) ok = CloseHandle(file) && ok;
+    ok = ok && MoveFileExW(next.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+    static bool warned = false;
+    if (!ok && !warned) hostlog::Write("warn", "recorder", "Could not write the recording history (error " + std::to_string(GetLastError()) + ")");
+    warned = !ok;
+}
+void ChangedLocked() {
+    ++gVersion;
+    WriteFileLocked();
+}
+
+bool ReadWhole(const std::wstring& path, std::string& text) {
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size{};
+    bool ok = GetFileSizeEx(file, &size) && size.QuadPart < (16 << 20);
+    if (ok) {
+        text.resize(static_cast<size_t>(size.QuadPart));
+        DWORD read = 0;
+        ok = ReadFile(file, text.data(), static_cast<DWORD>(text.size()), &read, nullptr) && read == text.size();
+    }
+    CloseHandle(file);
+    return ok;
+}
+
+// Recordings from before every map had a folder: each is moved, with its re-encodes, into its map's folder, made where the
+// file is. One that can't be moved now stays and is tried again at the next start. Nothing uses the files yet.
+void MoveIntoFoldersLocked() {
+    unsigned moved = 0;
+    const auto move = [&](std::wstring& file, const std::wstring& folder) {
+        const size_t slash = file.find_last_of(L'\\'), dot = file.find_last_of(L'.');
+        if (folder.empty() || slash == std::wstring::npos || dot == std::wstring::npos || dot < slash) return;
+        const size_t above = slash ? file.find_last_of(L'\\', slash - 1) : std::wstring::npos;
+        if (above != std::wstring::npos && _wcsicmp(file.substr(above + 1, slash - above - 1).c_str(), folder.c_str()) == 0) return;
+        if (!FileExists(file)) return;
+        const std::wstring to = file.substr(0, slash + 1) + folder + file.substr(slash, dot - slash);
+        MakeFolderOf(to);
+        const std::wstring now = MoveUnique(file, to, file.substr(dot));
+        if (now.empty()) return;
+        file = now;
+        ++moved;
+    };
+    for (Source& s : gSources) {
+        const std::wstring folder = FolderName(s.track);
+        if (s.state == SourceState::Disk) move(s.path, folder);
+        for (Job& j : gJobs)
+            if (j.source == s.id && !j.outputs.empty()) {
+                for (std::wstring& file : j.outputs) move(file, folder);
+                j.there = j.outputs.front();
+            }
+    }
+    if (moved) hostlog::Write("info", "recorder", "Moved " + std::to_string(moved) + " recording(s) into their maps' folders");
+}
+
+// The history of earlier sessions. What was only in memory then is lost; what was waiting or under way waits again.
+void LoadLocked() {
+    if (gLoaded) return;
+    gLoaded = true;
+    std::string text, problem;
+    if (!ReadWhole(FilePath(), text)) return;
+    json::Value root;
+    if (!json::Parse(text, root, problem) || root.type != json::Value::Object) {
+        hostlog::Write("warn", "recorder", "The recording history could not be read (" + problem +
+                                               "); it was set aside as recordings.bad.json and a new one is started");
+        MoveFileExW(FilePath().c_str(), (hostlog::DataDir() + L"\\recordings.bad.json").c_str(), MOVEFILE_REPLACE_EXISTING);
+        return;
+    }
+    const json::Value* closed = root.Get("closedNormally");
+    const bool crashed = !(closed && closed->type == json::Value::Bool && closed->boolean);
+    gLastId = Number(root, "lastId");
+    if (const json::Value* list = root.Get("sources"))
+        for (const auto& v : list->items) {
+            Source s;
+            s.id = Number(v, "id");
+            s.plugin = v.Str("plugin");
+            s.track = v.Str("track");
+            s.error = v.Str("error");
+            if (const json::Value* time = v.Get("time")) s.time = time->number;
+            s.recordedAt = static_cast<int64_t>(Number(v, "at"));
+            s.path = Wide(v.Str("path"));
+            s.bytes = Number(v, "bytes");
+            s.options = ReadOptions(v.Get("options"));
+            s.achievement = AchievementFrom(v.Str("achievement"));
+            s.rank = static_cast<int>(std::min<uint64_t>(Number(v, "rank"), 10));
+            s.countdown = static_cast<int64_t>(Number(v, "countdown", UINT64_MAX));     // (-1 without one)
+            const std::string state = v.Str("state");
+            s.state = state == "disk" ? SourceState::Disk : state == "removed" ? SourceState::Removed : SourceState::Lost;
+            if (state == "saving" || state == "memory") s.error = "The game closed before this recording was saved to disk";
+            gLastId = std::max(gLastId, s.id);
+            if (s.id) gSources.push_back(std::move(s));
+        }
+    if (const json::Value* list = root.Get("reencodes"))
+        for (const auto& v : list->items) {
+            Job j;
+            j.id = Number(v, "id");
+            j.source = Number(v, "source");
+            j.outputs = ReadList(v.Get("outputs"));
+            if (!j.outputs.empty()) j.there = j.outputs.front();        // until it has been looked for
+            j.outputBytes = Number(v, "bytes");
+            j.error = v.Str("error");
+            j.parts = Number(v, "parts");
+            j.partsDone = ReadList(v.Get("partsDone"));
+            j.sooner = Number(v, "sooner");
+            j.tries = ReadTries(v.Get("tries"));
+            j.crashes = static_cast<unsigned>(Number(v, "crashes"));
+            j.options = ReadOptions(v.Get("options"));
+            const std::string state = v.Str("state");
+            j.state = state == "finished" ? JobState::Finished : state == "failed" ? JobState::Failed : JobState::Queued;
+            if (state == "running" && crashed) ++j.crashes;
+            gLastId = std::max(gLastId, j.id);
+            const auto source = std::find_if(gSources.begin(), gSources.end(), [&](const Source& s) { return s.id == j.source; });
+            if (!j.id || source == gSources.end()) continue;
+            if (j.state == JobState::Queued) {
+                if (source->state == SourceState::Lost) {
+                    j.state = JobState::Failed;
+                    j.error = source->error;
+                } else if (j.crashes >= kMostCrashes) {
+                    j.state = JobState::Failed;
+                    j.error = "The game stopped unexpectedly " + std::to_string(j.crashes) +
+                              " times during this re-encode, so it is not started again by itself";
+                } else gLeftOver.insert(j.id);
+            }
+            gJobs.push_back(std::move(j));
+        }
+    MoveIntoFoldersLocked();
+    ChangedLocked();
+}
+
+Source* SourceAt(uint64_t id) {
+    for (auto& s : gSources)
+        if (s.id == id) return &s;
+    return nullptr;
+}
+Job* JobAt(uint64_t id) {
+    for (auto& j : gJobs)
+        if (j.id == id) return &j;
+    return nullptr;
+}
+bool Unended(const Job& j) { return j.state == JobState::Queued || j.state == JobState::Running; }
+
+void ForgetOldestLocked() {
+    for (auto it = gSources.begin(); gSources.size() > kMostSources && it != gSources.end();) {
+        const uint64_t id = it->id;
+        const bool busy = it->state == SourceState::Saving || it->state == SourceState::Memory ||
+                          std::any_of(gJobs.begin(), gJobs.end(), [&](const Job& j) { return j.source == id && Unended(j); });
+        if (busy) {
+            ++it;
+            continue;
+        }
+        DropPreviews(id);
+        gJobs.erase(std::remove_if(gJobs.begin(), gJobs.end(), [&](const Job& j) { return j.source == id; }), gJobs.end());
+        DropIntro(id);
+        it = gSources.erase(it);
+    }
+}
+
+uint64_t FileSize(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) return 0;
+    return (static_cast<uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+}
+
+// Looks for the files of the sources and re-encodes (never on the game's thread: a sleeping disk takes seconds to answer).
+void CheckAvailability() {
+    std::vector<std::pair<uint64_t, std::wstring>> files;
+    std::vector<std::pair<uint64_t, std::vector<std::wstring>>> outputs;
+    {
+        std::lock_guard lock(gLock);
+        for (const auto& s : gSources)
+            if (s.state == SourceState::Disk || s.state == SourceState::Removed) files.emplace_back(s.id, s.path);
+        for (const auto& j : gJobs)
+            if (!j.outputs.empty()) outputs.emplace_back(j.id, j.outputs);
+    }
+    std::vector<uint64_t> gone, there;
+    for (const auto& [id, path] : files) (FileExists(path) ? there : gone).push_back(id);
+    std::vector<std::wstring> firsts;
+    for (const auto& [id, made] : outputs) {
+        const auto first = std::find_if(made.begin(), made.end(), FileExists);
+        firsts.push_back(first == made.end() ? std::wstring() : *first);
+    }
+    std::lock_guard lock(gLock);
+    bool changed = false;
+    const auto set = [&](const std::vector<uint64_t>& ids, SourceState from, SourceState to) {
+        for (const uint64_t id : ids)
+            if (Source* s = SourceAt(id); s && s->state == from && !gBeingDeleted.count(id)) {
+                s->state = to;
+                changed = true;
+            }
+    };
+    set(gone, SourceState::Disk, SourceState::Removed);
+    set(there, SourceState::Removed, SourceState::Disk);
+    if (changed) ChangedLocked();
+    for (size_t i = 0; i < outputs.size(); ++i)
+        if (Job* j = JobAt(outputs[i].first); j && j->outputs == outputs[i].second && j->there != firsts[i] && !gBeingDeleted.count(j->id)) {
+            j->there = firsts[i];
+            ++gVersion;
+        }
+}
+
+std::string Clock(double seconds) {
+    const long long ms = static_cast<long long>(seconds * 1000 + 0.5);
+    char text[48];
+    std::snprintf(text, sizeof text, "%lld:%02lld.%03lld", ms / 60000, ms / 1000 % 60, ms % 1000);
+    return text;
+}
+}
+
+std::wstring CleanName(const std::string& text) {
+    std::wstring name = Wide(text);
+    for (wchar_t& c : name)
+        if (c < 32 || c == L'<' || c == L'>' || c == L':' || c == L'"' || c == L'/' ||
+            c == L'\\' || c == L'|' || c == L'?' || c == L'*') c = L'_';
+    if (name.size() > 64) {
+        name.resize(64);
+        if (name.back() >= 0xd800 && name.back() <= 0xdbff) name.pop_back();
+    }
+    while (!name.empty() && (name.back() == L' ' || name.back() == L'.')) name.pop_back();
+    return name;
+}
+std::wstring FolderName(const std::string& track) {
+    std::wstring name = CleanName(track);
+    while (!name.empty() && name.front() == L' ') name.erase(name.begin());
+    // Names Windows keeps for devices, also with an extension ("con.1").
+    const std::wstring first = name.substr(0, name.find(L'.'));
+    const auto is = [&](const wchar_t* device) { return _wcsicmp(first.c_str(), device) == 0; };
+    const bool numbered = first.size() == 4 && first[3] >= L'0' && first[3] <= L'9' &&
+                          (_wcsnicmp(first.c_str(), L"com", 3) == 0 || _wcsnicmp(first.c_str(), L"lpt", 3) == 0);
+    if (is(L"con") || is(L"prn") || is(L"aux") || is(L"nul") || numbered) name = L"_" + name;
+    return name;
+}
+void MakeFolderOf(const std::wstring& file) {
+    if (const size_t slash = file.find_last_of(L'\\'); slash != std::wstring::npos) CreateDirectoryW(file.substr(0, slash).c_str(), nullptr);
+}
+
+std::string Utf8(const std::wstring& text) {
+    if (text.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<size_t>(std::max(size, 0)), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size, nullptr, nullptr);
+    return out;
+}
+std::wstring Wide(const std::string& text) {
+    if (text.empty()) return {};
+    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring out(static_cast<size_t>(std::max(size, 0)), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size);
+    return out;
+}
+std::wstring MoveUnique(const std::wstring& from, const std::wstring& stem, const std::wstring& ext) {
+    for (unsigned suffix = 0; suffix < 10000; ++suffix) {
+        const std::wstring candidate = stem + (suffix ? L" (" + std::to_wstring(suffix) + L")" : L"") + ext;
+        if (MoveFileW(from.c_str(), candidate.c_str())) return candidate;
+        const DWORD code = GetLastError();
+        if (code != ERROR_ALREADY_EXISTS && code != ERROR_FILE_EXISTS) break;
+    }
+    return {};
+}
+void WriteStream(IStream* memory, const std::wstring& path, bool temporary) {
+    ComPtr<IStream> input;
+    Check(memory->Clone(&input), "clone the memory recording");
+    Check(input->Seek({}, STREAM_SEEK_SET, nullptr), "rewind the memory recording");
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Require(file != INVALID_HANDLE_VALUE, temporary ? "could not create the file" : "could not create the original recording");
+    try {
+        std::vector<uint8_t> bytes(1 << 20);
+        for (;;) {
+            ULONG read = 0;
+            Check(input->Read(bytes.data(), static_cast<ULONG>(bytes.size()), &read), "read the memory recording");
+            if (!read) break;
+            DWORD written = 0;
+            Require(WriteFile(file, bytes.data(), read, &written, nullptr) && written == read, "write the recording");
+            gBytesToDisk += written;
+        }
+        Require(FlushFileBuffers(file) != FALSE, "flush the recording");
+    } catch (const Failure& failure) {
+        CloseHandle(file);
+        if (temporary && DeleteFileW(path.c_str())) throw;
+        throw Failure{failure.message + "; partial file retained at " + Utf8(path)};
+    } catch (...) {
+        CloseHandle(file);
+        if (temporary) DeleteFileW(path.c_str());
+        throw;
+    }
+    Require(CloseHandle(file) != FALSE, "close the recording");
+}
+
+// --- records -----------------------------------------------------------------------------------------------------------
+std::wstring IntroFile(uint64_t source) { return hostlog::DataDir() + L"\\intros\\" + std::to_wstring(source) + L".png"; }
+
+uint64_t AddSource(const std::string& plugin, const Clip& clip, const Options& options) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    Source s;
+    s.id = ++gLastId;
+    DropIntro(s.id);            // (one left from a history that was started anew)
+    s.plugin = plugin;
+    s.track = clip.track;
+    DropPreviews(s.id);         // (ones left from a history that was started anew)
+    s.time = clip.time;
+    s.recordedAt = static_cast<int64_t>(std::time(nullptr));
+    s.path = clip.target.empty() ? clip.path : clip.target;
+    s.options = options;
+    s.achievement = clip.achievement;
+    s.rank = clip.rank;
+    s.countdown = clip.countdown;
+    gSources.push_back(std::move(s));
+    ForgetOldestLocked();
+    ChangedLocked();
+    return gLastId;
+}
+void SourceOnDisk(uint64_t source, const std::wstring& path, uint64_t bytes) {
+    std::lock_guard lock(gLock);
+    Source* s = SourceAt(source);
+    if (!s) return;
+    s->state = SourceState::Disk;
+    s->path = path;
+    s->bytes = bytes;
+    s->error.clear();
+    ChangedLocked();
+}
+void SourceLost(uint64_t source, const std::string& error) {
+    std::lock_guard lock(gLock);
+    Source* s = SourceAt(source);
+    if (!s) return;
+    s->state = SourceState::Lost;
+    s->error = error;
+    DropIntro(source);
+    ChangedLocked();
+}
+void SourceRemoved(uint64_t source) {
+    std::lock_guard lock(gLock);
+    Source* s = SourceAt(source);
+    if (!s) return;
+    s->state = SourceState::Removed;
+    DropIntro(source);
+    ChangedLocked();
+}
+uint64_t AddJob(uint64_t source, const Options& options) {
+    uint64_t id = 0;
+    {
+        std::lock_guard lock(gLock);
+        LoadLocked();
+        Job j;
+        j.id = id = ++gLastId;
+        j.source = source;
+        j.options = options;
+        gJobs.push_back(std::move(j));
+        ChangedLocked();
+    }
+    std::lock_guard lock(gQueueLock);
+    gWaiting.emplace(id, 0);    // its place is taken now, before the thread that runs it starts
+    return id;
+}
+bool JobStarted(uint64_t job) {
+    std::lock_guard lock(gLock);
+    Job* j = JobAt(job);
+    if (!j) return false;
+    j->state = JobState::Running;
+    ChangedLocked();
+    return true;
+}
+void JobStopped(uint64_t job) {
+    std::lock_guard lock(gLock);
+    if (Job* j = JobAt(job)) {
+        j->state = JobState::Queued;
+        ChangedLocked();
+    }
+}
+void JobParts(uint64_t job, uint64_t parts) {
+    std::lock_guard lock(gLock);
+    if (Job* j = JobAt(job)) {
+        j->parts = parts;
+        ChangedLocked();
+    }
+}
+void JobFitted(uint64_t job, unsigned width, unsigned height, unsigned fps) {
+    std::lock_guard lock(gLock);
+    if (Job* j = JobAt(job)) {
+        j->options.reencodeWidth = width;
+        j->options.reencodeHeight = height;
+        j->options.reencodeFps = fps;
+        j->options.fitSize = j->options.fitRate = false;
+        ChangedLocked();
+    }
+}
+void JobPartDone(uint64_t job, const std::wstring& file) {
+    std::lock_guard lock(gLock);
+    if (Job* j = JobAt(job)) {
+        j->partsDone.push_back(file);
+        j->tries.clear();
+        gHeldTries.erase(job);
+        ChangedLocked();
+    }
+}
+void JobTries(uint64_t job, const std::vector<Try>& tries) {
+    std::lock_guard lock(gLock);
+    if (Job* j = JobAt(job)) {
+        j->tries = tries;
+        const auto held = gHeldTries.find(job);
+        if (held != gHeldTries.end() && held->second.index >= tries.size()) gHeldTries.erase(held);
+        ChangedLocked();
+    }
+}
+void HoldTry(uint64_t job, HeldTry held) {
+    std::lock_guard lock(gLock);
+    const Job* j = JobAt(job);
+    if (j && held.index < j->tries.size()) gHeldTries[job] = std::move(held);
+}
+bool FindHeldTry(uint64_t job, HeldTry& out) {
+    std::lock_guard lock(gLock);
+    const auto held = gHeldTries.find(job);
+    if (held == gHeldTries.end()) return false;
+    out = held->second;
+    return true;
+}
+void SaveHeldTries(uint64_t job) {
+    std::map<uint64_t, HeldTry> tries;
+    {
+        std::lock_guard lock(gLock);
+        for (const auto& [id, held] : gHeldTries)
+            if (!job || id == job) tries.emplace(id, held);
+    }
+    for (const auto& [id, held] : tries) {
+        try {
+            const uint64_t bytes = held.write(held.file.Get());
+            std::lock_guard lock(gLock);
+            Job* j = JobAt(id);
+            const auto now = gHeldTries.find(id);
+            if (!j || now == gHeldTries.end() || now->second.file != held.file || held.index >= j->tries.size()) continue;
+            j->tries[held.index].bytes = bytes;
+            ChangedLocked();
+        } catch (const Failure& failure) {
+            hostlog::Write("warn", "recorder", "A re-encode's tries could not be kept: " + failure.message);
+        }
+    }
+}
+void JobEnded(uint64_t job, bool ok, const std::vector<std::wstring>& outputs, const std::string& error) {
+    uint64_t bytes = 0;
+    for (const auto& file : outputs) bytes += FileSize(file);
+    std::lock_guard lock(gLock);
+    if (Job* j = JobAt(job)) {
+        j->state = ok ? JobState::Finished : JobState::Failed;
+        j->outputs = outputs;
+        j->there = outputs.empty() ? std::wstring() : outputs.front();
+        j->outputBytes = bytes;
+        j->error = error;
+        j->partsDone.clear();
+        j->tries.clear();
+        gHeldTries.erase(job);
+        ChangedLocked();
+    }
+}
+void Drop(uint64_t job, const std::string& error) {
+    SkipQueue(job);
+    JobEnded(job, false, {}, error);
+}
+bool Find(uint64_t source, Source& out) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    const Source* s = SourceAt(source);
+    if (s) out = *s;
+    return s != nullptr;
+}
+bool FindJob(uint64_t job, Job& out) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    const Job* j = JobAt(job);
+    if (j) out = *j;
+    return j != nullptr;
+}
+std::vector<Source> Sources(const std::string& plugin) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    std::vector<Source> list;
+    for (auto it = gSources.rbegin(); it != gSources.rend(); ++it)
+        if (it->plugin == plugin) list.push_back(*it);
+    return list;
+}
+std::vector<uint64_t> WithFiles(const std::string& plugin) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    std::vector<uint64_t> list;
+    for (auto it = gSources.rbegin(); it != gSources.rend(); ++it) {
+        if (it->plugin != plugin) continue;
+        const bool own = it->state != SourceState::Removed && it->state != SourceState::Lost;
+        if (own || std::any_of(gJobs.begin(), gJobs.end(), [&](const Job& j) { return j.source == it->id && (Unended(j) || !j.there.empty()); }))
+            list.push_back(it->id);
+    }
+    return list;
+}
+std::vector<Job> Jobs(uint64_t source) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    std::vector<Job> list;
+    for (const auto& j : gJobs)
+        if (j.source == source) list.push_back(j);
+    return list;
+}
+void Changed() { ++gVersion; }
+std::wstring FramesFolder(uint64_t source) { return hostlog::DataDir() + L"\\previews\\" + std::to_wstring(source); }
+std::wstring PreviewFile(uint64_t source) { return FramesFolder(source) + L"-title.png"; }
+std::wstring OldPreviewFile(uint64_t source) { return FramesFolder(source) + L".png"; }
+unsigned Version() {
+    bool check = false;
+    {
+        std::lock_guard lock(gLock);
+        LoadLocked();
+        const ULONGLONG now = GetTickCount64();
+        if (now >= gNextCheck && !gSources.empty()) {
+            gNextCheck = now + kAvailabilityCheckMs;
+            check = true;
+        }
+    }
+    if (check && !gChecking.exchange(true)) {
+        try {
+            std::thread([] {
+                CheckAvailability();
+                gChecking = false;
+            }).detach();
+        } catch (const std::system_error&) {
+            gChecking = false;
+        }
+    }
+    return gVersion;
+}
+
+// --- which sources may be deleted ------------------------------------------------------------------------------------------
+void SetKeepSizes(const std::string& plugin, KeepSizes sizes) {
+    for (size_t i = 1; i < sizes.size(); ++i) sizes[i] = std::max(sizes[i], sizes[i - 1]);
+    std::lock_guard lock(gLock);
+    gKeepSizes[plugin] = sizes;
+}
+bool HasKeepSizes(const std::string& plugin) {
+    std::lock_guard lock(gLock);
+    return gKeepSizes.count(plugin) != 0;
+}
+bool MayDelete(uint64_t source) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    const Source* s = SourceAt(source);
+    if (!s) return false;
+    const auto sizes = gKeepSizes.find(s->plugin);
+    if (sizes == gKeepSizes.end()) return true;
+    const KeepSizes& largest = sizes->second;
+    return s->bytes > largest[std::min(static_cast<size_t>(s->achievement), largest.size() - 1)];
+}
+
+// --- sources in memory ---------------------------------------------------------------------------------------------------
+void Hold(uint64_t source, IStream* memory) {
+    STATSTG stat{};
+    const bool measured = SUCCEEDED(memory->Stat(&stat, STATFLAG_NONAME));
+    std::lock_guard lock(gLock);
+    Source* s = SourceAt(source);
+    if (!s) return;
+    gHeld[source] = memory;
+    s->state = SourceState::Memory;
+    if (measured) s->bytes = stat.cbSize.QuadPart;
+    ChangedLocked();
+}
+ComPtr<IStream> Held(uint64_t source) {
+    std::lock_guard lock(gLock);
+    ComPtr<IStream> view;
+    const auto it = gHeld.find(source);
+    if (it != gHeld.end() && SUCCEEDED(it->second->Clone(&view))) view->Seek({}, STREAM_SEEK_SET, nullptr);
+    return view;
+}
+void Release(uint64_t source) {
+    ComPtr<IStream> last;           // freed after the lock: it can be gigabytes
+    std::unique_lock lock(gLock);
+    gSaved.wait(lock, [&] { return !gBeingSaved.count(source); });
+    const auto it = gHeld.find(source);
+    if (it == gHeld.end()) return;
+    last = std::move(it->second);
+    gHeld.erase(it);
+}
+bool SaveHeld(uint64_t source, std::string& error) {
+    ComPtr<IStream> memory;
+    std::wstring target;
+    {
+        std::unique_lock lock(gLock);
+        gSaved.wait(lock, [&] { return !gBeingSaved.count(source); });
+        const Source* s = SourceAt(source);
+        if (s && s->state == SourceState::Disk) return true;
+        const auto it = gHeld.find(source);
+        if (!s || it == gHeld.end()) {
+            error = "The source is no longer in memory";
+            return false;
+        }
+        memory = it->second;
+        target = s->path;
+        gBeingSaved.insert(source);
+        ++gVersion;
+    }
+    std::wstring saved;
+    uint64_t bytes = 0;
+    try {
+        const size_t slash = target.find_last_of(L'\\'), dot = target.find_last_of(L'.');
+        MakeFolderOf(target);
+        const std::wstring work = target.substr(0, slash + 1) + L".attempt-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                                  std::to_wstring(GetTickCount64()) + L"-source" + std::to_wstring(source) + target.substr(dot);
+        WriteStream(memory.Get(), work, true);
+        saved = MoveUnique(work, target.substr(0, dot), target.substr(dot));
+        if (saved.empty()) error = "could not name the recording; it was saved as " + Utf8(work);
+        else bytes = FileSize(saved);
+    } catch (const Failure& failure) {
+        error = failure.message;
+    } catch (const std::bad_alloc&) {
+        error = "out of memory";
+    }
+    if (saved.empty()) hostlog::Write("warn", "recorder", "Could not save the source recording: " + error);
+    else hostlog::Write("info", "recorder", "Source recording saved from memory: " + Utf8(saved));
+    if (!saved.empty()) SourceOnDisk(source, saved, bytes);
+    {
+        std::lock_guard lock(gLock);
+        gBeingSaved.erase(source);
+        ++gVersion;
+    }
+    gSaved.notify_all();
+    return !saved.empty();
+}
+
+// --- the queue -----------------------------------------------------------------------------------------------------------
+namespace {
+uint64_t FirstWaiting() {       // under gQueueLock; 0 when nothing waits
+    uint64_t first = 0, sooner = 0;
+    for (const auto& [job, place] : gWaiting)
+        if (!first || place > sooner) {
+            first = job;
+            sooner = place;
+        }
+    return first;
+}
+}
+Turn::Turn(uint64_t job) : job_(job) {
+    std::unique_lock lock(gQueueLock);
+    gQueueMoved.wait(lock, [&] { return !gWaiting.count(job_) || (!gBusy && FirstWaiting() == job_); });
+    if (!gWaiting.count(job_)) {            // cancelled
+        job_ = 0;
+        return;
+    }
+    gBusy = true;
+    Progress& now = Current();
+    now.part = now.parts = now.attempt = now.permille = 0;
+    now.paused = false;
+    now.stop = 0;
+    now.job = job_;
+}
+Turn::~Turn() {
+    if (!job_) return;
+    {
+        std::lock_guard lock(gQueueLock);
+        if (!stay_) gWaiting.erase(job_);
+        gBusy = false;
+        Current().job = 0;
+    }
+    gQueueMoved.notify_all();
+}
+bool MarkDeleted(uint64_t source, std::string& error) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    Source* s = SourceAt(source);
+    if (!s || s->state != SourceState::Disk) error = "The source recording is not on disk";
+    else if (std::any_of(gJobs.begin(), gJobs.end(), [&](const Job& j) { return j.source == source && Unended(j); }))
+        error = "A re-encode still needs this source recording";
+    if (!error.empty()) return false;
+    gBeingDeleted.insert(source);
+    s->state = SourceState::Removed;
+    s->error.clear();
+    ChangedLocked();
+    return true;
+}
+namespace {
+// Deletes a file for good; why it is still there, or "".
+std::string DeleteForGood(const std::wstring& path, const char* what) {
+    const DWORD code = DeleteFileW(path.c_str()) ? ERROR_SUCCESS : GetLastError();
+    if (code == ERROR_SUCCESS || !FileExists(path)) {
+        hostlog::Write("info", "recorder", std::string(what) + " deleted as asked: " + Utf8(path));
+        return {};
+    }
+    hostlog::Write("warn", "recorder", std::string(what) + " could not be deleted (error " + std::to_string(code) + "): " + Utf8(path));
+    return std::string(what) + (code == ERROR_SHARING_VIOLATION ? " could not be deleted: another program is using it"
+                                                               : " could not be deleted (error " + std::to_string(code) + ")");
+}
+}
+void DeleteMarked(uint64_t source) {
+    std::wstring path;
+    {
+        std::lock_guard lock(gLock);
+        const Source* s = SourceAt(source);
+        if (!s || !gBeingDeleted.count(source)) return;
+        path = s->path;
+    }
+    const std::string problem = DeleteForGood(path, "The source");
+    std::lock_guard lock(gLock);
+    gBeingDeleted.erase(source);
+    Source* s = SourceAt(source);
+    if (!s || problem.empty()) return;
+    s->state = SourceState::Disk;
+    s->error = problem;
+    ChangedLocked();
+}
+bool MarkJobDeleted(uint64_t job, std::string& error) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    Job* j = JobAt(job);
+    if (!j || j->there.empty()) error = "The re-encode is not on disk";
+    else if (Unended(*j)) error = "The re-encode is not done yet";
+    if (!error.empty()) return false;
+    gBeingDeleted.insert(job);
+    j->there.clear();
+    if (j->state == JobState::Finished) j->error.clear();       // (of an earlier try to delete it)
+    ChangedLocked();
+    return true;
+}
+void DeleteMarkedJob(uint64_t job) {
+    std::vector<std::wstring> files;
+    {
+        std::lock_guard lock(gLock);
+        const Job* j = JobAt(job);
+        if (!j || !gBeingDeleted.count(job)) return;
+        files = j->outputs;
+    }
+    std::string problem;
+    std::wstring left;
+    for (const auto& file : files) {
+        if (!FileExists(file)) continue;
+        const std::string failed = DeleteForGood(file, "The re-encode");
+        if (failed.empty() || !problem.empty()) continue;
+        problem = failed;
+        left = file;
+    }
+    std::lock_guard lock(gLock);
+    gBeingDeleted.erase(job);
+    Job* j = JobAt(job);
+    if (!j || problem.empty()) return;
+    j->there = left;
+    j->error = problem;
+    ChangedLocked();
+}
+bool PassDeletionOn(uint64_t source) {
+    std::lock_guard lock(gLock);
+    for (auto it = gJobs.rbegin(); it != gJobs.rend(); ++it)
+        if (it->source == source && it->state == JobState::Queued) {
+            it->options.deleteOriginal = true;
+            ChangedLocked();
+            return true;
+        }
+    return false;
+}
+bool Waiting(uint64_t source) {
+    std::lock_guard lock(gLock);
+    return std::any_of(gJobs.begin(), gJobs.end(), [&](const Job& j) { return j.source == source && j.state == JobState::Queued; });
+}
+bool Needed(uint64_t source) {
+    std::lock_guard lock(gLock);
+    return std::any_of(gJobs.begin(), gJobs.end(), [&](const Job& j) { return j.source == source && Unended(j); });
+}
+void SkipQueue(uint64_t job) {
+    {
+        std::lock_guard lock(gQueueLock);
+        gWaiting.erase(job);
+    }
+    gQueueMoved.notify_all();
+}
+bool Cancel(uint64_t job, std::string& error) {
+    std::vector<std::wstring> parts;
+    {
+        std::scoped_lock lock(gLock, gQueueLock);
+        LoadLocked();
+        const Job* j = JobAt(job);
+        if (!j || j->state != JobState::Queued) {
+            error = "The re-encode is not waiting in the queue any more";
+            return false;
+        }
+        parts = j->partsDone;
+        gJobs.erase(gJobs.begin() + (j - gJobs.data()));
+        gLeftOver.erase(job);
+        gHeldTries.erase(job);
+        gWaiting.erase(job);
+        if (Current().job == job) Current().stop = job;     // its turn has come, and it waits for a race to end
+        ChangedLocked();
+    }
+    gQueueMoved.notify_all();
+    for (const auto& file : parts) DeleteFileW(file.c_str());
+    return true;
+}
+bool Cancelled(uint64_t job) {
+    std::lock_guard lock(gLock);
+    return !JobAt(job);
+}
+bool SwitchTo(uint64_t job, std::string& error) {
+    {
+        std::scoped_lock lock(gLock, gQueueLock);
+        LoadLocked();
+        Job* j = JobAt(job);
+        if (!j || j->state != JobState::Queued || !gWaiting.count(job)) {
+            error = "The re-encode is not waiting in the queue any more";
+            return false;
+        }
+        const uint64_t running = Current().job;
+        if (running == job) return true;
+        uint64_t top = 0;
+        for (const auto& [other, place] : gWaiting) top = std::max(top, place);
+        if (Job* r = JobAt(running)) {
+            r->sooner = ++top;
+            gWaiting[running] = top;
+            Current().stop = running;
+        }
+        j->sooner = gWaiting[job] = top + 1;
+        ChangedLocked();
+    }
+    gQueueMoved.notify_all();
+    return true;
+}
+std::vector<uint64_t> TakeUnfinished(const std::string& plugin, RunPolicy policy) {
+    std::vector<uint64_t> ids;
+    std::map<uint64_t, uint64_t> places;
+    {
+        std::lock_guard lock(gLock);
+        LoadLocked();
+        for (auto it = gLeftOver.begin(); it != gLeftOver.end();) {
+            Job* j = JobAt(*it);
+            const Source* s = j ? SourceAt(j->source) : nullptr;
+            if (s && s->plugin != plugin) {
+                ++it;
+                continue;
+            }
+            if (s) {
+                j->options.reencodeDuringRun = policy;
+                ids.push_back(j->id);
+                places.emplace(j->id, j->sooner);
+            }
+            it = gLeftOver.erase(it);
+        }
+        if (!ids.empty()) ChangedLocked();
+    }
+    std::lock_guard lock(gQueueLock);
+    gWaiting.insert(places.begin(), places.end());
+    return ids;
+}
+Progress& Current() {
+    static Progress progress;
+    return progress;
+}
+std::atomic<bool>& RunActive() {
+    static std::atomic<bool> active{false};
+    return active;
+}
+std::atomic<bool>& FinishingUp() {
+    static std::atomic<bool> finishing{false};
+    return finishing;
+}
+bool MakeWay() {
+    return RunActive().load(std::memory_order_relaxed) && !FinishingUp().load(std::memory_order_relaxed);
+}
+
+// --- closing the game -----------------------------------------------------------------------------------------------------
+Unfinished Pending() {
+    std::lock_guard lock(gLock);
+    Unfinished u;
+    for (const auto& s : gSources) {
+        if (s.state != SourceState::Saving && s.state != SourceState::Memory) continue;
+        if (s.state == SourceState::Saving || gBeingSaved.count(s.id)) ++u.writing;
+        if (s.state == SourceState::Memory) u.bytes += s.bytes;
+        if (++u.unsaved <= 3) u.unsavedNames += (u.unsavedNames.empty() ? "" : ", ") + s.track + " (" + Clock(s.time) + ")";
+    }
+    if (u.unsaved > 3) u.unsavedNames += " and " + std::to_string(u.unsaved - 3) + " more";
+    for (const auto& j : gJobs) {
+        if (j.state == JobState::Running) ++u.running;
+        if (j.state == JobState::Queued) ++u.queued;
+    }
+    return u;
+}
+bool Used() {
+    std::lock_guard lock(gLock);
+    return !gSources.empty();
+}
+bool SaveEverything(std::string& error) {
+    // A big recording on a slow disk may take minutes. Only a disk that takes nothing more is given up on.
+    constexpr ULONGLONG kStalledMs = 180000;
+    uint64_t written = gBytesToDisk;
+    ULONGLONG deadline = GetTickCount64() + kStalledMs;
+    for (;;) {
+        uint64_t held = 0;
+        bool saving = false;
+        {
+            std::lock_guard lock(gLock);
+            for (const auto& s : gSources) {
+                if (s.state == SourceState::Saving) saving = true;
+                if (s.state == SourceState::Memory && !held) held = s.id;
+            }
+        }
+        if (held) {
+            if (!SaveHeld(held, error)) {
+                // Its re-encode may just have finished with it, and then nothing was lost.
+                Source now;
+                if (Find(held, now) && now.state == SourceState::Memory) return false;
+            }
+            continue;
+        }
+        if (!saving) {
+            SaveHeldTries();
+            return true;
+        }
+        if (const uint64_t now = gBytesToDisk; now != written) {
+            written = now;
+            deadline = GetTickCount64() + kStalledMs;
+        }
+        if (GetTickCount64() > deadline) {
+            error = "a recording is still being written to disk";
+            return false;
+        }
+        Sleep(50);
+    }
+}
+void ClosingNormally() {
+    std::lock_guard lock(gLock);
+    if (!gLoaded || gClosedNormally) return;
+    gClosedNormally = true;
+    WriteFileLocked();
+}
+
+void ReloadForTest() {
+    std::scoped_lock lock(gLock, gQueueLock);
+    gLoaded = gClosedNormally = false;
+    gLastId = 0;
+    gSources.clear();
+    gJobs.clear();
+    gLeftOver.clear();
+    gHeld.clear();
+    gHeldTries.clear();
+    gBeingSaved.clear();
+    gKeepSizes.clear();
+    gWaiting.clear();
+    gBusy = false;
+}
+}

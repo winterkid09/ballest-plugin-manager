@@ -157,6 +157,9 @@ window.SetOffset(40, 40);
 window.movable = true;
 ```
 
+For a menu, `window.handle = true` adds a drag handle along its top instead, with a chevron that shrinks the whole menu
+to the handle. A window with a handle can't leave the screen.
+
 ## Menus: a header, views and cards
 
 For something bigger, like the plugin manager's own menu, a window can have a **header** (rows shown above every

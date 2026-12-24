@@ -20,6 +20,8 @@ double Seconds();                           // real time since the host started
 // own, e.g. when a replay starts). When the last request is released, what the game had is restored.
 void RequestCursor(int owner, bool visible);
 bool CursorShown();                         // the mouse cursor is on screen (menus, pause, a plugin asked)
+bool OwnCursorShown();                      // the same, but only for the game's own reasons: not because a plugin asked
+bool InFront();                             // the game's window is the one the player is in (Windows' foreground window)
 // The mouse on the game's viewport, in widget units (those of window offsets), top left 0,0. False if it is off it.
 bool MousePosition(double* x, double* y);
 void SimulateMouse(bool on, double x, double y);  // test hook: MousePosition reports this point (widget units) while on

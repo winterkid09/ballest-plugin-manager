@@ -81,18 +81,6 @@ std::string PlaylistLevels(Obj list, std::vector<std::string>* out) {
     return "";
 }
 
-std::vector<std::string> StringArray(const uint8_t* at) {
-    struct {
-        const eng::FString* data;
-        int32_t num, max;
-    } array{};
-    std::vector<std::string> out;
-    if (!at) return out;
-    std::memcpy(&array, at, sizeof array);
-    for (int32_t i = 0; i < array.num && array.data; ++i) out.push_back(eng::ReadFString(reinterpret_cast<const uint8_t*>(&array.data[i])));
-    return out;
-}
-
 // As the game's own track preview opens a workshop track (read from WBP_TrackPreview and O_LevelManager): the level
 // manager makes level data of the installed item (ProcessDownloadedLevel: finds its .ballmap and registers it), and
 // the game instance enters it (TryEnterLevelByString(level data's UGC map path, level data, "Map_LevelEditorMain"),
@@ -204,15 +192,6 @@ std::vector<OfficialTrack> OfficialTracks() {
     return all;
 }
 
-std::vector<std::string> Official() {
-    Obj instance = GameInstance();
-    Obj fn = instance ? eng::FindFunction(eng::ClassOf(instance), "GetCircuitMapNames") : nullptr;
-    if (!fn) return {};
-    eng::Params p(fn);
-    if (!eng::Invoke(instance, p)) return {};
-    return StringArray(p.Get("LevelNumberLevelNameMap"));
-}
-
 std::string Title(const std::string& level) {
     Obj data = LevelData(level);
     uint8_t name[16] = {};
@@ -253,15 +232,6 @@ bool Open(const std::string& level) {
     if (const uint8_t* r = p.Get("bSuccessful")) ok = *r;
     hostlog::Info("tracks: opening " + level + (ok ? "" : " (the game refused)"));
     return ok != 0;
-}
-
-bool OpenOfficial(int index) {
-    Obj instance = GameInstance();
-    Obj fn = instance ? eng::FindFunction(eng::ClassOf(instance), "TryEnterLevelByIndex") : nullptr;
-    if (!fn) return false;
-    eng::Params p(fn);
-    p.Set("Index", static_cast<int32_t>(index));
-    return eng::Invoke(instance, p);
 }
 
 void Search(const std::string& text) {

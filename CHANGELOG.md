@@ -1,0 +1,36 @@
+# Changelog
+
+What the recording build adds to the stock [Ballest plugin manager](https://github.com/AnythingGoes-ballest/ballest-plugin-manager).
+Versions are [PB Recorder](https://github.com/winterkid09/PB-Recorder)'s, which this build is released with; the format is
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [1.0.0] - unreleased
+
+Based on the stock plugin manager 0.40.2, which the game shows as `0.40.2-recording`.
+
+### Added
+
+- `Recording::` script API: records the game window and the game's own sound, keeps the run in memory, and saves it when
+  the game accepts a personal best (`src/host/recorder`).
+- Recording with the graphics card's H.264, H.265 or AV1 encoder, or with PyroWave.
+- The graphics card's AV1 encoder is set for speed in recordings and for quality in re-encodes.
+- Re-encoding to MP4 within a file size, with H.264, H.265, AV1 or SVT-AV1-HDR on the processor. It pauses or slows down
+  during runs, continues after a restart and splits what doesn't fit one file.
+- MP3 (FLAME), Opus and AAC sound.
+- A history of recordings and their re-encodes, kept across game starts, with a title card and a slideshow of each run.
+- Map intros, rules for when to discard a recording early and for which source recordings to keep.
+- A question when the game is closed while a re-encode is under way.
+- `UI::Button.size` and the window parts the PB Recorder window needs.
+- `UI::Window.handle`: a drag handle along a menu's top, with a chevron that shrinks the menu. The menu remembers where it
+  was left and can't leave the screen.
+- The recorder's status can be dragged anywhere on the game's window and stays there.
+- Offline tests of the recorder, and the host now builds and tests on Linux too.
+
+### Changed
+
+- The game offers no stock update, as it would remove recording.
+- `install.sh` installs this build together with PB Recorder.
+
+### Fixed
+
+- The plugins' footer buttons went missing after entering a map from another one.

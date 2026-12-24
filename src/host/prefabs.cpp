@@ -186,6 +186,4 @@ Reply Delete(const std::string& name) {
     return RunLine("ballest.editor.deleteprefab " + name);
 }
 
-Reply ListReply() { return RunLine("ballest.editor.listprefabs"); }
-
 }  // namespace prefabs

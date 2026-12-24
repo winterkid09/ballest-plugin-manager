@@ -452,12 +452,6 @@ void SetLabelStyle(int style) {
 
 const std::vector<Item>& Items() { return gItems; }
 
-const Item* Find(const std::string& category, const std::string& id) {
-    for (const auto& item : gItems)
-        if (item.category == category && item.id == id) return &item;
-    return nullptr;
-}
-
 std::wstring Root() { return hostlog::DataDir() + L"\\cosmetics"; }
 
 void NoteBall(const std::string& id, const std::string& name, const std::wstring& image, const std::wstring& preview,
@@ -549,13 +543,6 @@ void Frame() {
     }
     if (gLoadoutsLoaded) Track();
     if (gSaveAt >= 0 && game::Seconds() >= gSaveAt) SaveLoadouts();
-}
-
-std::string Status() {
-    return std::string("packages: kit ") + (KitOn() ? "on" : "off") + ", " + std::to_string(gItems.size()) + " item(s), " +
-           std::to_string(gNoted) + " from plugins; loadout " + std::to_string(gActive + 1) + " of " +
-           std::to_string(gLoadouts.size()) + "; style " + std::to_string(Config().labelStyle) + ", Cosmetic Kit Plus " +
-           (PlusOn() ? "on" : "off");
 }
 
 }  // namespace packages

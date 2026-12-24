@@ -1,10 +1,12 @@
 #include "log.hpp"
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include <cstdio>
 #include <deque>
 #include <mutex>
+#include <thread>
 
 namespace hostlog {
 namespace {
@@ -68,6 +70,14 @@ size_t LineCount() {
 std::string Line(size_t index) {
     std::lock_guard<std::mutex> g(gLock);
     return index >= gDropped && index - gDropped < gRecent.size() ? gRecent[index - gDropped] : std::string();
+}
+
+void OpenFile() {
+    // Starting the viewer can take longer than a plugin's time budget, so it starts from a thread of its own.
+    std::thread([path = DataDir() + L"\\host.log"] {
+        const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+        if (result <= 32) Warn("could not open host.log (" + std::to_string(result) + ")");
+    }).detach();
 }
 
 std::string Hex(unsigned long long v) {

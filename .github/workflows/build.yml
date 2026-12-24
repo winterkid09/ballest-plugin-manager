@@ -1,0 +1,50 @@
+# Builds the host from source on Linux (the same llvm-mingw as on Windows, cross-compiling) and runs the offline tests
+# under Wine. Nothing it builds is released: maintainers build releases themselves (CLAUDE.md).
+name: build and test
+
+on:
+  pull_request:
+  push:
+    branches: [main, native-recording]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: host
+
+      # Its script is compiled and tested too, once GitHub lets this workflow read the repository (it is public).
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: winterkid09/PB-Recorder
+          path: PB-Recorder
+
+      - name: Install NASM and Wine
+        run: sudo apt-get update -q && sudo apt-get install -qy nasm wine64
+
+      - run: host/tools/fetch_compiler.sh
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            host/build/svtav1
+            host/build/opus
+          key: libraries-${{ hashFiles('host/build.sh') }}
+
+      - name: Build and test
+        working-directory: host
+        run: |
+          [ -f ../PB-Recorder/info.toml ] || { rm -rf ../PB-Recorder; echo "::notice::PB Recorder could not be read, so its script is not tested"; }
+          tools/tests/run.sh

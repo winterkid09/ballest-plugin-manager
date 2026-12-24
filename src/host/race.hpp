@@ -20,6 +20,7 @@ void RemoveOwner(int owner);
 
 bool OnTrack();                 // a race controller exists (a track is loaded, not the main menu)
 bool Active();                  // a race is running
+bool Countdown();               // the run is counting down to start (the on-screen 3-2-1), not yet running
 // The upload guard's question: whether this run must not reach a leaderboard, and why (the host touched it: a test
 // command that changes the game, the ball moved by the host, practice, or game time not at normal speed).
 bool RunTainted(std::string* why);
@@ -100,6 +101,7 @@ struct Track {
     std::string key, name, author;
     std::string image;              // custom tracks: the .jpg beside the map file, if there is one
     double authorTime = 0;          // seconds, 0 if unknown
+    double goldTime = 0, silverTime = 0, bronzeTime = 0;   // the other medals' times (the goals group's ActiveMedalTimeMap, else its rows), 0 if unknown
     bool custom = false;
     std::string file;               // custom tracks: the map file the game loaded (its full path)
 };
@@ -107,6 +109,9 @@ const Track& CurrentTrack();
 
 bool SetPaused(bool paused);    // GameplayStatics.SetGamePaused
 bool Paused();
+// The game's pause menu is up, or the engine is paused. Not the same as Paused(): during a run that counts the menu leaves the
+// game, and the race clock, running.
+bool PauseMenuOpen();
 
 // The ball's state, as text: position, rotation, velocities, the camera's control rotation, spring arms and camera.
 // "" when there is no ball.

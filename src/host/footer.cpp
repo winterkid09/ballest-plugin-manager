@@ -4,6 +4,7 @@
 // the HorizontalBox holds master volume, music, an empty Overlay (the flexible gap), Discord, language.
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 #include "draw.hpp"
 #include "game.hpp"
@@ -27,22 +28,42 @@ struct Footer {
     eng::Weak footer;
     eng::Weak tree;         // the footer's WidgetTree: outer of everything built here
     eng::Weak gap;          // the empty Overlay before Discord: buttons sit at its right edge
-    eng::Weak menuRoot;     // the owning menu's root panel (Overlay or CanvasPanel), logged as a layout check
     eng::Weak refText;      // a footer text block whose font and colour are copied
     eng::Weak row;          // the plugins' buttons: a HorizontalBox at the gap's right edge, each as wide as its label
 } gFooter;
 
+// The number the engine ended a runtime object's name with (WBP_RaceUIManager_C_2147473704). It counts down through the
+// session, so the lower one was made later.
+long long NameNumber(Obj o) {
+    const std::string name = eng::ObjName(o);
+    return std::atoll(name.c_str() + name.rfind('_') + 1);
+}
+
+// The footer on screen. The menu left behind by a map change stays in memory until the engine's next garbage collection,
+// a minute or more later, and is often the first one found: its footer had the buttons while the new one showed none
+// (seen in 9 of 16 map loads). So the one whose menu is in the viewport is taken, and the newest of
+// several, or of none (between maps).
 Obj FindLiveFooter() {
     Obj cls = eng::FindClass("WBP_Footer_C");
     Obj found = nullptr;
+    bool foundShown = false;
+    long long foundNumber = 0;
     eng::ForEachObject([&](Obj o) {
         if (eng::ClassOf(o) != cls || eng::IsDefaultObject(o)) return true;
         const std::string path = eng::PathOf(o);
-        if (path.rfind("/Engine/Transient", 0) == 0 &&
-            (path.find("WBP_MainMenu_UIManager_C") != std::string::npos || path.find("WBP_RaceUIManager_C") != std::string::npos ||
-             path.find("W_MapEditor_C") != std::string::npos))
+        if (path.rfind("/Engine/Transient", 0) != 0 ||
+            (path.find("WBP_MainMenu_UIManager_C") == std::string::npos && path.find("WBP_RaceUIManager_C") == std::string::npos &&
+             path.find("W_MapEditor_C") == std::string::npos))
+            return true;
+        Obj menu = eng::OuterOf(eng::OuterOf(o));           // footer -> WidgetTree -> the owning menu
+        const bool shown = eng::Call(menu, "IsInViewport").ReturnBool();
+        const long long number = NameNumber(menu);
+        if (!found || (shown != foundShown ? shown : number < foundNumber)) {
             found = o;
-        return found == nullptr;
+            foundShown = shown;
+            foundNumber = number;
+        }
+        return true;
     });
     return found;
 }
@@ -86,7 +107,7 @@ bool Adopt(Obj footer) {
         hostlog::Error("footer layout not as measured; footer entries not placed");
         return false;
     }
-    gFooter = {eng::MakeWeak(footer), eng::MakeWeak(tree), eng::MakeWeak(gap), eng::MakeWeak(root), eng::MakeWeak(refText), {}};
+    gFooter = {eng::MakeWeak(footer), eng::MakeWeak(tree), eng::MakeWeak(gap), eng::MakeWeak(refText), {}};
     ForgetWidgets();
     return true;
 }

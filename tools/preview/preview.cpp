@@ -34,6 +34,7 @@
 #include "../../src/host/registry.hpp"
 #include "../../src/host/settings.hpp"
 #include "../../src/host/ui.hpp"
+#include "../../src/host/ux.hpp"
 
 namespace fs = std::filesystem;
 
@@ -146,6 +147,12 @@ const char* KindName(ui::Kind k) {
 // valueSeq tells the page to take the box's text from the model again.
 std::map<const ui::Widget*, int> gValueSeq;
 
+std::string SlidesJson(const std::vector<std::string>& paths) {
+    std::string j;
+    for (const std::string& path : paths) j += ",\"" + Escape(path) + "\"";
+    return j;
+}
+
 // The whole screen as JSON, for the page. Images are paths the page fetches through /file.
 std::string ScreenJson() {
     std::string j = "{\"footer\":[";
@@ -165,15 +172,34 @@ std::string ScreenJson() {
              ",\"anchor\":[" + Num(w.anchorX) + "," + Num(w.anchorY) + "],\"pivot\":[" + Num(w.pivotX) + "," + Num(w.pivotY) +
              "],\"offset\":[" + Num(w.offsetX) + "," + Num(w.offsetY) + "],\"screen\":[" + Num(w.screenWidth) + "," +
              Num(w.screenHeight) + "],\"rect\":[" + Num(w.rectWidth) + "," + Num(w.rectHeight) + "],\"background\":" +
-             Color(w.background) + ",\"radius\":" + Num(w.cornerRadius) + ",\"padding\":[" + Num(w.paddingX) + "," +
+             Color(w.background) + ",\"radius\":" + Num(w.cornerRadius) + ",\"handle\":" + (w.handle ? "true" : "false") + ",\"padding\":[" + Num(w.paddingX) + "," +
              Num(w.paddingY) + "],\"rowGap\":" + Num(w.rowGap) + ",\"sidebar\":" + Num(w.sidebarWidth) +
              ",\"card\":" + Color(w.cardBackground) + ",\"views\":" + std::to_string(w.views) + ",\"shownView\":" +
              std::to_string(w.shownView) + ",\"scrolling\":[";
         for (size_t i = 0; i < w.scrollingViews.size(); ++i) j += (i ? "," : "") + std::to_string(w.scrollingViews[i]);
         j += "],\"rows\":[";
-        for (size_t r = 0; r < w.rowView.size(); ++r)
+        for (size_t r = 0; r < w.rowView.size(); ++r) {
+            const auto sized = w.rowSizes.find(static_cast<int>(r));
+            const ui::Window::RowSize size = sized != w.rowSizes.end() ? sized->second : ui::Window::RowSize{};
             j += std::string(r ? "," : "") + "[" + std::to_string(w.rowView[r]) + "," + std::to_string(w.rowCard[r]) + "," +
-                 (w.rowRetired[r] ? "1" : "0") + "]";
+                 (w.rowRetired[r] ? "1" : "0") + "," + Num(size.height) + "," + Num(size.gap) + "," +
+                 (w.rowFold[r] >= 0 && !w.foldOpen[static_cast<size_t>(w.rowFold[r])] ? "1" : "0") + "]";
+        }
+        j += "],\"pictures\":[";
+        for (size_t c = 0; c < w.cardPicture.size(); ++c)
+            j += std::string(c ? "," : "") + "[\"" + Escape(w.cardPicture[c].path) + "\"," + Num(w.cardPicture[c].width) + "," +
+                 Num(w.cardPicture[c].height) + "," + Num(w.cardPicture[c].slideSeconds) + SlidesJson(w.cardPicture[c].slides) + "]";
+        j += "],\"clickable\":[";
+        for (size_t c = 0; c < w.cardClickable.size(); ++c) j += std::string(c ? "," : "") + (w.cardClickable[c] ? "1" : "0");
+        j += "],\"colors\":[";
+        for (size_t c = 0; c < w.cardColor.size(); ++c)
+            j += std::string(c ? "," : "") + "[" + Num(w.cardPadX[c]) + "," + Num(w.cardPadY[c]) + "," + Color(w.cardColor[c].a >= 0 ? w.cardColor[c] : w.cardBackground) + "]";
+        j += "],\"frames\":[";
+        for (size_t c = 0; c < w.cardFrame.size(); ++c) {
+            const auto& f = w.cardFrame[c];
+            j += std::string(c ? "," : "") + (f.on ? "[" + Num(f.left) + "," + Num(f.width) + "," + Color(f.color) + "," +
+                 Num(w.cardPadX[c]) + "," + Num(w.cardPadY[c]) + "," + Color(w.cardColor[c].a >= 0 ? w.cardColor[c] : w.cardBackground) + "]" : "null");
+        }
         j += "],\"items\":[";
         bool firstItem = true;
         for (const auto& ip : w.items) {
@@ -183,11 +209,17 @@ std::string ScreenJson() {
             firstItem = false;
             j += "{\"id\":\"" + Id(&it) + "\",\"kind\":\"" + KindName(it.kind) + "\",\"row\":" + std::to_string(it.row) +
                  ",\"side\":" + (it.inSidebar ? "true" : "false") + ",\"visible\":" + (it.visible ? "true" : "false") +
+                 ",\"enabled\":" + (it.enabled ? "true" : "false") +
                  ",\"text\":\"" + Escape(it.text) + "\",\"size\":" + Num(it.size) + ",\"width\":" + Num(it.width) +
                  ",\"height\":" + Num(it.height) + ",\"textWidth\":" + Num(it.textWidth) + ",\"justify\":" +
                  std::to_string(it.justify) + ",\"font\":\"" + Escape(it.font) + "\",\"fill\":" + (it.fill ? "true" : "false") +
                  ",\"gap\":" + Num(it.gapBefore) + ",\"background\":" + Color(it.background) + ",\"color\":" + Color(it.color) +
                  ",\"colorSet\":" + (it.colorSet ? "true" : "false");
+            if (it.circle) j += ",\"circle\":true";
+            if (it.heightOf) j += ",\"heightOf\":\"" + Id(it.heightOf) + "\"";
+            if (it.strike) j += ",\"strike\":true";
+            if (it.iconW > 0) j += ",\"icon\":[" + Num(it.iconW) + "," + Num(it.iconH) + "]";
+            if (it.iconFill) j += ",\"iconFill\":true";
             if (it.placed) j += ",\"placed\":[" + Num(it.px) + "," + Num(it.py) + "," + Num(it.pw) + "," + Num(it.ph) + "]";
             switch (it.kind) {
                 case ui::Kind::Slider: j += ",\"value\":" + Num(it.value); break;
@@ -251,7 +283,7 @@ std::string DumpText() {
             if (w->rowRetired[r] || (w->rowView[r] >= 0 && w->rowView[r] != w->shownView)) continue;
             std::string line;
             for (const auto& it : w->items)
-                if (!it->retired && it->visible && !it->inSidebar && it->row == static_cast<int>(r)) {
+                if (!it->retired && it->visible && !it->inSidebar && it->row == static_cast<int>(r) && !ui::Folded(*w, *it)) {
                     const std::string d = describe(*it);
                     if (!d.empty()) line += (line.empty() ? "" : " ") + d;
                 }
@@ -297,8 +329,14 @@ void ApplyInput(const std::string& body) {
         if (ui::FooterButton* f = FindFooter(id)) f->clickPending = true;
         return;
     }
+    if (type == "card") {
+        for (const auto& w : ui::windows::All())
+            if (const size_t card = static_cast<size_t>(std::atoi(value.c_str())); Id(w.get()) == id && card < w->cardClickPending.size())
+                w->cardClickPending[card] = true;
+        return;
+    }
     ui::Widget* it = FindWidget(id);
-    if (!it) return;
+    if (!it || !it->enabled) return;
     if (type == "click") it->clickPending = true;
     else if (type == "hover") it->hovered = value == "1";
     else if (type == "slider") {
@@ -470,7 +508,14 @@ void Serve(SOCKET c) {
         }
         Respond(c, "200 OK", "text/plain", "ok");
     } else if (path == "/file" && query.rfind("p=", 0) == 0) {
-        const fs::path p = fs::path(eng::Widen(UrlDecode(query.substr(2))));
+        const std::string asked = UrlDecode(query.substr(2));
+        const unsigned char* picture = nullptr;
+        size_t size = 0;
+        if (asked.rfind(ui::kHostPicture, 0) == 0 && ux::PictureBytes(asked.c_str() + ui::kHostPicture.size(), &picture, &size)) {
+            Respond(c, "200 OK", "image/png", std::string(reinterpret_cast<const char*>(picture), size));
+            return;
+        }
+        const fs::path p = fs::path(eng::Widen(asked));
         if (Servable(p)) Respond(c, "200 OK", p.extension() == ".png" ? "image/png" : "image/jpeg", ReadFileBytes(p));
         else Respond(c, "404 Not Found", "text/plain", "not served");
     } else if (path == "/font") {

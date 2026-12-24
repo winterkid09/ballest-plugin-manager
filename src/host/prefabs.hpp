@@ -36,7 +36,6 @@ struct Reply {
 Reply SaveSelection(const std::string& name, bool overwrite, bool* saved);
 Reply Spawn(const std::string& name, std::vector<int>* made);     // placed in the editor; the new pieces' ids
 Reply Delete(const std::string& name);
-Reply ListReply();                      // the game's listprefabs reply
 // Test channel: one line through the game's console, as typed.
 Reply RunLine(const std::string& line);
 }  // namespace prefabs

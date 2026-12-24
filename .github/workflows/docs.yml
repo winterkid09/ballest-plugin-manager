@@ -49,7 +49,8 @@ jobs:
           path: site
 
   deploy:
-    if: github.event_name != 'pull_request'
+    # only the stock repository has the site
+    if: github.event_name != 'pull_request' && github.repository == 'AnythingGoes-ballest/ballest-plugin-manager'
     needs: build
     runs-on: ubuntu-latest
     permissions:

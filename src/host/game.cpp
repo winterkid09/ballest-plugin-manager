@@ -37,6 +37,7 @@ void UpdateCursor(Obj controller) {
             gCursorWasShown = shown;
         }
         if (!shown) {
+            gCursorWasShown = false;        // also when the game hid it meanwhile (its menu was left with a window open)
             eng::WriteBool(controller, "bShowMouseCursor", true);
             // Only the controller is passed; the other parameters stay zero: no focus widget, no mouse lock,
             // cursor kept while a button is held.
@@ -130,6 +131,14 @@ bool CursorShown() {
     bool shown = false;
     if (Obj controller = PlayerController()) eng::ReadBool(controller, "bShowMouseCursor", &shown);
     return shown;
+}
+
+bool OwnCursorShown() { return gCursorTaken ? gCursorWasShown : CursorShown(); }
+
+bool InFront() {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    return pid == GetCurrentProcessId();
 }
 
 void SetTypingWidget(Obj textInput) { gTypingWidget = eng::MakeWeak(textInput); }

@@ -27,6 +27,7 @@
 #include "leaderboard.hpp"
 #include "pluginnet.hpp"
 #include "screen.hpp"
+#include "recorder/recording.hpp"
 #include "steam.hpp"
 #include "tracks.hpp"
 #include "splitref.hpp"
@@ -199,6 +200,7 @@ void Stop(Plugin& p, const std::string& why) {
     hostlog::Write("error", p.id, why);
     const int index = static_cast<int>(&p - gPlugins.data());
     gStoppedToUndo.insert(index);
+    recording::RemoveOwner(index);
     ui::HideOwner(index);
     game::RequestCursor(index, false);
     together::PluginStopped(index);     // a session its plugin no longer runs ends (its windows are gone)
@@ -382,8 +384,9 @@ void Start(size_t index) {
 }
 
 Plugin* Loaded(const std::string& id) {
+    // (ids compared ignoring case: Windows folders, and so storage files, are the same either way)
     for (auto& p : gPlugins)
-        if (p.id == id && !p.removed) return &p;
+        if (_stricmp(p.id.c_str(), id.c_str()) == 0 && !p.removed) return &p;
     return nullptr;
 }
 
@@ -573,6 +576,7 @@ void Release(size_t i) {
     replay::RemoveOwner(static_cast<int>(i));
     pluginnet::RemoveOwner(static_cast<int>(i));
     screen::RemoveOwner(static_cast<int>(i));
+    recording::RemoveOwner(static_cast<int>(i));
     steam::ForgetWebTicket(static_cast<int>(i));
     splitref::Clear(static_cast<int>(i));
 }

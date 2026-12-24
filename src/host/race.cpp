@@ -19,6 +19,7 @@
 #include "editor.hpp"
 #include "engine.hpp"
 #include "game.hpp"
+#include "hub.hpp"
 #include "layout.hpp"
 #include "localrecords.hpp"
 #include "log.hpp"
@@ -32,7 +33,7 @@ namespace w = ui::widgets;
 namespace race {
 namespace {
 
-bool gOnTrack = false, gActive = false, gComplete = false;
+bool gOnTrack = false, gActive = false, gComplete = false, gCountdown = false;
 int gRestarts = 0, gRunId = -1;
 eng::Weak gBall;                // the ball whose run was read last
 int32_t gLastRun = -1;          // that ball's last raced run id (kept between runs, on the results screen)
@@ -265,8 +266,25 @@ void ReadTrack() {
     }
     if (t.name.empty()) t.name = TextProperty(controller, "NameOfMap");
     double rowTime = 0;
-    if (Obj goals = eng::ReadObj(ui, "WBP_IngameGoalsGroup"))
-        rowTime = ParseTime(w::ReadText(eng::ReadObj(eng::ReadObj(goals, "WBP_AuthorGoal"), "UserGoal_Numeric")));
+    t.goldTime = t.silverTime = t.bronzeTime = 0;
+    if (Obj goals = eng::ReadObj(ui, "WBP_IngameGoalsGroup")) {
+        auto row = [&](const char* name) { return ParseTime(w::ReadText(eng::ReadObj(eng::ReadObj(goals, name), "UserGoal_Numeric"))); };
+        rowTime = row("WBP_AuthorGoal");
+        t.goldTime = row("WBP_GoldGoal");
+        t.silverTime = row("WBP_SilverGoal");
+        t.bronzeTime = row("WBP_BronzeGoal");
+        // ActiveMedalTimeMap: Map<Byte<Enum_MedalGranted>, Double> (1 bronze, 2 silver, 3 gold, 4 author), the times the
+        // goals group works with; the rows show only the goals still ahead, so the map is the one to trust
+        eng::ForEachMapEntry(goals, "ActiveMedalTimeMap", 1, 8, [&](const uint8_t* key, const uint8_t* value) {
+            double seconds = 0;
+            std::memcpy(&seconds, value, sizeof seconds);
+            if (!(seconds > 0 && seconds < 360000)) return;
+            if (*key == 1) t.bronzeTime = seconds;
+            else if (*key == 2) t.silverTime = seconds;
+            else if (*key == 3) t.goldTime = seconds;
+            else if (*key == 4 && rowTime <= 0) rowTime = seconds;
+        });
+    }
     // only the goals row counts (the controller's AuthorTime was a default, 17.243, and the 2026-11-02 update removed it)
     t.authorTime = rowTime;
     if (t.custom) {
@@ -327,7 +345,9 @@ void ReadTrack() {
     if (changed || gTrackDone) {
         char buf[160];
         std::snprintf(buf, sizeof buf, "%.3f (medal row %.3f)%s", t.authorTime, rowTime, gTrackDone ? "" : ", still reading");
-        hostlog::Info("race: track " + t.key + " \"" + t.name + "\" by \"" + t.author + "\", author time " + buf);
+        char medals[96];
+        std::snprintf(medals, sizeof medals, "; gold %.3f, silver %.3f, bronze %.3f", t.goldTime, t.silverTime, t.bronzeTime);
+        hostlog::Info("race: track " + t.key + " \"" + t.name + "\" by \"" + t.author + "\", author time " + buf + medals);
     }
 }
 
@@ -871,7 +891,7 @@ void Frame() {
     static Obj raceController = nullptr;
     if (!raceController) raceController = eng::FindClass("BP_MyPlayerController_C");
     gOnTrack = controller && raceController && eng::IsA(controller, raceController);
-    gActive = gComplete = false;
+    gActive = gComplete = gCountdown = false;
     if (gTrackGeneration != game::Generation()) {
         gTrackGeneration = game::Generation();
         if (!gContinuousRespawn.owners.empty()) {
@@ -899,6 +919,7 @@ void Frame() {
     // Measured on stasis (2026-10-31): Idle with attempt 0 before Play, Running with attempt 1 after it, a restart
     // (ManuallyRestartBall) the next attempt, still Running.
     gActive = run.phase == kRunning;
+    gCountdown = run.phase == kCountdown;
     CountRespawns(controller, run);
     gComplete = run.phase == kFinished;
     if (!gTrackDone && game::Seconds() >= gNextTrackRead) {
@@ -986,6 +1007,7 @@ void Frame() {
 
 bool OnTrack() { return gOnTrack; }
 bool Active() { return gActive; }
+bool Countdown() { return gCountdown; }
 
 void TaintRun(const std::string& why) {
     if (!gOnTrack) return;
@@ -1359,6 +1381,69 @@ bool SetPaused(bool paused) {
 bool Paused() {
     Obj controller = game::PlayerController();
     return controller && eng::Call(Library("GameplayStatics"), "IsGamePaused", controller).ReturnBool();
+}
+
+namespace {
+
+// A sign that the pause menu is up. It only counts once it has been seen off on this map: one that turned out to be always on
+// would make every run look paused.
+struct MenuSign {
+    bool seenOff = false;
+    bool Up(bool on) {
+        if (!on) seenOff = true;
+        return on && seenOff;
+    }
+};
+
+// Whether one of the game's pause menus (WBP_GameplayPause_C) is on screen. Looking for them goes through every object, so it
+// is done when a map opens, again a little later (the last map's menu lives on until the engine's garbage collection, and may
+// be the only one at first), and while there is none.
+bool PauseWidgetShown() {
+    constexpr double kLookAgainSeconds = 10;
+    static std::vector<eng::Weak> menus;
+    static int generation = -1, looks = 0;
+    static double lookedAt = 0;
+    if (generation != game::Generation()) {
+        generation = game::Generation();
+        looks = 0;
+        menus.clear();
+    }
+    const bool none = std::none_of(menus.begin(), menus.end(), [](const eng::Weak& m) { return eng::Get(m) != nullptr; });
+    if (looks == 0 || ((looks < 2 || none) && game::Seconds() - lookedAt >= kLookAgainSeconds)) {
+        ++looks;
+        lookedAt = game::Seconds();
+        menus.clear();
+        if (Obj cls = eng::FindClass("WBP_GameplayPause_C"))
+            eng::ForEachObject([&](Obj o) {
+                if (eng::ClassOf(o) == cls && !eng::IsDefaultObject(o)) menus.push_back(eng::MakeWeak(o));
+                return true;
+            });
+    }
+    return std::any_of(menus.begin(), menus.end(), [](const eng::Weak& m) {
+        Obj menu = eng::Get(m);
+        return menu && hub::WidgetOnScreen(menu);
+    });
+}
+
+}  // namespace
+
+bool PauseMenuOpen() {
+    static int generation = -1;
+    static MenuSign cursor, widget;
+    static bool logged = false;
+    if (generation != game::Generation()) {
+        generation = game::Generation();
+        cursor = widget = {};
+        logged = false;
+    }
+    // Either is enough: the menu has no cursor when it was opened with a pad, and its settings page may take its place.
+    const bool byCursor = cursor.Up(game::OwnCursorShown()), byWidget = widget.Up(PauseWidgetShown()), byEngine = Paused();
+    if (!byCursor && !byWidget && !byEngine) return false;
+    if (!logged)
+        hostlog::Info(std::string("race: pause menu open (") + (byCursor ? "cursor " : "") + (byWidget ? "menu " : "") +
+                      (byEngine ? "engine " : "") + "on)");
+    logged = true;
+    return true;
 }
 
 std::string SaveBall() {

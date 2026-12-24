@@ -35,6 +35,12 @@ string TestText = "hello";
 [Setting name="Test choice" choices="Red|Green|Blue" description="Used by the Settings tests"]
 string TestChoice = "Green";
 
+[Setting readonly name="Test state" description="Used by the Settings tests"]
+string TestState = "idle";
+
+[Setting button="press" name="Test button" description="Used by the Settings tests"]
+bool TestButton = false;
+
 const string PASS = "ok";
 const string WAIT = "";
 const string ME = "api-tests";
@@ -718,6 +724,152 @@ void RegisterCore()
         return All(c);
     });
 
+    Add("core", "Open full log", "Log::OpenFile", function() {
+        return "SKIP: opens the player's external log viewer; checked by hand";
+    });
+    Add("core", "Recording history", "Recording::HistoryVersion,Recording::HistorySources,Recording::HistoryReencodes,Recording::HistorySource,Recording::HistoryAchievement,Recording::HistoryRank,Recording::HistoryPreview,Recording::HistorySlides,Recording::HistoryReencode,Recording::HistorySettings,Recording::ReencodeProgress,Recording::Reencode,Recording::RetryReencode,Recording::ResumeReencodes,Recording::SaveSource,Recording::DeleteSource,Recording::DeleteReencode,Recording::CancelReencode,Recording::SwitchToReencode,Recording::KeepSources", function() {
+        // This plugin never records, and another plugin's recordings are not its to see.
+        if (Recording::HistoryVersion() == 0) return "Recording::HistoryVersion returned 0";
+        if (Recording::HistorySources().length() != 0 || Recording::HistoryReencodes(1).length() != 0)
+            return "The recording history lists something for a plugin that never recorded";
+        string map, recorded, path, state, codec, error;
+        double seconds = -1, megabytes = -1;
+        int w = -1, h = -1, rate = -1, audio = -1, files = -1, most = -1, vmaf = -1;
+        bool hardware = true;
+        for (uint id = 0; id < 5; id++)
+        {
+            if (Recording::HistorySource(id, map, seconds, recorded, path, state, megabytes, w, h, rate, audio, codec, error)
+                || seconds != 0 || w != 0 || path != "" || state != "")
+                return "Recording::HistorySource gave a recording that is not this plugin's";
+            if (Recording::HistoryAchievement(id) != "" || Recording::HistoryPreview(id) != "" || Recording::HistorySlides(id).length() != 0)
+                return "Recording::HistoryAchievement, HistoryPreview or HistorySlides told of a recording that is not this plugin's";
+            if (Recording::HistoryRank(id) != 0) return "Recording::HistoryRank told of a recording that is not this plugin's";
+            if (Recording::HistoryReencode(id, state, path, files, megabytes, error) || files != 0 || path != "")
+                return "Recording::HistoryReencode gave a re-encode that is not this plugin's";
+            if (Recording::HistorySettings(id, codec, hardware, w, h, rate, audio, most, vmaf) || hardware || w != 0)
+                return "Recording::HistorySettings gave a re-encode that is not this plugin's";
+            if (Recording::Reencode(id, "h264", false, 1280, 720, 30, 128, 0, 90, "pause", error) != 0 || error == "")
+                return "Recording::Reencode took a recording that is not this plugin's";
+            if (Recording::RetryReencode(id, error) != 0 || error == "")
+                return "Recording::RetryReencode took a re-encode that is not this plugin's";
+            if (Recording::DeleteSource(id, error) || error == "")
+                return "Recording::DeleteSource took a recording that is not this plugin's";
+            if (Recording::DeleteReencode(id, error) || error == "")
+                return "Recording::DeleteReencode took a re-encode that is not this plugin's";
+            error = "";
+            if (Recording::CancelReencode(id, error) || error == "" || Recording::SwitchToReencode(id, error))
+                return "Recording::CancelReencode or SwitchToReencode took a re-encode that is not this plugin's";
+            if (Recording::SaveSource(id)) return "Recording::SaveSource took a recording that is not this plugin's";
+        }
+        uint running = 1;
+        int percent = -1, part = -1, parts = -1, attempt = -1;
+        if (Recording::ReencodeProgress(running, percent, part, parts, attempt) || running != 0 || percent != 0)
+            return "Recording::ReencodeProgress reported a re-encode that is not this plugin's";
+        if (Recording::KeepSources(0, 0, 0, 0, 0, 0, -1)) return "Recording::KeepSources took a negative size";
+        if (!Recording::KeepSources(1, 2, 3, 4, 5, 6, 7)) return "Recording::KeepSources refused valid sizes";
+        if (Recording::ResumeReencodes() != 0) return "Recording::ResumeReencodes resumed something";
+        return "";
+    });
+    Add("core", "Show the folder of a history entry", "Recording::ShowHistoryFolder", function() {
+        return "SKIP: opens File Explorer; checked by hand";
+    });
+    Add("core", "Recording paths and re-encode validation", "Recording::DefaultFolder,Recording::ResolveFolder,Recording::Enable,Recording::PlanReencode,Recording::SetStopRules,Recording::StopTimeLimit,Recording::SetIntro,Recording::SetReencodeFit,Recording::FitReencode,Recording::ExpectedSeconds,Recording::Disable,Recording::State,Recording::Error,Recording::Problem,Recording::LastSaved,Recording::LastReencoded,Recording::ShowInFolder,Recording::GameSize,Recording::Memory,Recording::LoweredSize,Recording::LoweredFps,Recording::DisplayRefreshRate,Recording::GameUserSettingsFps,Recording::GameUserSettingsResolution,Recording::HardwareEncoderSupported", function() {
+        Recording::Disable();
+        string base = Recording::DefaultFolder();
+        if (base == "" || Recording::ResolveFolder("") != base
+            || Recording::ResolveFolder("api-test\\..") != base)
+            return "Recording::ResolveFolder did not resolve relative paths beneath DefaultFolder";
+        int w = -1, h = -1;
+        bool sized = Recording::GameSize(w, h);
+        if ((sized && (w <= 0 || h <= 0)) || (!sized && (w != 0 || h != 0)))
+            return "Recording::GameSize returned inconsistent dimensions";
+        double total = 0, available = 0;
+        if (!Recording::Memory(total, available) || total <= 0 || available < 0 || available > total)
+            return "Recording::Memory returned invalid physical-memory totals";
+        if (!Recording::SetStopRules(0, 86400, "custom", 12.5, true, 60) || !Recording::SetStopRules(-1, -1, "save") || !Recording::SetStopRules())
+            return "Recording::SetStopRules refused valid rules";
+        if (Recording::SetStopRules(-2) || Recording::SetStopRules(-1, 86401) || Recording::SetStopRules(-1, -1, "never", 0, false, -2) || Recording::SetStopRules(-1, -1, "platinum")
+            || Recording::SetStopRules(-1, -1, "custom"))
+            return "Recording::SetStopRules accepted invalid rules";
+        Recording::SetIntro(true);
+        Recording::SetIntro(false);
+        Recording::SetReencodeFit(true, true);
+        Recording::SetReencodeFit(false, false);
+        int fw = 0, fh = 0, ff = 0;
+        if (!Recording::FitReencode(1920, 1080, 120, 160, "h265", true, 20, 90, 600.0, true, true, fw, fh, ff)
+            || fw != 1280 || fh != 720 || ff != 60)
+            return "Recording::FitReencode did not take a long recording down to 720p60";
+        if (Recording::StopTimeLimit("nonsense") != 0 || Recording::StopTimeLimit("custom") != 0) return "Recording::StopTimeLimit took an unknown limit";
+        if (Recording::ExpectedSeconds("nonsense") != 0) return "Recording::ExpectedSeconds took an unknown criterion";
+        if (Recording::Enable(257, 144, 30, 2, 192, base))
+            return "Recording::Enable accepted an odd width";
+        if (Recording::Enable(1920, 1080, 60, 2, 192, base, 2, "pb", 0, false, false, "h264", true, false,
+                              "", false, 0, 0, 20))
+            return "Recording::Enable accepted a re-encode frame rate under 24";
+        int pv = -1, pf = -1;
+        double pm = -1;
+        if (!Recording::PlanReencode(1920, 1080, 60, 128, 0, 0, 0, 0, "h264", false, 20, 90, 30.0, pv, pf, pm)
+            || pv != 95 || pf != 1 || pm <= 0 || pm > 20)
+            return "Recording::PlanReencode did not fit a short clip in one file at VMAF 95";
+        if (!Recording::PlanReencode(1920, 1080, 60, 128, 0, 0, 0, 0, "h264", false, 20, 90, 7200.0, pv, pf, pm)
+            || pf < 2 || pv < 90 || pm > 20)
+            return "Recording::PlanReencode did not split a long clip within the file size";
+        if (Recording::PlanReencode(1920, 1080, 60, 128, 3840, 2160, 0, 0, "h264", false, 20, 90, 30.0, pv, pf, pm))
+            return "Recording::PlanReencode accepted a re-encode larger than the recording";
+        if (Recording::Enable(1920, 1080, 60, 2, 192, base, 2, "pb", 0, false, false, "h264", true, false,
+                              "", false, 0, 0, 0, 0, 90, "sometimes"))
+            return "Recording::Enable accepted an unknown re-encode policy for races";
+        if (Recording::Enable(1920, 1080, 60, 2, 192, base, 2, "pb", 0, false, false, "h264", true, false,
+                              "", false, 0, 0, 0, 0, 90, "pause", -1)
+            || Recording::Error().findFirst("memory buffer") < 0)
+            return "Recording::Enable accepted an invalid memory buffer";
+        if (Recording::Enable(1920, 1080, 60, 2, 192, base, 2, "pb", 0, false, false, "h264", true, false,
+                              "", false, 0, 0, 0, 0, 90, "pause", 1024, true)
+            || Recording::Error().findFirst("requires re-encoding") < 0)
+            return "Recording::Enable accepted memory re-encoding while re-encoding is off";
+        if (Recording::Enable(1920, 1080, 60, 2, 192, base, 2, "pb", 0, false, false, "h264", false, false))
+            return "Recording::Enable accepted recording without a hardware encoder";
+        if (Recording::Error().findFirst("no software encoders") < 0)
+            return "Recording::Enable did not report that recording has no software encoders";
+        if (Recording::Enable(1920, 1080, 240, 2001, 192, base, 2, "pb", 0, false, false, "pyrowave"))
+            return "Recording::Enable accepted PyroWave above 2000 Mbps";
+        if (Recording::Error().findFirst("1-2000 Mbps") < 0)
+            return "Recording::Enable did not report the PyroWave bitrate range";
+        if (Recording::Enable(1920, 1080, 240, 2000, 192, base, 2, "pb", 0, true, false,
+                              "pyrowave", true, false, "pyrowave"))
+            return "Recording::Enable accepted PyroWave as a re-encode output codec";
+        if (Recording::Error().findFirst("Choose h264, h265 or av1 to re-encode with") < 0)
+            return "Recording::Enable rejected a PyroWave source before validating the re-encode output codec";
+        if (Recording::PlanReencode(1920, 1080, 60, 192, 0, 0, 0, 0, "pyrowave", false, 20, 90, 60.0, pv, pf, pm))
+            return "Recording::PlanReencode accepted PyroWave";
+        int lw = -1, lh = -1;
+        if (Recording::LoweredSize(lw, lh) || lw != 0 || lh != 0)
+            return "Recording::LoweredSize reported a lowered size with no recorder";
+        int lfps = -1;
+        if (Recording::LoweredFps(lfps) || lfps != 0)
+            return "Recording::LoweredFps reported a lowered rate with no recorder";
+        int hz = -1;
+        bool hasRate = Recording::DisplayRefreshRate(hz);
+        if ((hasRate && hz <= 0) || (!hasRate && hz != 0))
+            return "Recording::DisplayRefreshRate returned an inconsistent rate";
+        int iniFps = -1;
+        if (!Recording::GameUserSettingsFps(iniFps) && iniFps != 0)
+            return "Recording::GameUserSettingsFps returned an inconsistent rate when it could not be read";
+        int iw = -1, ih = -1;
+        bool hasIniRes = Recording::GameUserSettingsResolution(iw, ih);
+        if ((hasIniRes && (iw <= 0 || ih <= 0)) || (!hasIniRes && (iw != 0 || ih != 0)))
+            return "Recording::GameUserSettingsResolution returned inconsistent dimensions";
+        if (Recording::HardwareEncoderSupported(257, 144, 30, "h264"))
+            return "Recording::HardwareEncoderSupported accepted an odd width";
+        if (Recording::HardwareEncoderSupported(1920, 1080, 60, "mp3"))
+            return "Recording::HardwareEncoderSupported accepted an unknown codec";
+        if (Recording::LastReencoded() != "")
+            return "Recording::LastReencoded returned a file with no recorder";
+        Recording::ShowInFolder(true);      // nothing to show, nothing happens
+        return Is(Recording::State() == "off" && Recording::Error() != "" && Recording::Problem() == "error" && Recording::LastSaved() == "",
+                  "Recording refusal did not leave capture off with an error and no saved file");
+    });
+
     Add("core", "Host version and time", "Host::Version,Host::Time", function() {
         if (step == 0)
         {
@@ -863,6 +1015,28 @@ void RegisterCore()
         Settings::Reset(uint(ch));
         return All(c);
     });
+    Add("core", "Settings texts and buttons", "Settings::ReadOnly,Settings::Button", function() {
+        int r = MySetting("Test state"), b = MySetting("Test button"), t = MySetting("Test text");
+        if (r < 0 || b < 0 || t < 0)
+            return "own readonly and button settings not found";
+        if (step == 0)
+        {
+            array<string> c = {Is(Settings::ReadOnly(uint(r)) && !Settings::ReadOnly(uint(t)), "Settings::ReadOnly"),
+                               Is(!Settings::Set(uint(r), "changed") && TestState == "idle", "Settings::Set of a readonly setting"),
+                               Is(Settings::Button(uint(b)) == "press" && Settings::Button(uint(t)) == "", "Settings::Button '" + Settings::Button(uint(b)) + "'")};
+            string failed = All(c);
+            if (failed != PASS)
+                return failed;
+            id1 = settingsChanged;
+            if (!Settings::Set(uint(b), "true") || !TestButton)
+                return "Settings::Set did not press the button";
+            step = 1;
+            return WAIT;
+        }
+        bool pressed = TestButton && settingsChanged > id1;
+        TestButton = false;
+        return pressed ? PASS : "OnSettingsChanged did not run after a button's press";
+    });
     Add("core", "Settings set and reset own", "Settings::Set,Settings::Reset", function() {
         int n = MySetting("Test number");
         if (step == 0)
@@ -922,7 +1096,7 @@ void RegisterCore()
                            Is(Registry::Page(0).findFirst("https://github.com/") == 0, "Registry::Page(0) '" + Registry::Page(0) + "'"),
                            Is(Registry::Page(99999) == "", "Registry::Page past the end is not empty"),
                            Is(Registry::Icon(0) == "" || Registry::Icon(0).findFirst(".png") > 0, "Registry::Icon(0) '" + Registry::Icon(0) + "'"),
-                           Is(Registry::HostVersion().split(".").length() == 3, "Registry::HostVersion '" + Registry::HostVersion() + "'"),
+                           Is(Registry::HostVersion() == "" || Registry::HostVersion().split(".").length() == 3, "Registry::HostVersion '" + Registry::HostVersion() + "'"),
                            Is(!Registry::Listed(99999), "Registry::Listed past the end is true"),
                            Is(Registry::Id(99999) == "", "Registry::Id past the end is not empty")};
         return All(c);
@@ -1029,7 +1203,7 @@ void RegisterUi()
         UI::SetCursorVisible(false);
         return PASS;
     });
-    Add("ui", "UI window with every widget", "UI::CreateWindow,Window.SetAnchor,Window.SetPivot,Window.SetOffset,Window.SetBackground,Window.SetCornerRadius,Window.visible,Window.AddText,Window.AddButton,Window.AddIconButton,Window.AddSlider,Window.AddDropdown,Window.AddSpace,Window.NewRow,Window.AddCheckBox,Window.AddImage,Window.AddTextArea,Window.AddTextInput,Window.AddTextAt,Window.AddRect,Window.zOrder,Window.SetBlocksClicks,Dropdown.AddOption", function() {
+    Add("ui", "UI window with every widget", "UI::CreateWindow,Window.SetAnchor,Window.SetPivot,Window.SetOffset,Window.SetBackground,Window.SetCornerRadius,Window.visible,Window.AddText,Window.AddButton,Window.AddIconButton,Window.AddSlider,Window.AddDropdown,Window.AddSpace,Window.NewRow,Window.AddCheckBox,Window.AddImage,Window.AddTextArea,Window.AddTextInput,Window.AddTextAt,Window.AddRect,Window.AddLine,Window.AddCircle,Window.zOrder,Window.SetBlocksClicks,Dropdown.AddOption", function() {
         if (step == 0)
         {
             @win = UI::CreateWindow();
@@ -1050,6 +1224,9 @@ void RegisterUi()
             uDrop.AddOption("apifirst");
             uDrop.AddOption("apisecond");
             uDrop.AddOption("apithird");
+            win.AddLine(2).SetColor(0.3f, 0.3f, 0.35f, 1);       // (a rule in its own row)
+            win.NewRow();
+            win.AddCircle(16).SetColor(1, 0.4f, 0, 1);
             @uCheck = win.AddCheckBox("api check", 16);
             win.NewRow();
             @uImage = win.AddImage(Plugins::Folder() + "test.png", 64, 32);
@@ -1079,7 +1256,48 @@ void RegisterUi()
                            Is(win.visible && win.zOrder == 150, "Window.zOrder/Window.visible read back wrong")};
         return All(c);
     });
-    Add("ui", "UI fonts and gaps", "Text.SetFont,Text.SetFill,Window.SetPadding,Window.SetRowGap,Text.SetGapBefore,Button.SetGapBefore,Slider.SetGapBefore,Dropdown.SetGapBefore,TextArea.SetGapBefore,TextInput.SetGapBefore,Image.SetGapBefore,CheckBox.SetGapBefore", function() {
+    Add("ui", "UI disabled controls reject input", "Button.enabled,Slider.enabled,Dropdown.enabled,TextInput.enabled,CheckBox.enabled,Slider.step", function() {
+        if (win is null)
+            return "no window";
+        if (step == 0)
+        {
+            uButton.Clicked();
+            uCheck.Changed();
+            uInput.Submitted();
+            uDrop.Changed();
+            uDrop.selected = 0;
+            uCheck.checked = false;
+            uSlider.step = 0.1f;
+            uButton.enabled = false;
+            uSlider.enabled = false;
+            uDrop.enabled = false;
+            uInput.enabled = false;
+            uCheck.enabled = false;
+            step = 1;
+            return WAIT;
+        }
+        if (step == 1)
+        {
+            Console::Run("click api button");
+            Console::Run("click api check");
+            Console::Run("select apifirst 1");
+            Console::Run("submit @api hint|disabled");
+            step = 2;
+            return WAIT;
+        }
+        bool rejected = !uButton.Clicked() && !uCheck.Changed() && !uCheck.checked
+            && !uDrop.Changed() && uDrop.selected == 0 && !uInput.Submitted();
+        bool disabled = !uButton.enabled && !uSlider.enabled && !uDrop.enabled
+            && !uInput.enabled && !uCheck.enabled && Abs(uSlider.step - 0.1f) < 0.001;
+        uButton.enabled = true;
+        uSlider.enabled = true;
+        uDrop.enabled = true;
+        uInput.enabled = true;
+        uCheck.enabled = true;
+        uSlider.step = 0;
+        return Is(rejected && disabled, "disabled controls accepted simulated input or lost their configuration");
+    });
+    Add("ui", "UI fonts and gaps", "Text.SetFont,Text.SetFill,Window.SetPadding,Window.SetRowGap,Window.SetRowSize,Text.SetGapBefore,Button.SetGapBefore,Slider.SetGapBefore,Dropdown.SetGapBefore,TextArea.SetGapBefore,TextInput.SetGapBefore,Image.SetGapBefore,CheckBox.SetGapBefore", function() {
         if (win is null)
             return "no window (the widget test failed)";
         if (step == 0)
@@ -1092,6 +1310,7 @@ void RegisterUi()
             uPlaced.SetFont("/Engine/EngineFonts/Roboto.Roboto");     // not a font of the game's: refused
             win.SetPadding(14, 8);
             win.SetRowGap(0);
+            win.SetRowSize(20, 2);
             uText.SetGapBefore(18);
             uButton.SetGapBefore(10);
             uSlider.SetGapBefore(10);
@@ -1122,7 +1341,7 @@ void RegisterUi()
         uText.SetFill(false);
         return All(c);
     });
-    Add("ui", "UI window font, button and dropdown styles", "Window.SetFont,Button.SetFont,Button.SetTextColor,Button.SetCornerRadius,Button.SetSize,Dropdown.SetStyle,Dropdown.hovered", function() {
+    Add("ui", "UI window font, button and dropdown styles", "Window.SetFont,Button.SetFont,Button.size,Button.SetTextColor,Button.SetCornerRadius,Button.SetSize,Dropdown.SetStyle,Dropdown.hovered", function() {
         if (win is null)
             return "no window (the widget test failed)";
         if (step == 0)
@@ -1132,6 +1351,7 @@ void RegisterUi()
             uText.SetFont("/Game/UI/Fonts/CocogoosePro.CocogoosePro", "Semilight");
             uButton.SetFont("/Game/UI/Fonts/NoSuchFont.NoSuchFont", "Bold");   // not a font of the game's: refused
             uButton.SetTextColor(0.434f, 0.839f, 0, 1);
+            uButton.size = 18;
             uButton.SetCornerRadius(12);
             uIcon.SetCornerRadius(20);
             uIcon.SetSize(40, 40);
@@ -1153,10 +1373,12 @@ void RegisterUi()
             return WAIT;
         array<string> c = {Is(line.findFirst("window=shown") >= 0 && line.findFirst("text[api") >= 0, "Window.SetFont/Button styles: the window is not on screen after the rebuild"),
                            Is(LogSince("not a font of the game's: /Game/UI/Fonts/NoSuchFont.NoSuchFont"), "Button.SetFont: a path that isn't a font was not refused"),
-                           Is(!uDrop.hovered, "Dropdown.hovered true with the mouse away from it")};
+                           Is(!uDrop.hovered, "Dropdown.hovered true with the mouse away from it"),
+                           Is(uButton.size == 18, "Button.size read back " + uButton.size)};
         win.SetFont("");
         uText.SetFont("");
         uButton.SetFont("");
+        uButton.size = 15;
         return All(c);
     });
     Add("ui", "UI icon button picture fill and inset", "Button.SetIconFill,Button.SetIconInset", function() {
@@ -1190,7 +1412,7 @@ void RegisterUi()
         uIcon.icon = "play";
         return All(c);
     });
-    Add("ui", "UI text", "Text.text,Text.SetColor,Text.size,Text.SetWidth,Text.SetWrap,Text.SetAlign,Text.visible,Text.SetPosition,Rect.SetRect,Rect.SetColor,Rect.visible", function() {
+    Add("ui", "UI text", "Text.text,Text.SetColor,Text.size,Text.SetWidth,Text.SetWrap,Text.SetStrikethrough,Text.SetAlign,Text.visible,Text.SetPosition,Rect.SetRect,Rect.SetColor,Rect.visible", function() {
         if (win is null)
             return "no window (the widget test failed)";
         if (step == 0)
@@ -1200,6 +1422,8 @@ void RegisterUi()
             uText.size = 20;
             uText.SetWidth(250);
             uText.SetWrap(true);
+            uText.SetStrikethrough(true);
+            uText.SetStrikethrough(false);
             uText.SetAlign(1);
             uPlaced.SetPosition(20, 150);
             uRect.SetRect(20, 172, 80, 8);
@@ -1281,11 +1505,12 @@ void RegisterUi()
         uButton.visible = true;
         return Is(hidden, "Button.visible read back true after hiding");
     }, 10);
-    Add("ui", "UI slider", "Slider.value,Slider.dragging,Slider.visible", function() {
+    Add("ui", "UI slider", "Slider.value,Slider.dragging,Slider.visible,Slider.SetColor", function() {
         if (win is null)
             return "no window";
         if (step == 0)
         {
+            uSlider.SetColor(0.9f, 0.2f, 0.2f, 1);
             uSlider.value = 0.25f;
             if (Abs(uSlider.value - 0.25f) > 0.001)
                 return "Slider.value read back " + uSlider.value;
@@ -1477,17 +1702,19 @@ void RegisterUi()
         clearWin.visible = false;
         return Is(!cleared, "TextInput.Cleared true without a click");
     }, 5);
-    Add("ui", "UI text area and image", "TextArea.text,TextArea.visible,Image.path,Image.visible", function() {
+    Add("ui", "UI text area and image", "TextArea.text,TextArea.visible,Image.path,Image.visible,Image.SetTooltip,Image.SetHeightOf", function() {
         if (win is null)
             return "no window";
         uArea.text = "api area two";
         uImage.path = Plugins::Folder() + "test.png";
+        uImage.SetTooltip("api tooltip");
+        uImage.SetHeightOf(null);
         array<string> c = {Is(uArea.text == "api area two", "TextArea.text '" + uArea.text + "'"),
                            Is(uImage.path.findFirst("test.png") > 0, "Image.path '" + uImage.path + "'"),
                            Is(uArea.visible && uImage.visible, "TextArea.visible/Image.visible false")};
         return All(c);
     });
-    Add("ui", "UI views, cards, sidebar and scrolling", "Window.StartView,Window.ShowView,Window.ClearView,Window.SetScrolling,Window.StartSidebar,Window.StartMain,Window.StartHeader,Window.StartCard,Window.EndCard,Window.SetCardBackground,Window.CardClicked,Window.SetCardStyle,Button.SetTooltip", function() {
+    Add("ui", "UI views, cards, sidebar and scrolling", "Window.StartView,Window.ShowView,Window.ClearView,Window.SetScrolling,Window.StartSidebar,Window.StartMain,Window.StartHeader,Window.StartCard,Window.EndCard,Window.StartFold,Window.EndFold,Window.SetFoldOpen,Window.SetCardBackground,Window.CardClicked,Window.SetCardStyle,Window.SetCardFrame,Window.SetCardPicture,Window.SetCardSlideshow,Button.SetTooltip", function() {
         if (step == 0)
         {
             UI::Window@ w = UI::CreateWindow();
@@ -1500,11 +1727,15 @@ void RegisterUi()
             w.AddText("api side", 14);
             w.StartMain();
             w.SetCardBackground(0.2f, 0.2f, 0.25f, 1);
-            w.StartCard();
+            const int pictured = w.StartCard();
+            w.SetCardPicture(pictured, "no-such-picture.png", 32, 18);
+            array<string> slides = {"no-such-slide.jpg", "host:achievement-gold.png"};
+            w.SetCardSlideshow(pictured, slides, 0.1f);
             w.AddText("api card", 14);
             w.EndCard();
             uCard = w.StartCard(true);
             w.SetCardStyle(uCard, 0, 0, 0, 0, 0, 2);
+            w.SetCardFrame(uCard, 10, 200);
             w.AddText("api clickable card", 14);
             w.AddButton("api card button").SetTooltip("api tooltip");
             w.EndCard();
@@ -1516,6 +1747,13 @@ void RegisterUi()
             w.AddText("api hidden view", 14);
             w.ShowView(uView);
             w.ClearView(uView);
+            const int shown = w.StartFold(false);
+            w.AddText("api open fold", 14);
+            w.EndFold();
+            w.StartFold(false);
+            w.AddText("api closed fold", 14);
+            w.EndFold();
+            w.SetFoldOpen(shown, true);
             w.AddText("api second view", 14);        // refilled after clearing: the view shows what it has now
             id1 = uView;
             step = 1;
@@ -1534,13 +1772,15 @@ void RegisterUi()
             return WAIT;
         array<string> c = {Is(id1 > 0, "Window.StartView answered " + id1), Is(line.findFirst("text[api second view]") >= 0, "Window.ShowView: the shown view's text is not on screen"),
                            Is(line.findFirst("text[api hidden view]") < 0, "Window.ShowView: a view that isn't shown has its text on screen"),
+                           Is(line.findFirst("text[api open fold]") >= 0, "Window.SetFoldOpen: an opened fold's text is not on screen"),
+                           Is(line.findFirst("text[api closed fold]") < 0, "Window.StartFold(false): a closed fold's text is on screen"),
                            Is(uCard > 0 && !uCardWin.CardClicked(uCard) && !uCardWin.CardClicked(-1) && !uCardWin.CardClicked(9999), "Window.CardClicked of a card nobody clicked (card " + uCard + ")"),
                            Is(line.findFirst("text[api clickable card]") >= 0, "Window.StartCard(true): its text is not on screen"),
                            Is(line.findFirst("text[api card]") >= 0 && line.findFirst("text[api side]") >= 0 && line.findFirst("text[api header]") >= 0,
                               "Window.StartHeader/Window.StartSidebar/Window.StartCard: their text is not on screen")};
         return All(c);
     });
-    Add("ui", "UI window placement", "Window.SetRect,Window.SetScreenSize,Window.movable,UI::HasMovable,UI::ResetPositions,Window.DockInEditorDetails", function() {
+    Add("ui", "UI window placement", "Window.SetRect,Window.SetScreenSize,Window.movable,Window.handle,UI::HasMovable,UI::ResetPositions,Window.DockInEditorDetails", function() {
         // A window sized to the screen (fractions of it) can't be dragged, so it doesn't count for HasMovable.
         UI::Window@ sized = UI::CreateWindow();
         sized.SetScreenSize(0.5f, 0.4f);
@@ -1557,6 +1797,10 @@ void RegisterUi()
             return "Window.movable read back false";
         if (!UI::HasMovable(ME))
             return "UI::HasMovable false with a movable window";
+        w.movable = false;
+        w.handle = true;
+        if (!w.handle || !UI::HasMovable(ME))
+            return "Window.handle read back false, or UI::HasMovable false with a window that has one";
         UI::ResetPositions(ME);
         UI::Window@ docked = UI::CreateWindow();
         docked.DockInEditorDetails();

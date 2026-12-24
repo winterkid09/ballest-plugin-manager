@@ -35,7 +35,6 @@ double ReplayDuration(const std::string& steamId); // -1 without a loaded replay
 bool Ready(const std::string& steamId);
 // 0 inherit (the game's own settings), 1 show, 2 hide: as the leaderboard's own toggle sets it.
 bool Select(const std::string& steamId, int visibility, std::string* error);
-bool Visible(const std::string& steamId);     // the game shows that player's ghost now (selected and loaded)
 // The game's replay mode for a player's loaded replay, as its board's row click does (WBP_Leaderboard
 // OnEntryClicked_Handler -> controller PlayerWantsToPOVGhost(key): SetGhostActive, SetGhostSelection(ForceShow), the
 // ghost follow camera on that ghost (AC_GhostFollowCam.SetNativeGhostSource), bPOVSpectating, the POV timer; every

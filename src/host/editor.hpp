@@ -75,7 +75,6 @@ std::string GreyTexture(const std::string& texturePath, bool bumps);
 bool NameSelectionGroup(const std::string& name);
 bool GroupSelection(const std::string& name);
 void EndUndoStep();
-bool StepOpen();
 int HistoryMoves();
 // While set, every undo and redo the editor runs (Ctrl+Z / Ctrl+Y, its buttons, a plugin) is first offered to it;
 // when it returns true the editor's own step is skipped (Create Together sends a joiner's steps to the host).

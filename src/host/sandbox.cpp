@@ -1268,7 +1268,6 @@ bool RefuseSteamIpSockets() {
     hostlog::Info(std::string("together: Steam's IP sockets ") + (done ? "refused: peer-to-peer only" : "COULD NOT all be refused"));
     return done;
 }
-long IpSocketsRefused() { return gIpRefused.load(); }
 
 namespace {
 bool PrepareGuard(HMODULE dll) {
@@ -1456,6 +1455,10 @@ std::string SelfTest() {
         out += object ? "STEAM NOT BLOCKED in the game's own interface" : "the game's leaderboard interface not seen yet";
     }
     return out;
+}
+
+bool ReplaceImport(const char* dll, const char* function, void* replacement, void** original) {
+    return Patch(FindImport(dll, function), replacement, original);
 }
 
 }  // namespace sandbox

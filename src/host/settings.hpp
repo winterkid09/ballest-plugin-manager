@@ -4,7 +4,9 @@
 //   float TimeSize = 56;
 //
 // Attributes: name, description, min and max (numbers; both together give a slider), hidden (kept and saved but
-// not shown). Types: bool, int, uint, float, double, string. The value the variable starts with is the default.
+// not shown), readonly (shown as text the player can't change; the plugin writes it, and it is never saved) and
+// button="open" (a bool shown as a button with that text: pressing it sets the variable to true and runs
+// OnSettingsChanged, where the plugin does the work and sets it back to false; never saved). Types: bool, int, uint, float, double, string. The value the variable starts with is the default.
 // Saved per plugin in Storage under "setting.<variable>"; a setting at its default is not saved, so a changed
 // default reaches everyone who never changed it. The plugin manager shows them and edits them; after a change the
 // plugin's `void OnSettingsChanged()` runs before its next Update.
@@ -23,7 +25,8 @@ struct Setting {
     int plugin = -1;
     std::string pluginId, variable, name, description;
     Kind kind = Kind::Bool;
-    bool hasRange = false, hidden = false;
+    bool hasRange = false, hidden = false, readOnly = false;
+    std::string button;                 // a bool shown as a button with this text
     double min = 0, max = 0;
     std::vector<std::string> choices;   // a string setting with choices="A|B|C": one of these (a dropdown)
     std::string defaultValue;

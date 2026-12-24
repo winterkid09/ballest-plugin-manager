@@ -16,6 +16,8 @@ import json
 import subprocess
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -97,6 +99,17 @@ def release_file_problems(p):
     return problems
 
 
+def download(url):
+    """A listed file. GitHub refuses downloads for a moment when there were many (429): that is tried again, nothing else."""
+    for wait in (5, 15, 45, 0):
+        try:
+            return urllib.request.urlopen(url, timeout=60).read()
+        except urllib.error.HTTPError as error:
+            if error.code != 429 or not wait:
+                raise
+            time.sleep(wait)
+
+
 def check_registry():
     registry = json.loads((ROOT / "registry.json").read_text(encoding="utf-8"))
     problems = []
@@ -107,7 +120,7 @@ def check_registry():
             if suffix(name) in BINARY_EXTENSIONS:
                 files[name] = b""              # refused by name, no need to download it
             else:
-                files[name] = urllib.request.urlopen(base + name.replace(" ", "%20"), timeout=60).read()
+                files[name] = download(base + name.replace(" ", "%20"))
         found = plugin_problems(p["id"], p["commit"], files) + release_file_problems(p)
         problems += [f"{p['id']} {p['version']}: {x}" for x in found]
         print(f"{p['id']:24} {'PROBLEMS' if found else 'ok'}")

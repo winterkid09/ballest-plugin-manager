@@ -84,6 +84,10 @@ array<string> inputShown;       // per text box: the value it was last given
 array<UI::Button@> resets;
 array<UI::Dropdown@> dropdowns;         // a choice setting's list (choices="A|B|C")
 array<uint> dropdownSetting;
+array<UI::Text@> readOnly;              // a text the plugin shows (readonly)
+array<uint> readOnlySetting;
+array<UI::Button@> presses;             // a setting that is a button (button="...")
+array<uint> pressSetting;
 array<uint> resetSetting;
 UI::Button@ positionReset;
 string shownSettings;           // what the settings view was built from
@@ -695,6 +699,37 @@ void AddSettingRow(uint i)
     menu.AddSpace(0);
     string kind = Settings::Kind(i);
     array<string>@ options = Settings::Choices(i);
+    if (Settings::ReadOnly(i))
+    {
+        // A text the plugin shows, on a line of its own under the description: it can be long.
+        if (Settings::Description(i) != "")
+        {
+            menu.NewRow();
+            Muted(menu.AddText(Settings::Description(i), 16));
+        }
+        menu.NewRow();
+        UI::Text@ value = menu.AddText(Settings::Get(i), 17);
+        value.SetWidth(900);
+        value.SetWrap(true);
+        readOnly.insertLast(value);
+        readOnlySetting.insertLast(i);
+        menu.EndCard();
+        return;
+    }
+    if (Settings::Button(i) != "")
+    {
+        UI::Button@ press = menu.AddButton(Settings::Button(i));
+        Secondary(press);
+        presses.insertLast(press);
+        pressSetting.insertLast(i);
+        if (Settings::Description(i) != "")
+        {
+            menu.NewRow();
+            Muted(menu.AddText(Settings::Description(i), 16));
+        }
+        menu.EndCard();
+        return;
+    }
     if (kind == "bool")
     {
         UI::Button@ toggle = menu.AddButton(Settings::Get(i) == "true" ? "on" : "off");
@@ -752,6 +787,10 @@ void BuildSettings()
     resetSetting.resize(0);
     dropdowns.resize(0);
     dropdownSetting.resize(0);
+    readOnly.resize(0);
+    readOnlySetting.resize(0);
+    presses.resize(0);
+    pressSetting.resize(0);
     @positionReset = null;
 
     int p = InstalledIndex(settingsPlugin);
@@ -811,6 +850,15 @@ void UpdateSettings()
     for (uint n = 0; n < toggles.length(); n++)
         if (toggles[n].Clicked())
             Settings::Set(toggleSetting[n], Settings::Get(toggleSetting[n]) == "true" ? "false" : "true");
+    for (uint n = 0; n < readOnly.length(); n++)
+    {
+        string value = Settings::Get(readOnlySetting[n]);
+        if (readOnly[n].text != value)
+            readOnly[n].text = value;
+    }
+    for (uint n = 0; n < presses.length(); n++)
+        if (presses[n].Clicked())
+            Settings::Set(pressSetting[n], "true");
     for (uint n = 0; n < sliders.length(); n++)
     {
         uint i = sliderSetting[n];

@@ -8,7 +8,14 @@
 
 namespace plugins {
 
+// The stock version whose API this build has: a plugin's min_host is compared with it. Raise it only when that version is
+// merged in, never to hold off an update: plugins needing API this build lacks would then install and break.
 constexpr const char* kHostVersion = "0.40.2";
+// This is a custom build (it adds the recording API): kBuildName tells it from the stock one wherever the version is
+// shown, and only host releases from kHostRepo are offered as updates, as a stock one would remove recording.
+constexpr const char* kBuildName = "recording";
+constexpr const char* kHostRepo = "winterkid09/ballest-plugin-manager";
+inline std::string HostLabel() { return std::string(kHostVersion) + "-" + kBuildName; }    // "0.40.2-recording"
 
 void LoadAll(const std::wstring& pluginsDir);
 void Frame(float dt);

@@ -20,6 +20,10 @@ double Wheel();                 // mouse wheel notches turned this frame (up is 
 // physical ones), and the other one.
 int PrimaryButton();
 int SecondaryButton();
+// Something of the host's own over the game's window (the recorder's status) has the pointer on it: until it is let go, a
+// click that starts there is not reported by Down and Pressed, so nothing under it answers. CoverHeld: such a click is held.
+void Cover(bool on);
+bool CoverHeld();
 void Simulate(int key);         // test hook: reported as pressed on the next frame
 void SimulateHeld(int key, bool held);     // test hook: reported as held until released (clicks posted to the window)
 

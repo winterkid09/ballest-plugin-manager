@@ -55,7 +55,6 @@ struct Pair {
         glowFrom = x;
         glowSet = true;
     }
-    void Hide();
 };
 
 // How long an effect plays, about (its sparks and shimmer): for a hover's white to fade back over the same time.

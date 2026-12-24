@@ -105,6 +105,9 @@ bool Write(const Setting& s, const std::string& text) {
     return true;
 }
 
+// Whether a setting is the player's choice, kept across starts: not a text the plugin shows, nor a button.
+bool Saved(const Setting& s) { return !s.readOnly && s.button.empty(); }
+
 std::string Key(const Setting& s) { return "setting." + s.variable; }
 
 bool KindOf(asIScriptEngine* engine, int typeId, Kind& kind) {
@@ -179,6 +182,8 @@ void Collect(int plugin, const std::string& pluginId, asIScriptModule* module, C
                 if (key == "name") s.name = value;
                 else if (key == "description") s.description = value;
                 else if (key == "hidden") s.hidden = true;
+                else if (key == "readonly") s.readOnly = true;
+                else if (key == "button") s.button = value;
                 else if (key == "min") hasMin = true, s.min = std::atof(value.c_str());
                 else if (key == "max") hasMax = true, s.max = std::atof(value.c_str());
                 else if (key == "choices") {
@@ -198,10 +203,14 @@ void Collect(int plugin, const std::string& pluginId, asIScriptModule* module, C
                 hostlog::Write("warn", pluginId, std::string("setting ") + variable + ": choices are for a string setting");
                 s.choices.clear();
             }
+            if (!s.button.empty() && s.kind != Kind::Bool) {
+                hostlog::Write("warn", pluginId, std::string("setting ") + variable + ": button is for a bool setting");
+                s.button.clear();
+            }
             s.hasRange = hasMin && hasMax && s.max > s.min && s.kind != Kind::Bool && s.kind != Kind::String;
             s.defaultValue = Read(s);           // globals are initialised when the module is built
             const std::string saved = storage::Get(pluginId, Key(s), "");
-            if (storage::Has(pluginId, Key(s)) && !Write(s, saved))
+            if (Saved(s) && storage::Has(pluginId, Key(s)) && !Write(s, saved))
                 hostlog::Write("warn", pluginId, "setting " + s.variable + ": saved value '" + saved + "' not usable, default kept");
             gSettings.push_back(s);
         }
@@ -229,11 +238,12 @@ std::string Get(size_t index) { return index < gSettings.size() ? Read(gSettings
 bool Set(size_t index, const std::string& value) {
     if (index >= gSettings.size()) return false;
     const Setting& s = gSettings[index];
+    if (s.readOnly) return false;
     const std::string before = Read(s);
     if (!Write(s, value)) return false;
     if (Read(s) != before) {
         gChanged.insert(s.plugin);
-        gUnsaved.insert(index);
+        if (Saved(s)) gUnsaved.insert(index);
     }
     return true;
 }
@@ -242,7 +252,9 @@ void Reset(size_t index) {
     if (index < gSettings.size()) Set(index, gSettings[index].defaultValue);
 }
 
-bool IsDefault(size_t index) { return index < gSettings.size() && Read(gSettings[index]) == gSettings[index].defaultValue; }
+bool IsDefault(size_t index) {
+    return index < gSettings.size() && (!Saved(gSettings[index]) || Read(gSettings[index]) == gSettings[index].defaultValue);
+}
 
 bool TakeChanged(int plugin) { return gChanged.erase(plugin) > 0; }
 

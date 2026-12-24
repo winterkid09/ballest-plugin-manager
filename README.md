@@ -1,4 +1,10 @@
-# Ballest plugin manager
+# Ballest plugin manager, recording build
+
+This is [AnythingGoes' Ballest plugin manager](https://github.com/AnythingGoes-ballest/ballest-plugin-manager) with a
+recording API added, for the [PB Recorder](https://github.com/winterkid09/PB-Recorder) plugin: it records your runs and
+saves a video when you set a personal best. If you only want to record, start at PB Recorder's page. Everything else works
+as in the stock plugin manager, with the same plugins to install. The recorder needs Windows; it can't record under Proton
+yet.
 
 ## About
 
@@ -16,20 +22,23 @@ game's footer, where you can browse, search, install, update and remove plugins 
 [![Ballest of Them All Had No Mods… So I Built a Plugin System](https://img.youtube.com/vi/1d29QCz6rbk/maxresdefault.jpg)](https://www.youtube.com/watch?v=1d29QCz6rbk)
 
 [Ballest of Them All Had No Mods… So I Built a Plugin System](https://www.youtube.com/watch?v=1d29QCz6rbk): what the
-plugin manager is, how it came together and what it can do. More videos on my channel,
+plugin manager is, how it came together and what it can do. More videos on the channel of its author,
 [AnythingGoes](https://www.youtube.com/@AnythingGoes-y9n).
 
-The plugin manager is free. If you'd like to support it anyway, you can
-[buy me a coffee](https://buymeacoffee.com/AnythingGoesYT). No pressure :)
+The plugin manager is free. If you'd like to support its author anyway, you can
+[buy AnythingGoes a coffee](https://buymeacoffee.com/AnythingGoesYT). No pressure :)
 
 ## Install
+
+> **The recording build is not released yet**, so the installer has nothing to download. Until then,
+> [build it yourself](docs/host.md).
 
 You need [Git for Windows](https://git-scm.com/download/win), which comes with Git Bash. Close the game first.
 
 Open **Git Bash** and run:
 
 ```bash
-git clone https://github.com/AnythingGoes-ballest/ballest-plugin-manager.git
+git clone https://github.com/winterkid09/ballest-plugin-manager.git
 ```
 
 Downloads this repo, which contains the installer.
@@ -42,7 +51,8 @@ cd ballest-plugin-manager
 ./install.sh
 ```
 
-Finds the game through Steam, downloads the latest release, checks it, and installs it.
+Finds the game through Steam, downloads the latest release (the plugin manager with PB Recorder), checks it, and installs
+it.
 
 Then start the game and click **plugins** in the footer at the bottom of the screen.
 
@@ -52,7 +62,8 @@ If the installer can't find the game, give it the folder:
 ./install.sh --game "C:\Program Files (x86)\Steam\steamapps\common\Ballest of Them All\Ballest\Binaries\Win64"
 ```
 
-**Updating:** click **update plugin manager** in the game when it offers one.
+**Updating:** run `git pull` and `./install.sh` again. The game never offers the stock plugin manager's updates here, as
+they would remove recording.
 
 ### Linux and Steam Deck
 
@@ -66,7 +77,7 @@ Close the game.
 **With the installer:** open a terminal (Konsole on the Steam Deck) and run the same three commands as above:
 
 ```bash
-git clone https://github.com/AnythingGoes-ballest/ballest-plugin-manager.git
+git clone https://github.com/winterkid09/ballest-plugin-manager.git
 cd ballest-plugin-manager
 ./install.sh
 ```
@@ -76,7 +87,7 @@ the extracted folder. The installer unpacks the release with `unzip`, `bsdtar` o
 
 **By hand:**
 
-1. Download `ballest-plugin-manager-X.Y.Z.zip` from the [latest release](https://github.com/AnythingGoes-ballest/ballest-plugin-manager/releases/latest).
+1. Download `ballest-pb-recorder-X.Y.Z.zip` from the [latest release](https://github.com/winterkid09/PB-Recorder/releases/latest).
 2. Extract it into the game's `Win64` folder, so that `version.dll` and the `plugins` folder sit next to
    `Ballest-Win64-Shipping.exe`. On a Steam Deck that folder is
    `/home/deck/.local/share/Steam/steamapps/common/Ballest of Them All/Ballest/Binaries/Win64/`. Wherever the game is
@@ -118,11 +129,14 @@ Add `--dry-run` to either to see what would be removed without removing anything
 a first-plugin tutorial, guides, and the full API with an example for every function.
 
 **Working on the plugin manager itself:** building, testing and releasing are covered in
-[Working on the host](https://anythinggoes-ballest.github.io/ballest-plugin-manager/host/).
+[Working on the host](docs/host.md), and how to send a change in [CONTRIBUTING.md](CONTRIBUTING.md). What this build
+adds is listed in [CHANGELOG.md](CHANGELOG.md); the recorder's code is in `src/host/recorder`.
 
 ## License
 
-MIT (see [LICENSE](LICENSE)). AngelScript is under its own zlib license (`third_party/angelscript/LICENSE.txt`).
+MIT (see [LICENSE](LICENSE)). The libraries it is built with keep their own licenses, listed in
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). One of them, the FLAME MP3 encoder, is under the LGPL: its source is in
+`third_party/flame`, and `./build.sh` rebuilds `version.dll` with a changed one.
 
 ### The plugin manager's window
 

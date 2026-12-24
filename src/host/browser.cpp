@@ -59,7 +59,7 @@ std::vector<NavButton> gNav;
 hoverfx::Pair gNavFx;                   // the Customize page's slot effect, out of the hovered nav button
 std::string gNavKey;
 std::string gView = "all";
-std::string gSearch, gSearchShown;
+std::string gSearch;
 double gSearchReadAt = -100;
 
 struct Card {
@@ -462,8 +462,6 @@ void Close() {
     if (gScreen.Ready()) gScreen.Show(false);
     hostlog::Info("browser: closed");
 }
-
-bool IsOpen() { return gOpen; }
 
 void Frame() {
     const double now = game::Seconds();

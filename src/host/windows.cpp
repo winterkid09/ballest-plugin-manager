@@ -17,7 +17,9 @@
 #include "game.hpp"
 #include "input.hpp"
 #include "log.hpp"
+#include "placement.hpp"
 #include "plugins.hpp"
+#include "recorder/recorder_status.hpp"
 #include "storage.hpp"
 #include "ui.hpp"
 #include "ux.hpp"
@@ -49,6 +51,29 @@ Color CardColorOf(const Window& win, size_t card) {
     return card < win.cardColor.size() && win.cardColor[card].a >= 0 ? win.cardColor[card] : win.cardBackground;
 }
 
+// A card with a thin line around it (SetCardFrame).
+Obj Framed(Obj tree, Obj card, const Window::Frame& frame) {
+    Obj box = w::Spawn("SizeBox", tree), overlay = w::Spawn("Overlay", tree);
+    if (!box || !overlay) return card;
+    if (frame.width > 0) eng::Call(box, "SetWidthOverride", frame.width);
+    w::AddChild(box, overlay);
+    w::AddToOverlay(overlay, card, w::kAlignFill, w::kAlignFill, w::Margin{0, 0, 0, 0});
+    const auto line = [&](const char* thin, uint8_t alignX, uint8_t alignY) {
+        Obj side = w::Spawn("SizeBox", tree), fill = w::Spawn("Border", tree);
+        if (!side || !fill) return;
+        eng::Call(side, thin, 1.0f);
+        eng::Call(fill, "SetBrushColor", frame.color);
+        w::SetVisibility(side, w::kHitTestInvisible);
+        w::AddChild(side, fill);
+        w::AddToOverlay(overlay, side, alignX, alignY, w::Margin{0, 0, 0, 0});
+    };
+    line("SetHeightOverride", w::kAlignFill, w::kAlignLeft);        // top (vertically, the same number is the top)
+    line("SetHeightOverride", w::kAlignFill, w::kAlignEnd);
+    line("SetWidthOverride", w::kAlignLeft, w::kAlignFill);
+    line("SetWidthOverride", w::kAlignEnd, w::kAlignFill);
+    return box;
+}
+
 Obj LoadTexture(const std::string& path) {
     static std::map<std::string, eng::Weak> textures;
     if (Obj cached = eng::Get(textures[path])) return cached;
@@ -59,6 +84,12 @@ Obj LoadTexture(const std::string& path) {
         textures[path] = eng::MakeWeak(asset);
         if (!asset) hostlog::Warn("image could not be loaded: " + path);
         return asset;
+    }
+    // One of the host's own pictures ("host:achievement-gold.png").
+    if (path.rfind(ui::kHostPicture, 0) == 0) {
+        Obj own = ux::Picture(path.c_str() + ui::kHostPicture.size());
+        textures[path] = eng::MakeWeak(own);
+        return own;
     }
     if (path.empty() || GetFileAttributesW(wide.c_str()) == INVALID_FILE_ATTRIBUTES) return nullptr;
     const eng::FString file{wide.c_str(), static_cast<int32_t>(wide.size() + 1), static_cast<int32_t>(wide.size() + 1)};
@@ -90,7 +121,7 @@ Obj BuildIconButton(Obj tree, Widget& item) {
     const Color ink = item.colorSet ? item.color : kWhite;
     const bool arrow = item.text == "down" || item.text == "up";
     const bool sized = item.iconW > 0 && item.iconH > 0;
-    eng::Call(frame, "SetWidthOverride", sized ? item.iconW : (arrow ? 30.0f : 56.0f));
+    eng::Call(frame, "SetWidthOverride", sized ? item.iconW : (arrow || item.text == "trash" ? 30.0f : 56.0f));
     eng::Call(frame, "SetHeightOverride", sized ? item.iconH : 22.0f);
     const float scale = sized ? item.iconH / 40.0f : 18.0f / 18.0f;   // icons drawn for a 40 px tall button when sized
     const float barW = sized ? 6.0f * scale : 5.0f, barH = sized ? 18.0f * scale : 18.0f, gap = sized ? 6.0f * scale : 5.0f;
@@ -114,7 +145,7 @@ Obj BuildIconButton(Obj tree, Widget& item) {
             if (Obj slot = eng::Call(box, "AddChildToVerticalBox", w::Block(tree, 2.0f + 2.5f * static_cast<float>(step), 2, ink)).ReturnObj())
                 eng::Call(slot, "SetHorizontalAlignment", w::kAlignCenter);
         }
-    // the cog: the plugin manager's own picture (the classic menu's way into its settings)
+    // the cog (the classic menu's way into its settings) and the trash can: the plugin manager's own pictures
     Obj cogBox = w::Spawn("SizeBox", tree), cog = w::Spawn("Image", tree);
     if (cogBox && cog) {
         // a picture of the plugin's own (a .png file named as the icon) is as tall as the play icon
@@ -134,6 +165,8 @@ Obj BuildIconButton(Obj tree, Widget& item) {
     if (item.iconW > 0 && item.iconH > 0 && item.iconFill) {
         if (frameSlot) eng::Call(frameSlot, "SetPadding", w::Margin{0, 0, 0, 0});
         w::NoButtonPadding(button);
+        // SetBackground with alpha 0: the picture is the whole button, with no box or outline behind it
+        if (item.backgroundSet && item.background.a <= 0) w::Transparent(button);
     }
     item.main = eng::MakeWeak(button);
     item.iconA = eng::MakeWeak(play);
@@ -151,6 +184,9 @@ void FontOf(Obj text, const Widget& item) {
     if (!font.empty()) w::SetFontFace(text, font, face);
 }
 
+// A slider given a colour (Slider.SetColor) shows it on the handle and, darker, on the bar.
+Color SliderBar(const Color& c) { return {c.r * 0.5f, c.g * 0.5f, c.b * 0.5f, 1}; }
+
 Obj BuildWidget(Obj tree, Widget& item) {
     switch (item.kind) {
         case Kind::Text: {
@@ -165,11 +201,26 @@ Obj BuildWidget(Obj tree, Widget& item) {
             item.main = eng::MakeWeak(text);
             item.shownText = item.text;
             item.colorDirty = false;
-            if (item.textWidth <= 0) return text;
+            Obj shown = text;
+            if (item.strike) {          // the line is as wide as the text, not as its column: in a row that is only as wide
+                Obj row = w::Spawn("HorizontalBox", tree), over = w::Spawn("Overlay", tree), line = w::Spawn("Border", tree),
+                    thin = w::Spawn("SizeBox", tree);
+                if (!row || !over || !line || !thin) return text;
+                eng::Call(line, "SetBrushColor", item.color);
+                eng::Call(thin, "SetHeightOverride", 2.0f);
+                w::AddChild(thin, line);
+                w::AddToOverlay(over, text, w::kAlignFill, w::kAlignCenter, {0, 0, 0, 0});
+                w::AddToOverlay(over, thin, w::kAlignFill, w::kAlignCenter, {0, 0, 0, 0});
+                w::AddToRow(row, over, 0);
+                w::SetVisibility(row, w::kHitTestInvisible);
+                item.label = eng::MakeWeak(line);
+                shown = row;
+            }
+            if (item.textWidth <= 0) return shown;
             Obj box = w::Spawn("SizeBox", tree);                // a column: the same width whatever the text
-            if (!box) return text;
+            if (!box) return shown;
             eng::Call(box, "SetWidthOverride", item.textWidth);
-            w::AddChild(box, text);
+            w::AddChild(box, shown);
             return box;
         }
         case Kind::Button: {
@@ -199,8 +250,9 @@ Obj BuildWidget(Obj tree, Widget& item) {
             if (item.width > 0) eng::Call(box, "SetWidthOverride", item.width);     // 0: the rest of the row
             eng::Call(slider, "SetMinValue", 0.0f);
             eng::Call(slider, "SetMaxValue", 1.0f);
-            eng::Call(slider, "SetSliderBarColor", Color{0.4f, 0.4f, 0.4f, 1});
-            eng::Call(slider, "SetSliderHandleColor", Color{0.55f, 0.85f, 0.0f, 1});    // the game's lime green
+            eng::Call(slider, "SetSliderBarColor", item.colorSet ? SliderBar(item.color) : Color{0.4f, 0.4f, 0.4f, 1});
+            eng::Call(slider, "SetSliderHandleColor", item.colorSet ? item.color : Color{0.55f, 0.85f, 0.0f, 1});    // the game's lime green
+            item.colorDirty = false;
             w::AddChild(box, slider);
             item.main = eng::MakeWeak(slider);
             item.shownValue = -1;
@@ -239,6 +291,12 @@ Obj BuildWidget(Obj tree, Widget& item) {
                 const std::string& face = !item.font.empty() ? item.typeface : (item.window ? item.window->typeface : item.typeface);
                 if (!font.empty()) w::SetFontFace(combo, font, face, {"Font"});
             }
+            // The open list's rows otherwise start flush with the list's own edge, left of where the closed box's
+            // own chosen value sits (its ContentPadding). The padding value renders at roughly 2x in screen pixels
+            // (21 measured as a ~42px shift), so 14 here nets a ~28px shift - 14px less than the original 21.
+            w::IndentDropdownRows(combo, 14);
+            // The arrow ended 16.5 units (33 px at 4K) inside the box's outline; the design has 21 px there: 10.5.
+            w::MoveDropdownArrow(combo, -6);
             eng::Call(box, "SetWidthOverride", item.width);
             w::AddChild(box, combo);
             for (const auto& option : item.options) {
@@ -285,6 +343,11 @@ Obj BuildWidget(Obj tree, Widget& item) {
             w::WriteSlateColor(input, {"WidgetStyle", "TextStyle", "ColorAndOpacity"}, kWhite);
             w::WriteSlateColor(input, {"WidgetStyle", "BackgroundColor"}, kInputBackground);
             w::SetFontSize(input, item.size, {"WidgetStyle", "TextStyle", "Font"});
+            {
+                const std::string& font = !item.font.empty() ? item.font : (item.window ? item.window->font : item.font);
+                const std::string& face = !item.font.empty() ? item.typeface : (item.window ? item.window->typeface : item.typeface);
+                if (!font.empty()) w::SetFontFace(input, font, face, {"WidgetStyle", "TextStyle", "Font"});
+            }
             if (!item.text.empty()) w::SetHintText(input, item.text);
             item.main = eng::MakeWeak(input);
             Obj over = item.clearButton ? w::Spawn("Overlay", tree) : nullptr;
@@ -355,6 +418,17 @@ Obj BuildWidget(Obj tree, Widget& item) {
             w::SetVisibility(rect, w::kHitTestInvisible);
             item.colorDirty = false;
             item.main = eng::MakeWeak(rect);
+            if (!item.placed) {                         // AddLine: in its row, as wide as the row, `height` tall
+                Obj box = w::Spawn("SizeBox", tree);
+                if (!box) return nullptr;
+                eng::Call(box, "SetHeightOverride", item.height > 0 ? item.height : 1.0f);
+                if (item.circle) {                      // AddCircle: as wide as it is tall, round
+                    eng::Call(box, "SetWidthOverride", item.height);
+                    w::RoundCorners(rect, item.height / 2);
+                }
+                w::AddChild(box, rect);
+                return box;
+            }
             return rect;
         }
         case Kind::Image: {
@@ -363,7 +437,7 @@ Obj BuildWidget(Obj tree, Widget& item) {
             if (item.width > 0) eng::Call(box, "SetWidthOverride", item.width);
             if (item.height > 0) eng::Call(box, "SetHeightOverride", item.height);
             ShowImage(image, item.text);
-            w::SetVisibility(image, w::kHitTestInvisible);
+            w::SetVisibility(image, item.tooltip.empty() ? w::kHitTestInvisible : w::kVisible);     // a tooltip needs the mouse
             w::AddChild(box, image);
             item.main = eng::MakeWeak(image);
             item.shownText = item.text;
@@ -373,18 +447,22 @@ Obj BuildWidget(Obj tree, Widget& item) {
     return nullptr;
 }
 
-void Forget(Window& win) {
+void Forget(Window& win, bool keepSliderDrag = false) {
     win.host = win.border = win.slot = win.dragSurface = {};
+    win.body = win.handleBox = win.handleGrip = win.handleLines = win.chevron = win.chevronIcon = {};
     win.hudApplied = false;
-    win.dragging = false;
+    win.dragging = win.placed = win.chevronPressed = win.handleLit = false;
     win.viewBoxes.clear();
     win.rowBoxes.clear();
     win.rowShown.clear();
+    win.cardOuters.clear();
+    win.cardShown.clear();
     win.shownVisible = false;
     win.appliedView = -1;
     for (auto& item : win.items) {
         item->main = item->label = item->iconA = item->iconB = item->iconC = item->iconD = item->iconE = item->outer = {};
-        item->wasPressed = item->dragging = item->focused = false;
+        item->wasPressed = item->focused = false;
+        if (!keepSliderDrag || item->kind != Kind::Slider) item->dragging = false;
     }
 }
 
@@ -396,6 +474,75 @@ Obj DockTarget(const Window& win) {
         case Dock::CreatePage: return createpage::TabPage(win.createTab);
         default: return nullptr;
     }
+}
+
+bool SizedToScreen(const Window& win) { return win.screenWidth > 0 && win.screenHeight > 0; }
+bool HasHandle(const Window& win) { return win.handle && win.dock == Dock::Screen && !SizedToScreen(win); }
+
+constexpr float kHandleHeight = 20, kHandleWidth = 160, kChevronWidth = 26, kChevronPicture = 20;
+constexpr float kHandleRest = 0.6f;             // the lines' opacity until the pointer is on the strip
+
+// A window of a fixed size (SetRect) is that much under its handle.
+w::Vec2 SlotSize(const Window& win) {
+    const float handle = HasHandle(win) ? kHandleHeight : 0;
+    return {win.rectWidth, win.collapsed ? handle : win.rectHeight + handle};
+}
+
+// The strip along a menu's top: two thin lines in its middle and a chevron right of them, over a button that draws
+// nothing and is what the player drags.
+Obj BuildHandle(Obj tree, Window& win) {
+    Obj box = w::Spawn("SizeBox", tree), over = w::Spawn("Overlay", tree), grip = w::Spawn("Button", tree);
+    Obj row = w::Spawn("HorizontalBox", tree), lines = w::Spawn("VerticalBox", tree), balance = w::Spawn("SizeBox", tree);
+    Obj chevron = w::Spawn("Button", tree), room = w::Spawn("SizeBox", tree), picture = w::Spawn("SizeBox", tree), icon = w::Spawn("Image", tree);
+    if (!box || !over || !grip || !row || !lines || !balance || !chevron || !room || !picture || !icon) return nullptr;
+    eng::Call(box, "SetHeightOverride", kHandleHeight);
+    w::AddChild(box, over);
+    w::Unfocusable(grip);
+    w::Transparent(grip);
+    w::AddToOverlay(over, grip, w::kAlignFill, w::kAlignFill, {0, 0, 0, 0});
+    for (int i = 0; i < 2; ++i)
+        if (Obj slot = eng::Call(lines, "AddChildToVerticalBox", w::Block(tree, kHandleWidth, 1, kWhite)).ReturnObj(); slot && i > 0)
+            eng::Call(slot, "SetPadding", w::Margin{0, 3, 0, 0});
+    w::SetVisibility(lines, w::kHitTestInvisible);
+    eng::Call(lines, "SetRenderOpacity", kHandleRest);
+    // as wide as the chevron, so that the lines are in the window's middle
+    eng::Call(balance, "SetWidthOverride", kChevronWidth);
+    w::SetVisibility(balance, w::kHitTestInvisible);
+    w::Unfocusable(chevron);
+    w::Transparent(chevron);
+    w::NoButtonPadding(chevron);
+    eng::Call(room, "SetWidthOverride", kChevronWidth);
+    eng::Call(room, "SetHeightOverride", kHandleHeight);
+    eng::Call(picture, "SetWidthOverride", kChevronPicture);
+    eng::Call(picture, "SetHeightOverride", kChevronPicture);
+    ShowImage(icon, std::string(kHostPicture) + "pm-play.png");
+    w::SetVisibility(icon, w::kHitTestInvisible);
+    w::AddChild(picture, icon);
+    Obj centre = w::Spawn("Overlay", tree);
+    w::AddToOverlay(centre, picture, w::kAlignCenter, w::kAlignCenter, {0, 0, 0, 0});
+    w::AddChild(room, centre);
+    if (Obj slot = w::AddChild(chevron, room)) eng::Call(slot, "SetPadding", w::Margin{0, 0, 0, 0});
+    w::AddToRow(row, balance, 0);
+    w::AddToRow(row, lines, 0);
+    w::AddToRow(row, chevron, 0);
+    w::SetVisibility(row, w::kSelfHitTestInvisible);
+    w::AddToOverlay(over, row, w::kAlignCenter, w::kAlignCenter, {0, 0, 0, 0});
+    win.handleBox = eng::MakeWeak(box);
+    win.handleGrip = eng::MakeWeak(grip);
+    win.handleLines = eng::MakeWeak(lines);
+    win.chevron = eng::MakeWeak(chevron);
+    win.chevronIcon = eng::MakeWeak(icon);
+    return box;
+}
+
+// Shows or hides everything under the handle. Shrunk, the window keeps its width.
+void ApplyCollapsed(Window& win) {
+    Obj body = eng::Get(win.body);
+    if (!body) return;
+    w::SetVisibility(body, win.collapsed ? w::kCollapsed : w::kSelfHitTestInvisible);
+    eng::Call(eng::Get(win.handleBox), "SetMinDesiredWidth", win.collapsed ? win.fullWidth : 0.0f);
+    eng::Call(eng::Get(win.chevronIcon), "SetRenderTransformAngle", win.collapsed ? 0.0f : 90.0f);    // (it points right as drawn)
+    win.placed = false;
 }
 
 void Build(Window& win) {
@@ -410,7 +557,7 @@ void Build(Window& win) {
     }
     Obj border = w::Spawn("Border", tree), column = w::Spawn("VerticalBox", tree);
     if (!border || !column) return;
-    const bool sized = !dock && win.screenWidth > 0 && win.screenHeight > 0;
+    const bool sized = !dock && SizedToScreen(win);
     if (dock) {
         Obj slot = eng::Call(dock, "AddChildToVerticalBox", border).ReturnObj();
         if (!slot) return;
@@ -426,7 +573,7 @@ void Build(Window& win) {
         if (win.rectWidth > 0)
             if (Obj slot = eng::Get(win.slot)) {
                 eng::Call(slot, "SetAutoSize", uint8_t{0});
-                eng::Call(slot, "SetSize", w::Vec2{win.rectWidth, win.rectHeight});
+                eng::Call(slot, "SetSize", SlotSize(win));
             }
         win.rectPending = false;
     }
@@ -459,6 +606,19 @@ void Build(Window& win) {
         w::AddToOverlay(layer, placedLayer, w::kAlignFill, w::kAlignFill, {0, 0, 0, 0});
         w::SetVisibility(placedLayer, w::kHitTestInvisible);
         content = layer;
+    }
+    if (HasHandle(win)) {
+        // The handle above everything else, from edge to edge; the window's padding is the rest's.
+        Obj stack = w::Spawn("VerticalBox", tree), handle = BuildHandle(tree, win);
+        if (!stack || !handle) return;
+        eng::Call(stack, "AddChildToVerticalBox", handle);
+        Obj slot = eng::Call(stack, "AddChildToVerticalBox", content).ReturnObj();
+        if (!slot) return;
+        eng::Call(slot, "SetPadding", w::Margin{padding.left, 2, padding.right, padding.bottom});
+        w::FillSlot(slot);
+        win.body = eng::MakeWeak(content);
+        padding = {0, 0, 0, 0};
+        content = stack;
     }
     const bool movable = win.movable && !sized;
     if (win.blocksClicks || movable || dock) {
@@ -502,10 +662,12 @@ void Build(Window& win) {
 
     // A row that holds something with a fill height (a text area of height 0) takes the leftover height. The rows
     // of a card go into that card's column, inside a rounded box; the card sits in the view like one row.
-    std::vector<Obj> rows(win.rowView.size(), nullptr);
+    std::vector<Obj> rows(win.rowView.size(), nullptr), boxes(win.rowView.size(), nullptr);
     std::vector<int> rowsInView(static_cast<size_t>(win.views) + 1, 0);    // [0] is the header, [v + 1] view v
     std::vector<Obj> cardColumns(static_cast<size_t>(win.cards), nullptr), cardSlots(static_cast<size_t>(win.cards), nullptr);
     std::vector<int> rowsInCard(static_cast<size_t>(win.cards), 0);
+    win.cardOuters.assign(static_cast<size_t>(win.cards), {});
+    win.cardShown.assign(static_cast<size_t>(win.cards), -1);
     for (size_t r = 0; r < rows.size(); ++r) {
         if (win.rowRetired[r]) continue;
         Obj row = w::Spawn("HorizontalBox", tree);
@@ -526,24 +688,50 @@ void Build(Window& win) {
                 const float padX = ci < win.cardPadX.size() && win.cardPadX[ci] >= 0 ? win.cardPadX[ci] : 14.0f;
                 const float padY = ci < win.cardPadY.size() && win.cardPadY[ci] >= 0 ? win.cardPadY[ci] : 10.0f;
                 eng::Call(box, "SetPadding", w::Margin{padX, padY, padX, padY});
-                w::AddChild(box, cardColumn);
-                Obj cardSlot = eng::Call(parent, "AddChildToVerticalBox", box).ReturnObj();
+                if (ci < win.cardPicture.size() && win.cardPicture[ci].width > 0) {
+                    Window::Picture& picture = win.cardPicture[ci];
+                    Obj sides = w::Spawn("HorizontalBox", tree), frame = w::Spawn("SizeBox", tree), image = w::Spawn("Image", tree);
+                    if (!sides || !frame || !image) return;
+                    eng::Call(frame, "SetWidthOverride", picture.width);
+                    eng::Call(frame, "SetHeightOverride", picture.height);
+                    ShowImage(image, picture.path);
+                    w::SetVisibility(image, picture.slides.empty() ? w::kHitTestInvisible : w::kVisible);
+                    picture.image = eng::MakeWeak(image);
+                    picture.slide = -1;
+                    w::AddChild(frame, image);
+                    w::AddToRow(sides, frame, 0);
+                    w::FillSlot(w::AddToRow(sides, cardColumn, padX));
+                    w::AddChild(box, sides);
+                } else w::AddChild(box, cardColumn);
+                const Window::Frame frame = ci < win.cardFrame.size() ? win.cardFrame[ci] : Window::Frame{};
+                Obj outer = frame.on ? Framed(tree, box, frame) : box;
+                Obj cardSlot = eng::Call(parent, "AddChildToVerticalBox", outer).ReturnObj();
                 if (!cardSlot) return;
+                win.cardOuters[ci] = eng::MakeWeak(outer);
+                if (frame.on && frame.width > 0) eng::Call(cardSlot, "SetHorizontalAlignment", w::kAlignLeft);
                 cardSlots[static_cast<size_t>(card)] = cardSlot;
                 if (static_cast<size_t>(card) < win.cardBoxes.size()) {
                     win.cardBoxes[static_cast<size_t>(card)] = eng::MakeWeak(box);
                     win.cardShownHover[static_cast<size_t>(card)] = false;
                 }
-                if (rowsInView[viewSlot]++ > 0) eng::Call(cardSlot, "SetPadding", w::Margin{0, 8, 0, 0});
+                eng::Call(cardSlot, "SetPadding", w::Margin{frame.left, rowsInView[viewSlot]++ > 0 ? 8.0f : 0.0f, 0, 0});
             }
             parent = cardColumn;
             firstInParent = rowsInCard[static_cast<size_t>(card)]++ == 0;
         } else {
             rowsInView[viewSlot]++;
         }
-        Obj slot = eng::Call(parent, "AddChildToVerticalBox", row).ReturnObj();
+        const auto ownSize = win.rowSizes.find(static_cast<int>(r));
+        const Window::RowSize size = ownSize != win.rowSizes.end() ? ownSize->second : Window::RowSize{};
+        Obj box = row;                          // what is shown, hidden and spaced: the row, or one that keeps it tall enough
+        if (Obj tall = size.height > 0 ? w::Spawn("SizeBox", tree) : nullptr) {
+            eng::Call(tall, "SetMinDesiredHeight", size.height);
+            w::AddChild(tall, row);
+            box = tall;
+        }
+        Obj slot = eng::Call(parent, "AddChildToVerticalBox", box).ReturnObj();
         if (!slot) return;
-        const float rowGap = win.rowGap >= 0 ? win.rowGap : card >= 0 ? 4.0f : 8.0f;
+        const float rowGap = size.gap >= 0 ? size.gap : win.rowGap >= 0 ? win.rowGap : card >= 0 ? 4.0f : 8.0f;
         if (!firstInParent && rowGap > 0) eng::Call(slot, "SetPadding", w::Margin{0, rowGap, 0, 0});
         for (const auto& item : win.items)
             if (!item->retired && !item->inSidebar && item->row == static_cast<int>(r) && item->kind == Kind::TextArea && item->height <= 0) {
@@ -551,11 +739,12 @@ void Build(Window& win) {
                 if (card >= 0) w::FillSlot(cardSlots[static_cast<size_t>(card)]);     // the card takes the height too
             }
         rows[r] = row;
+        boxes[r] = box;
     }
     win.rowBoxes.assign(rows.size(), {});
     win.rowShown.assign(rows.size(), -1);
     for (size_t r = 0; r < rows.size(); ++r)
-        if (rows[r]) win.rowBoxes[r] = eng::MakeWeak(rows[r]);
+        if (boxes[r]) win.rowBoxes[r] = eng::MakeWeak(boxes[r]);
     std::vector<int> placedInRow(rows.size(), 0);
     int placedInSidebar = 0;
     for (auto& itemPtr : win.items) {
@@ -565,6 +754,8 @@ void Build(Window& win) {
         item.outer = eng::MakeWeak(widget);
         if (!item.tooltip.empty()) w::SetToolTip(eng::Get(item.main), item.tooltip);
         item.normalVisibility = widget ? eng::Call(widget, "GetVisibility").ReturnAs<uint8_t>(0) : 0;
+        if (widget && !item.enabled) eng::Call(widget, "SetIsEnabled", uint8_t{0});
+        item.shownEnabled = item.enabled;
         item.shownVisible = true;
         if (!item.visible) {
             w::SetVisibility(widget, w::kCollapsed);
@@ -596,7 +787,7 @@ void Build(Window& win) {
             ((item.kind == Kind::Space || item.kind == Kind::TextArea || item.kind == Kind::TextInput || item.kind == Kind::Image ||
               item.kind == Kind::Slider) &&
              item.width <= 0) ||
-            (item.kind == Kind::Text && item.fill);
+            (item.kind == Kind::Text && item.fill) || (item.kind == Kind::Rect && !item.circle);
         if (fillsWidth) w::FillSlot(slot);
         if (item.kind == Kind::TextArea && item.height <= 0) eng::Call(slot, "SetVerticalAlignment", w::kAlignFill);
     }
@@ -608,6 +799,7 @@ void Build(Window& win) {
     win.generation = game::Generation();
     win.shownVisible = true;
     win.layoutDirty = false;
+    ApplyCollapsed(win);
     int live = 0;
     for (const auto& item : win.items) live += item->retired ? 0 : 1;
     hostlog::Info("window built with " + std::to_string(live) + " widgets");
@@ -615,18 +807,67 @@ void Build(Window& win) {
 
 std::string PositionKey(const Window& win, const char* axis) { return "window." + std::to_string(win.ordinal) + "." + axis; }
 
-// While the drag surface is held (it can only be pressed while the cursor is on screen), the window follows the
-// mouse; the position is saved when it is let go.
+// Puts the window where its plugin, a HUD layout and the player want it; one with a handle, moved as little as it takes
+// to lie inside the screen, whatever its size is now (its tabs differ in height).
+void PutInPlace(Window& win) {
+    Obj slot = eng::Get(win.slot), border = eng::Get(win.border);
+    if (!slot || !border || !HasHandle(win)) return;
+    const bool fixed = win.rectWidth > 0;
+    w::Vec2 size = fixed ? SlotSize(win) : eng::Call(border, "GetDesiredSize").ReturnAs<w::Vec2>({0, 0});
+    if (!win.collapsed && size.x > 0 && size.y > 0) {
+        win.fullWidth = static_cast<float>(size.x);
+        win.fullHeight = static_cast<float>(size.y);
+    }
+    if (size.x <= 0 || size.y <= 0) size = {win.fullWidth, win.collapsed ? kHandleHeight : win.fullHeight};    // (just built: as before)
+    // Shrunk, it hangs from where its top was, whatever its pivot.
+    const double pivotY = win.collapsed ? 0 : win.pivotY;
+    const double lift = win.collapsed ? win.pivotY * win.fullHeight : 0;
+    double x = win.offsetX + win.hudX + win.moveX, y = win.offsetY + win.hudY + win.moveY - lift;
+    double sw = 0, sh = 0;
+    win.keepX = win.keepY = 0;
+    if (size.x > 0 && game::ScreenSize(&sw, &sh)) {
+        const double left = win.anchorX * sw + x - win.pivotX * size.x, top = win.anchorY * sh + y - pivotY * size.y;
+        double keepX = placement::Inside(left, size.x, sw) - left, keepY = placement::Inside(top, size.y, sh) - top;
+        // Moved from where its plugin put it: onto a whole pixel, or its texts and lines are drawn between two.
+        const double pixels = game::ViewportScale();
+        if (pixels > 0 && (win.moveX != 0 || win.moveY != 0 || keepX != 0 || keepY != 0)) {
+            keepX = std::floor((left + keepX) * pixels + 0.01) / pixels - left;
+            keepY = std::floor((top + keepY) * pixels + 0.01) / pixels - top;
+        }
+        win.keepX = static_cast<float>(keepX);
+        win.keepY = static_cast<float>(keepY);
+        x += keepX;
+        y += keepY;
+    }
+    if (win.placed && std::fabs(x - win.placedX) < 0.01 && std::fabs(y - win.placedY) < 0.01) return;
+    if (!win.placed) {
+        eng::Call(slot, "SetAlignment", w::Vec2{win.pivotX, pivotY});
+        if (fixed) eng::Call(slot, "SetSize", SlotSize(win));
+    }
+    eng::Call(slot, "SetPosition", w::Vec2{x, y});
+    win.placedX = static_cast<float>(x);
+    win.placedY = static_cast<float>(y);
+    win.placed = true;
+}
+
+// While the handle, or a movable window's drag surface, is held (it can only be pressed while the cursor is on screen),
+// the window follows the mouse; the position is saved when it is let go.
 void Drag(Window& win) {
-    Obj surface = eng::Get(win.dragSurface), slot = eng::Get(win.slot);
-    if (!win.movable || !surface || !slot) return;
-    const bool pressed = eng::Call(surface, "IsPressed").ReturnBool();
+    Obj surface = eng::Get(win.dragSurface), grip = eng::Get(win.handleGrip), slot = eng::Get(win.slot);
+    if (!slot || (!surface && !grip)) return;
+    // A window with a handle keeps the player's move apart; a movable one without has only its offset.
+    float& x = grip ? win.moveX : win.offsetX;
+    float& y = grip ? win.moveY : win.offsetY;
+    const bool pressed = (surface && eng::Call(surface, "IsPressed").ReturnBool()) || (grip && eng::Call(grip, "IsPressed").ReturnBool());
     if (!pressed) {
         if (win.dragging) {
             win.dragging = false;
-            hostlog::Info("window moved to " + std::to_string(static_cast<int>(win.offsetX)) + ", " + std::to_string(static_cast<int>(win.offsetY)));
-            storage::Set(win.storageOwner, PositionKey(win, "x"), std::to_string(static_cast<int>(win.offsetX)));
-            storage::Set(win.storageOwner, PositionKey(win, "y"), std::to_string(static_cast<int>(win.offsetY)));
+            x += win.keepX;             // (dragged past the screen's edge: kept where it stopped)
+            y += win.keepY;
+            win.keepX = win.keepY = 0;
+            hostlog::Info("window moved to " + std::to_string(static_cast<int>(x)) + ", " + std::to_string(static_cast<int>(y)));
+            storage::Set(win.storageOwner, PositionKey(win, grip ? "movex" : "x"), std::to_string(static_cast<int>(std::lround(x))));
+            storage::Set(win.storageOwner, PositionKey(win, grip ? "movey" : "y"), std::to_string(static_cast<int>(std::lround(y))));
         }
         return;
     }
@@ -641,12 +882,27 @@ void Drag(Window& win) {
         hostlog::Info("window drag started at mouse " + std::to_string(static_cast<int>(mouse.x)) + ", " + std::to_string(static_cast<int>(mouse.y)));
         win.dragMouseX = mouse.x;
         win.dragMouseY = mouse.y;
-        win.dragOffsetX = win.offsetX;
-        win.dragOffsetY = win.offsetY;
+        win.dragOffsetX = x + win.keepX;
+        win.dragOffsetY = y + win.keepY;
     }
-    win.offsetX = static_cast<float>(win.dragOffsetX + mouse.x - win.dragMouseX);
-    win.offsetY = static_cast<float>(win.dragOffsetY + mouse.y - win.dragMouseY);
-    eng::Call(slot, "SetPosition", w::Vec2{win.offsetX + win.hudX, win.offsetY + win.hudY});
+    x = static_cast<float>(win.dragOffsetX + mouse.x - win.dragMouseX);
+    y = static_cast<float>(win.dragOffsetY + mouse.y - win.dragMouseY);
+    if (!grip) eng::Call(slot, "SetPosition", w::Vec2{win.offsetX + win.hudX, win.offsetY + win.hudY});
+}
+
+// The handle's chevron, and its lines brighter while the pointer is on the strip or drags it.
+void SyncHandle(Window& win) {
+    Obj chevron = eng::Get(win.chevron);
+    if (!chevron) return;
+    const bool pressed = eng::Call(chevron, "IsPressed").ReturnBool();
+    if (win.chevronPressed && !pressed && eng::Call(chevron, "IsHovered").ReturnBool()) {
+        win.collapsed = !win.collapsed;
+        ApplyCollapsed(win);
+    }
+    win.chevronPressed = pressed;
+    const bool lit = win.dragging || eng::Call(eng::Get(win.handleGrip), "IsHovered").ReturnBool();
+    if (lit != win.handleLit) eng::Call(eng::Get(win.handleLines), "SetRenderOpacity", lit ? 1.0f : kHandleRest);
+    win.handleLit = lit;
 }
 
 // A HUD layout's offset, size and opacity, applied when they change or the window was rebuilt.
@@ -657,7 +913,7 @@ void ApplyHud(Window& win) {
         win.hudOpacity == win.shownHudOpacity)
         return;
     if (!win.hudApplied && win.hudX == 0 && win.hudY == 0 && win.hudScale == 1 && win.hudOpacity == 1) return;
-    eng::Call(slot, "SetPosition", w::Vec2{win.offsetX + win.hudX, win.offsetY + win.hudY});
+    if (!HasHandle(win)) eng::Call(slot, "SetPosition", w::Vec2{win.offsetX + win.hudX, win.offsetY + win.hudY});    // (else PutInPlace)
     eng::Call(border, "SetRenderScale", w::Vec2{win.hudScale, win.hudScale});
     eng::Call(border, "SetRenderOpacity", win.hudOpacity);
     win.shownHudX = win.hudX;
@@ -670,9 +926,27 @@ void ApplyHud(Window& win) {
 void Sync(Widget& item) {
     Obj main = eng::Get(item.main);
     if (!main) return;
+    if (item.tooltipDirty) {
+        w::SetToolTip(main, item.tooltip);
+        if (item.kind == Kind::Image) w::SetVisibility(main, item.tooltip.empty() ? w::kHitTestInvisible : w::kVisible);
+        item.tooltipDirty = false;
+    }
     if (item.visible != item.shownVisible) {
         w::SetVisibility(eng::Get(item.outer), item.visible ? item.normalVisibility : w::kCollapsed);
         item.shownVisible = item.visible;
+    }
+    if (item.enabled != item.shownEnabled) {
+        eng::Call(eng::Get(item.outer), "SetIsEnabled", static_cast<uint8_t>(item.enabled));
+        item.shownEnabled = item.enabled;
+        if (!item.enabled) {
+            item.clickPending = false;
+            item.changedPending = false;
+            item.submitPending = false;
+            item.wasPressed = false;
+            item.dragging = false;
+            item.keyRepeatAt = 0;
+            item.hovered = false;
+        }
     }
     if (item.placed && item.placeDirty) {
         if (Obj slot = eng::Get(item.placedSlot)) {
@@ -695,6 +969,7 @@ void Sync(Widget& item) {
             }
             if (item.colorDirty) {
                 w::SetTextColor(main, item.color);
+                if (item.strike) eng::Call(eng::Get(item.label), "SetBrushColor", item.color);
                 item.colorDirty = false;
             }
             break;
@@ -727,15 +1002,17 @@ void Sync(Widget& item) {
                 } else {
                     const std::string names[5] = {"play", "pause", "down", "up", "cog"};
                     const eng::Weak* icons[5] = {&item.iconA, &item.iconB, &item.iconC, &item.iconD, &item.iconE};
-                    // any other name is a picture file, shown where the cog is; "" shows no icon (a plain button)
+                    // "trash" or any other name, a picture file, is shown where the cog is; "" shows no icon (a plain button)
                     const bool picture = !item.text.empty() && std::find(std::begin(names), std::end(names), item.text) == std::end(names);
                     if (Obj image = eng::Get(item.iconPicture)) {
-                        if (picture) {
+                        if (item.text == "cog" || item.text == "trash") {
+                            if (Obj texture = ux::Picture(item.text == "cog" ? "pm-cog.png" : "pm-trash.png"))
+                                eng::Call(image, "SetBrushFromTexture", texture, uint8_t{0});
+                            if (item.text == "trash") eng::Call(image, "SetColorAndOpacity", item.colorSet ? item.color : kWhite);
+                        } else if (picture) {
                             ShowImage(image, item.text);
                             if (item.colorSet) eng::Call(image, "SetColorAndOpacity", item.color);
                         }
-                        else if (item.text == "cog")
-                            if (Obj texture = ux::Picture("pm-cog.png")) eng::Call(image, "SetBrushFromTexture", texture, uint8_t{0});
                     }
                     for (int n = 0; n < 5; ++n)
                         w::SetVisibility(eng::Get(*icons[n]), item.text == names[n] || (n == 4 && picture) ? w::kHitTestInvisible : w::kCollapsed);
@@ -749,24 +1026,60 @@ void Sync(Widget& item) {
             item.wasPressed = pressed;
             break;
         }
-        case Kind::Slider:
-            item.dragging = eng::Call(main, "HasMouseCapture").ReturnBool();
+        case Kind::Slider: {
+            if (item.colorDirty) {                      // Slider.SetColor
+                eng::Call(main, "SetSliderBarColor", SliderBar(item.color));
+                eng::Call(main, "SetSliderHandleColor", item.color);
+                item.colorDirty = false;
+            }
+            if (!item.enabled) {
+                item.dragging = false;
+                item.hovered = false;
+                item.keyRepeatAt = 0;
+                break;
+            }
+            // The pointer's position is compared with the slider's bounds (as Hovered does for windows).
+            const ux::Rect r = ux::Bounds(main);
+            double mx = 0, my = 0;
+            const bool haveMouse = game::MousePosition(&mx, &my);
+            item.hovered = eng::Call(main, "IsHovered").ReturnBool() ||
+                           (r.ok && haveMouse && mx >= r.x && mx < r.Right() && my >= r.y && my < r.y + r.h);
+            const int mouse = input::PrimaryButton();
+            if (input::Pressed(mouse) && item.hovered) item.dragging = true;
+            const bool held = input::Down(mouse);
+            if (item.dragging && haveMouse && r.ok && r.w > 0) {
+                item.value = static_cast<float>(std::clamp((mx - r.x) / r.w, 0.0, 1.0));
+                eng::Call(main, "SetValue", item.value);
+            }
+            if (!held) item.dragging = false;
+            // Arrow keys step the slider under the cursor (the slider itself never takes keyboard focus).
+            if (item.step > 0 && item.hovered && !item.dragging && !gTyping) {
+                const bool fresh = input::Pressed(VK_RIGHT) || input::Pressed(VK_UP) || input::Pressed(VK_LEFT) || input::Pressed(VK_DOWN);
+                const int right = input::Down(VK_RIGHT) || input::Down(VK_UP) || input::Pressed(VK_RIGHT) || input::Pressed(VK_UP) ? 1 : 0;
+                const int left = input::Down(VK_LEFT) || input::Down(VK_DOWN) || input::Pressed(VK_LEFT) || input::Pressed(VK_DOWN) ? 1 : 0;
+                const unsigned long long now = GetTickCount64();
+                if (right != left && (fresh || (item.keyRepeatAt && now >= item.keyRepeatAt))) {
+                    item.value = std::clamp(item.value + (right ? item.step : -item.step), 0.0f, 1.0f);
+                    item.keyRepeatAt = now + (fresh ? 400 : 50);
+                } else if (right == left) {
+                    item.keyRepeatAt = 0;
+                }
+            }
             if (gSimulatedSlider >= 0) {
                 item.dragging = true;
                 item.value = gSimulatedSlider;
-            } else if (item.dragging) {
-                item.value = eng::Call(main, "GetValue").ReturnAs<float>(item.value);
-            } else if (item.value != item.shownValue) {
+            } else if (!item.dragging && item.value != item.shownValue) {
                 eng::Call(main, "SetValue", item.value);
             }
             item.shownValue = item.value;
             break;
+        }
         case Kind::Dropdown:
-            item.hovered = eng::Call(main, "IsHovered").ReturnBool();
+            item.hovered = item.enabled && eng::Call(main, "IsHovered").ReturnBool();
             if (item.selected != item.shownSelected) {
                 eng::Call(main, "SetSelectedIndex", static_cast<int32_t>(item.selected));
                 item.shownSelected = item.selected;
-            } else {
+            } else if (item.enabled) {
                 const int32_t index = eng::Call(main, "GetSelectedIndex").ReturnAs<int32_t>(item.selected);
                 if (index >= 0 && index != item.selected) {
                     item.selected = item.shownSelected = index;
@@ -781,6 +1094,7 @@ void Sync(Widget& item) {
                 w::SetTextColor(eng::Get(item.label), item.color);
                 item.colorDirty = false;
             }
+            if (!item.enabled) break;
             const bool now = eng::Call(main, "IsChecked").ReturnBool();
             if (now != item.shownChecked) {             // the player clicked it
                 item.checked = item.shownChecked = now;
@@ -795,6 +1109,16 @@ void Sync(Widget& item) {
             if (item.text != item.shownText) {
                 ShowImage(main, item.text);
                 item.shownText = item.text;
+            }
+            // SetHeightOf: what the dropdown asks for, known once it was laid out (0 before)
+            if (Obj like = item.heightOf ? eng::Get(item.heightOf->main) : nullptr) {
+                const auto height = static_cast<float>(eng::Call(like, "GetDesiredSize").ReturnAs<w::Vec2>({0, 0}).y);
+                if (height > 1 && item.height > 0 && std::abs(height - item.height) > 0.25f) {
+                    item.width *= height / item.height;
+                    item.height = height;
+                    eng::Call(eng::Get(item.outer), "SetWidthOverride", item.width);
+                    eng::Call(eng::Get(item.outer), "SetHeightOverride", item.height);
+                }
             }
             break;
         case Kind::TextArea: {
@@ -813,6 +1137,18 @@ void Sync(Widget& item) {
             break;
         }
         case Kind::TextInput: {
+            if (!item.enabled) {
+                item.focused = false;
+                item.focusRequested = false;
+                break;
+            }
+            item.focused = eng::Call(main, "HasKeyboardFocus").ReturnBool();
+            if (!item.focused && item.deferredValuePending) {
+                // Focus just lost (or never had it): a .value set while it was focused can be applied now.
+                item.pendingValue = item.deferredValue;
+                item.valuePending = true;
+                item.deferredValuePending = false;
+            }
             if (item.valuePending) {
                 w::SetText(main, item.pendingValue);
                 item.typed = item.pendingValue;
@@ -822,7 +1158,6 @@ void Sync(Widget& item) {
                 eng::Call(main, "SetIsReadOnly", static_cast<uint8_t>(item.readOnly));
                 item.readOnlyPending = false;
             }
-            item.focused = eng::Call(main, "HasKeyboardFocus").ReturnBool();
             if (item.focused) {
                 item.typed = w::ReadText(main);         // live, for filtering as you type
                 item.pendingValue = item.typed;         // and what a rebuild puts back
@@ -880,6 +1215,7 @@ void AddRow(Window* win, int view) {
     win->rowView.push_back(view);
     win->rowRetired.push_back(false);
     win->rowCard.push_back(win->openCard);
+    win->rowFold.push_back(win->openFold);
     win->addRow = static_cast<int>(win->rowView.size()) - 1;
     win->layoutDirty = true;
 }
@@ -889,7 +1225,7 @@ void NewRow(Window* win) { AddRow(win, win->rowView[static_cast<size_t>(win->add
 
 int StartView(Window* win) {
     win->addingToSidebar = false;
-    win->openCard = -1;
+    win->openCard = win->openFold = -1;
     AddRow(win, win->views++);
     return win->views - 1;
 }
@@ -914,7 +1250,7 @@ void ClearView(Window* win, int view) {
     for (auto& item : win->items)
         if (!item->inSidebar && win->rowView[static_cast<size_t>(item->row)] == view) item->retired = true;
     win->addingToSidebar = false;
-    win->openCard = -1;
+    win->openCard = win->openFold = -1;
     AddRow(win, view);
 }
 
@@ -926,7 +1262,7 @@ bool RowEmpty(const Window* win, int row) {
 
 void StartHeader(Window* win) {
     win->addingToSidebar = false;
-    win->openCard = -1;
+    win->openCard = win->openFold = -1;
     AddRow(win, -1);
 }
 
@@ -941,6 +1277,8 @@ int StartCard(Window* win, bool clickable) {
     win->cardColor.push_back({0, 0, 0, -1});
     win->cardPadX.push_back(-1);
     win->cardPadY.push_back(-1);
+    win->cardPicture.emplace_back();
+    win->cardFrame.emplace_back();
     const int view = win->rowView[static_cast<size_t>(win->addRow)];
     if (RowEmpty(win, win->addRow) && win->rowCard[static_cast<size_t>(win->addRow)] < 0)
         win->rowCard[static_cast<size_t>(win->addRow)] = win->openCard;    // the empty row just started becomes the card's
@@ -962,6 +1300,36 @@ void SetCardStyle(Window* win, int card, Color color, float padX, float padY) {
     win->layoutDirty = true;
 }
 
+void SetCardFrame(Window* win, int card, float left, float width, Color color) {
+    if (card < 0 || static_cast<size_t>(card) >= win->cardFrame.size()) return;
+    win->cardFrame[static_cast<size_t>(card)] = {true, std::max(left, 0.0f), std::max(width, 0.0f), color};
+    win->layoutDirty = true;
+}
+
+void SetCardPicture(Window* win, int card, const std::string& path, float width, float height) {
+    if (card < 0 || static_cast<size_t>(card) >= win->cardPicture.size()) return;
+    Window::Picture& picture = win->cardPicture[static_cast<size_t>(card)];
+    if (picture.path == path && picture.width == width && picture.height == height) return;
+    picture.path = path;
+    picture.width = width;
+    picture.height = height;
+    win->layoutDirty = true;
+}
+
+void SetCardSlideshow(Window* win, int card, const std::vector<std::string>& paths, float seconds) {
+    if (card < 0 || static_cast<size_t>(card) >= win->cardPicture.size()) return;
+    Window::Picture& picture = win->cardPicture[static_cast<size_t>(card)];
+    picture.slideSeconds = std::max(seconds, 0.05f);
+    if (picture.slides == paths) return;
+    picture.slides = paths;
+    // Only a picture that takes the mouse knows that it is over it.
+    if (Obj image = eng::Get(picture.image)) {
+        w::SetVisibility(image, paths.empty() ? w::kHitTestInvisible : w::kVisible);
+        if (picture.slide >= 0) ShowImage(image, picture.path);
+    }
+    picture.slide = -1;
+}
+
 bool CardClicked(Window* win, int card) {
     if (card < 0 || static_cast<size_t>(card) >= win->cardClickPending.size() || !win->cardClickPending[static_cast<size_t>(card)]) return false;
     win->cardClickPending[static_cast<size_t>(card)] = false;
@@ -974,6 +1342,35 @@ void EndCard(Window* win) {
     AddRow(win, win->rowView[static_cast<size_t>(win->addRow)]);
 }
 
+int StartFold(Window* win, bool open) {
+    win->addingToSidebar = false;
+    win->openCard = -1;
+    win->openFold = static_cast<int>(win->foldOpen.size());
+    win->foldOpen.push_back(open);
+    const size_t row = static_cast<size_t>(win->addRow);
+    if (RowEmpty(win, win->addRow) && win->rowCard[row] < 0) win->rowFold[row] = win->openFold;     // the empty row just started
+    else AddRow(win, win->rowView[row]);
+    return win->openFold;
+}
+
+void EndFold(Window* win) {
+    if (win->openFold < 0) return;
+    win->openCard = win->openFold = -1;
+    const size_t row = static_cast<size_t>(win->addRow);
+    if (RowEmpty(win, win->addRow) && win->rowCard[row] < 0) win->rowFold[row] = -1;                // NewRow after the last one
+    else AddRow(win, win->rowView[row]);
+}
+
+void SetFoldOpen(Window* win, int fold, bool open) {
+    if (fold >= 0 && static_cast<size_t>(fold) < win->foldOpen.size()) win->foldOpen[static_cast<size_t>(fold)] = open;
+}
+
+bool Folded(const Window& win, const Widget& item) {
+    if (item.inSidebar || item.placed || item.row < 0) return false;
+    const int fold = win.rowFold[static_cast<size_t>(item.row)];
+    return fold >= 0 && !win.foldOpen[static_cast<size_t>(fold)];
+}
+
 void StartSidebar(Window* win, float width) {
     win->sidebarWidth = width;
     win->addingToSidebar = true;
@@ -982,14 +1379,32 @@ void StartSidebar(Window* win, float width) {
 
 void StartMain(Window* win) { win->addingToSidebar = false; }
 
+namespace {
+// Which of its plugin's windows it is, and so where its position is saved.
+void NameStorage(Window* win, const std::string& pluginId) {
+    win->storageOwner = pluginId;
+    win->ordinal = 0;
+    for (auto& other : gWindows) {
+        if (other.get() == win) break;
+        if (other->owner == win->owner) ++win->ordinal;
+    }
+}
+}  // namespace
+
+void SetHandle(Window* win, bool handle, const std::string& pluginId) {
+    if (win->handle == handle) return;
+    win->handle = handle;
+    win->collapsed = false;
+    win->layoutDirty = true;
+    if (!handle) return;
+    NameStorage(win, pluginId);
+    win->moveX = static_cast<float>(std::atof(storage::Get(pluginId, PositionKey(*win, "movex"), "0").c_str()));
+    win->moveY = static_cast<float>(std::atof(storage::Get(pluginId, PositionKey(*win, "movey"), "0").c_str()));
+}
+
 void SetMovable(Window* win, bool movable, const std::string& pluginId) {
     if (movable && !win->movable) {
-        win->storageOwner = pluginId;
-        win->ordinal = 0;
-        for (auto& other : gWindows) {
-            if (other.get() == win) break;
-            if (other->owner == win->owner) ++win->ordinal;
-        }
+        NameStorage(win, pluginId);
         if (!win->defaultKept) {        // (made movable again: offset is the player's place by now, not the plugin's)
             win->defaultOffsetX = win->offsetX;
             win->defaultOffsetY = win->offsetY;
@@ -1006,7 +1421,13 @@ void SetMovable(Window* win, bool movable, const std::string& pluginId) {
 }
 
 void ResetPositions(const std::string& pluginId) {
+    recstatus::ResetPlace(pluginId);
     for (auto& win : gWindows) {
+        if (HasHandle(*win) && win->storageOwner == pluginId) {
+            win->moveX = win->moveY = 0;            // (PutInPlace shows it on the next frame)
+            storage::Erase(pluginId, PositionKey(*win, "movex"));
+            storage::Erase(pluginId, PositionKey(*win, "movey"));
+        }
         if (!win->movable || win->storageOwner != pluginId) continue;
         win->offsetX = win->defaultOffsetX;
         win->offsetY = win->defaultOffsetY;
@@ -1020,7 +1441,7 @@ void ResetPositions(const std::string& pluginId) {
 // panels ignores `movable`, so it has no position to reset.
 bool HasMovable(const std::string& pluginId) {
     for (auto& win : gWindows)
-        if (win->movable && win->storageOwner == pluginId && win->dock == Dock::Screen && !(win->screenWidth > 0 && win->screenHeight > 0))
+        if ((win->movable || win->handle) && win->storageOwner == pluginId && win->dock == Dock::Screen && !SizedToScreen(*win))
             return true;
     return false;
 }
@@ -1085,6 +1506,28 @@ void ClearOptions(Widget* dropdown) {
     dropdown->window->layoutDirty = true;       // the window is built again, the dropdown with the options it has
 }
 
+namespace {
+// The slideshows of cards' pictures: the one under the mouse plays from its start, the others show their picture. Each slide's
+// file is loaded as it comes up, and again only if the game has let go of it since.
+void PlaySlides(Window& win) {
+    const double now = game::Seconds();
+    for (Window::Picture& picture : win.cardPicture) {
+        if (picture.slides.empty()) continue;
+        Obj image = eng::Get(picture.image);
+        if (!image) continue;
+        int slide = -1;
+        if (eng::Call(image, "IsHovered").ReturnBool()) {
+            if (picture.slide < 0) picture.slideSince = now;
+            const double passed = (now - picture.slideSince) / picture.slideSeconds;
+            slide = static_cast<int>(std::fmod(passed, static_cast<double>(picture.slides.size())));
+        }
+        if (slide == picture.slide) continue;
+        ShowImage(image, slide < 0 ? picture.path : picture.slides[static_cast<size_t>(slide)]);
+        picture.slide = slide;
+    }
+}
+}  // namespace
+
 namespace windows {
 
 const std::vector<std::unique_ptr<Window>>& All() { return gWindows; }
@@ -1105,7 +1548,7 @@ void Frame() {
         if (win.visible && (!built || win.layoutDirty)) {
             if (built) {
                 eng::Call(eng::Get(win.host), "RemoveFromParent");
-                Forget(win);
+                Forget(win, input::Down(input::PrimaryButton()));
             }
             if (game::PlayerController()) Build(win);
         }
@@ -1114,24 +1557,34 @@ void Frame() {
         if (!border || !win.visible)
             for (auto& item : win.items) item->hovered = item->focused = item->dragging = item->wasPressed = false;
         if (!border) continue;
+        if (!win.visible && win.collapsed) {        // closed while shrunk: it opens whole
+            win.collapsed = false;
+            ApplyCollapsed(win);
+        }
         if (win.visible != win.shownVisible) {
             w::SetVisibility(border, win.visible ? w::kSelfHitTestInvisible : w::kCollapsed);
             win.shownVisible = win.visible;
         }
+        SyncHandle(win);
         Drag(win);
         if (win.rectPending)
             if (Obj slot = eng::Get(win.slot)) {
                 eng::Call(slot, "SetPosition", w::Vec2{win.offsetX + win.hudX, win.offsetY + win.hudY});
-                eng::Call(slot, "SetSize", w::Vec2{win.rectWidth, win.rectHeight});
-                win.rectPending = false;
+                eng::Call(slot, "SetSize", SlotSize(win));
+                win.rectPending = win.placed = false;
             }
+        PutInPlace(win);
         ApplyHud(win);
+        // Shrunk to its handle: nothing in it is under the mouse, has the keyboard or is being dragged.
+        const bool open = win.visible && !win.collapsed;
+        if (win.collapsed)
+            for (auto& item : win.items) item->hovered = item->focused = item->dragging = item->wasPressed = false;
         if (win.shownView != win.appliedView) {
             for (size_t v = 0; v < win.viewBoxes.size(); ++v)
                 w::SetVisibility(eng::Get(win.viewBoxes[v]), static_cast<int>(v) == win.shownView ? w::kSelfHitTestInvisible : w::kCollapsed);
             win.appliedView = win.shownView;
         }
-        if (win.visible)
+        if (open)
             for (auto& item : win.items) {
                 if (item->retired) continue;
                 // Widgets of hidden views are not synced; their text inputs cannot have focus.
@@ -1140,13 +1593,19 @@ void Frame() {
                     item->focused = false;
                     continue;
                 }
+                // Nor are those of a closed fold: a slider would still answer the mouse where it last was.
+                if (Folded(win, *item)) {
+                    item->hovered = item->focused = item->dragging = item->wasPressed = false;
+                    continue;
+                }
                 Sync(*item);
                 gTyping = gTyping || item->focused;
                 // A requested focus is given through the input mode too, which also keeps keys from the game.
                 if (item->kind == Kind::TextInput && (item->focused || item->focusRequested) && !typingWidget)
                     typingWidget = eng::Get(item->main);
             }
-        if (win.visible) {
+        if (open) PlaySlides(win);
+        if (open) {
             // Clickable cards: pressed and let go on the card, never on one of its buttons (they take their own
             // clicks); the card lightens under the cursor
             // (a press is taken by whatever is under it, the window's click catcher included, which then holds the
@@ -1182,20 +1641,31 @@ void Frame() {
                 }
             }
         }
-        if (win.visible && win.rowShown.size() == win.rowView.size()) {
+        if (open && win.rowShown.size() == win.rowView.size()) {
             // A row whose widgets are all hidden takes no room, its gap above included (a collapsed box's slot
             // padding isn't counted); a row with nothing in it at all is left as it is.
             std::vector<int8_t> any(win.rowView.size(), -1);
             for (const auto& item : win.items)
                 if (!item->retired && !item->inSidebar && !item->placed && item->row >= 0 && static_cast<size_t>(item->row) < any.size())
                     any[static_cast<size_t>(item->row)] = item->visible || any[static_cast<size_t>(item->row)] == 1 ? 1 : 0;
+            std::vector<int8_t> cards(win.cardOuters.size(), -1);       // -1: no rows of its own any more, left as it is
             for (size_t r = 0; r < any.size(); ++r) {
-                const int8_t shown = any[r] == 0 ? 0 : 1;
+                const int fold = win.rowFold[r];
+                const bool folded = fold >= 0 && !win.foldOpen[static_cast<size_t>(fold)];
+                if (const int card = win.rowCard[r]; card >= 0 && !win.rowRetired[r] && static_cast<size_t>(card) < cards.size())
+                    cards[static_cast<size_t>(card)] = !folded || cards[static_cast<size_t>(card)] == 1 ? 1 : 0;
+                const int8_t shown = any[r] == 0 || folded ? 0 : 1;
                 if (shown == win.rowShown[r]) continue;
                 // a row is built visible: only one that was collapsed here is set back
                 if (Obj row = eng::Get(win.rowBoxes[r]); row && (shown == 0 || win.rowShown[r] == 0))
                     w::SetVisibility(row, shown ? w::kSelfHitTestInvisible : w::kCollapsed);
                 win.rowShown[r] = shown;
+            }
+            for (size_t c = 0; c < cards.size(); ++c) {
+                if (cards[c] < 0 || cards[c] == win.cardShown[c]) continue;
+                if (Obj card = eng::Get(win.cardOuters[c]); card && (cards[c] == 0 || win.cardShown[c] == 0))
+                    w::SetVisibility(card, cards[c] ? w::kVisible : w::kCollapsed);
+                win.cardShown[c] = cards[c];
             }
         }
     }
@@ -1250,8 +1720,10 @@ bool SimulateClick(const std::string& label) {
     }
     for (auto& win : gWindows)
         for (auto& item : win->items)
-            if (!item->retired && (item->kind == Kind::Button || item->kind == Kind::IconButton || item->kind == Kind::CheckBox) &&
+            if (!item->retired &&
+                (item->kind == Kind::Button || item->kind == Kind::IconButton || item->kind == Kind::CheckBox) &&
                 (item->text == wanted || wanted == "icon") && --nth == 0) {
+                if (!item->enabled) return false;
                 if (item->kind != Kind::CheckBox) return item->clickPending = true;
                 item->checked = !item->checked;             // shown on the next refresh, as a click on it would
                 return item->changedPending = true;
@@ -1259,7 +1731,7 @@ bool SimulateClick(const std::string& label) {
     // "card" (or "card#2"...): the nth clickable card of a view on screen, in the order they were made
     if (wanted == "card")
         for (auto& win : gWindows) {
-            if (!win->shownVisible) continue;
+            if (!win->shownVisible || win->collapsed) continue;
             for (size_t c = 0; c < win->cardBoxes.size(); ++c) {
                 if (!win->cardClickable[c]) continue;
                 bool shownView = false;
@@ -1272,18 +1744,27 @@ bool SimulateClick(const std::string& label) {
 }
 
 bool SimulateClickAt(double x, double y, std::string* what) {
+    for (auto& win : gWindows) {            // a menu's chevron, which nothing covers
+        const ux::Rect r = win->shownVisible ? ux::Bounds(eng::Get(win->chevron)) : ux::Rect{};
+        if (!r.Has(x, y)) continue;
+        win->collapsed = !win->collapsed;
+        ApplyCollapsed(*win);
+        if (what) *what = win->collapsed ? "the menu's chevron (shrunk)" : "the menu's chevron (whole)";
+        return true;
+    }
     // the smallest button there (one inside another's area is on top of it), in a window on screen
     Widget* best = nullptr;
     double bestArea = 1e18;
     for (auto& win : gWindows) {
-        if (!win->shownVisible) continue;
+        if (!win->shownVisible || win->collapsed) continue;
         for (auto& item : win->items) {
-            if (item->retired || !(item->kind == Kind::Button || item->kind == Kind::IconButton || item->kind == Kind::CheckBox)) continue;
+            if (item->retired || !item->enabled ||
+                !(item->kind == Kind::Button || item->kind == Kind::IconButton || item->kind == Kind::CheckBox)) continue;
             if (!item->inSidebar && item->row >= 0) {
                 const int view = win->rowView[static_cast<size_t>(item->row)];
                 if (view >= 0 && view != win->shownView) continue;     // a view not on screen
             }
-            if (!item->visible) continue;
+            if (!item->visible || Folded(*win, *item)) continue;
             const ux::Rect r = ux::Bounds(eng::Get(item->main));
             if (!r.ok || x < r.x || y < r.y || x > r.x + r.w || y > r.y + r.h || r.w * r.h >= bestArea) continue;
             best = item.get();
@@ -1293,7 +1774,7 @@ bool SimulateClickAt(double x, double y, std::string* what) {
     if (!best) {
         // no button there: a clickable card of a view on screen
         for (auto& win : gWindows) {
-            if (!win->shownVisible) continue;
+            if (!win->shownVisible || win->collapsed) continue;
             for (size_t c = 0; c < win->cardBoxes.size(); ++c) {
                 if (!win->cardClickable[c]) continue;
                 bool shownView = false;
@@ -1321,7 +1802,7 @@ bool SimulateSelect(const std::string& firstOption, int index) {
         for (auto& win : gWindows)
             if (pass == 1 || win->shownVisible)
                 for (auto& item : win->items)
-                    if (!item->retired && item->kind == Kind::Dropdown && !item->options.empty() && item->options[0] == firstOption &&
+                    if (!item->retired && item->enabled && item->kind == Kind::Dropdown && !item->options.empty() && item->options[0] == firstOption &&
                         index >= 0 && index < static_cast<int>(item->options.size())) {
                         item->selected = index;
                         item->changedPending = true;
@@ -1343,7 +1824,7 @@ bool SimulateSubmit(const std::string& command) {
         for (auto& win : gWindows)
             if (pass == 1 || win->shownVisible)
                 for (auto& item : win->items)
-                    if (!item->retired && item->kind == Kind::TextInput && (pass == 1 || item->visible) && item->text.find(hint) != std::string::npos) {
+                    if (!item->retired && item->enabled && item->kind == Kind::TextInput && (pass == 1 || item->visible) && item->text.find(hint) != std::string::npos) {
                         item->submitted = text;
                         return item->submitPending = true;
                     }
@@ -1361,7 +1842,7 @@ bool SimulateType(const std::string& command) {
         for (auto& win : gWindows)
             if (pass == 1 || win->shownVisible)
                 for (auto& item : win->items)
-                    if (!item->retired && item->kind == Kind::TextInput && (pass == 1 || item->visible) && item->text.find(hint) != std::string::npos) {
+                    if (!item->retired && item->enabled && item->kind == Kind::TextInput && (pass == 1 || item->visible) && item->text.find(hint) != std::string::npos) {
                         item->pendingValue = text;
                         return item->valuePending = true;
                     }
@@ -1373,7 +1854,7 @@ std::string Status() {
     for (auto& win : gWindows) {
         s += std::string(s.empty() ? "" : " ") + "window=" + (eng::Get(win->host) ? (win->shownVisible ? "shown" : "hidden") : "absent");
         for (auto& item : win->items)
-            if (!item->retired && item->kind == Kind::Text && item->visible && item->shownVisible) {     // on screen only
+            if (!item->retired && item->kind == Kind::Text && item->visible && item->shownVisible && !Folded(*win, *item)) {     // on screen only
                 // A text in a view that isn't shown isn't on screen either (texts placed with AddTextAt and the
                 // sidebar's show with every view).
                 if (!item->placed && !item->inSidebar && item->row >= 0) {

@@ -19,7 +19,7 @@ struct Vec2 {
 };
 
 // ESlateVisibility
-constexpr uint8_t kCollapsed = 1, kHitTestInvisible = 3, kSelfHitTestInvisible = 4;
+constexpr uint8_t kVisible = 0, kCollapsed = 1, kHitTestInvisible = 3, kSelfHitTestInvisible = 4;
 // EHorizontalAlignment / EVerticalAlignment
 constexpr uint8_t kAlignFill = 0, kAlignLeft = 1, kAlignCenter = 2, kAlignEnd = 3;
 
@@ -51,7 +51,6 @@ Obj GameFont(const std::string& path);   // a font asset of the game's (/Game/..
 // A font asset ("/Game/UI/Fonts/CocogoosePro.CocogoosePro") and typeface ("Regular") on a text widget's Font.
 void SetFontFace(Obj widget, const std::string& font, const std::string& typeface, std::vector<const char*> fontPath = {"Font"});
 void CopyFont(Obj from, Obj to, float sizeScale = 1.0f);            // font and colour of another text block
-void SetFontObject(Obj textBlock, Obj font);                        // the font face (a UFont); size and colour stay
 void WriteSlateColor(Obj widget, std::vector<const char*> path, Color c);   // an FSlateColor member
 void Unfocusable(Obj widget);           // so Space never presses the last clicked control
 void Transparent(Obj button);           // a Button that draws nothing but its content
@@ -62,6 +61,8 @@ Obj Block(Obj outer, float width, float height, Color c);          // a solid re
 void RoundCorners(Obj border, double radius);
 void RoundButton(Obj button, double radius);
 void NoButtonPadding(Obj button);                                     // its style's padding round its contents: none
+void IndentDropdownRows(Obj combo, float extraLeft);                  // its open list's rows, further right
+void MoveDropdownArrow(Obj combo, float left);
 
 // A new, empty on-screen widget of its own (a UserWidget owned by the player controller) whose root is a
 // CanvasPanel. Fill it, then AddToViewport with a z-order: higher is drawn in front. False if it could not be made.

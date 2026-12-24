@@ -75,8 +75,7 @@ ux::Node& Bubble(Layer& l, const std::string& key, int z, const Rect& r, double 
 // One of the host's own pictures (ux::Picture), tinted; or any texture.
 ux::Node& Pic(Layer& l, const std::string& key, int z, const Rect& r, const char* picture, const Color& tint, double radius = 0);
 // An Image of a material (the game's own, kept loaded: ux::LoadMaterial), rounded, at an alpha.
-ux::Node& Material(Layer& l, const std::string& key, int z, const Rect& r, const wchar_t* path, double radius, double alpha);
-ux::Node& MaterialOf(Layer& l, const std::string& key, int z, const Rect& r, Obj material, double radius, double alpha);   // (one in hand)
+ux::Node& MaterialOf(Layer& l, const std::string& key, int z, const Rect& r, Obj material, double radius, double alpha);
 ux::Node& Texture(Layer& l, const std::string& key, int z, const Rect& r, Obj texture, const Color& tint, double radius = 0);
 // A picture drawn 9-sliced over `r`: its outer `margin` (a fraction of it, each side) keeps its size, `units` across
 // for the whole picture; the middle stretches. For glows round boxes of any size.

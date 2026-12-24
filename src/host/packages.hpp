@@ -42,12 +42,11 @@ void SetTheme(int theme);
 
 // --- cosmetics ---------------------------------------------------------------------------------------------------------
 struct Item {
-    std::string id, name, category, author, version, pack, credits, license, added, plugin;
+    std::string id, name, category, author, version, pack, added, plugin;
     std::wstring preview;               // its picture file, or ""
     std::wstring model;                 // its model text file, or ""
 };
 const std::vector<Item>& Items();       // every cosmetic known: plugins' (in the order they came)
-const Item* Find(const std::string& category, const std::string& id);
 std::wstring Root();
 
 // What a plugin added through the Cosmetics API, noted as one of its plugin's pack (api.cpp). Paths are full paths in
@@ -69,6 +68,5 @@ int AddLoadout();                       // a copy of the active one, made active
 int MaxLoadouts();
 
 void Frame();                           // every frame, before cosmetics::Frame
-std::string Status();
 
 }  // namespace packages

@@ -78,7 +78,11 @@ struct Api {
     const char* (*personaName)(void*, uint64_t) = nullptr;
     bool (*requestUserInfo)(void*, uint64_t, bool) = nullptr;
     uint64_t (*steamId)(void*) = nullptr;
-    bool queries = false, names = false;
+    int (*largeAvatar)(void*, uint64_t) = nullptr;
+    int (*mediumAvatar)(void*, uint64_t) = nullptr;
+    bool (*imageSize)(void*, int, uint32_t*, uint32_t*) = nullptr;
+    bool (*imageRgba)(void*, int, uint8_t*, int) = nullptr;
+    bool queries = false, names = false, avatars = false;
 };
 
 Api& TheApi() {
@@ -142,6 +146,11 @@ Api& TheApi() {
     api.personaName = reinterpret_cast<decltype(api.personaName)>(get("SteamAPI_ISteamFriends_GetFriendPersonaName"));
     api.requestUserInfo = reinterpret_cast<decltype(api.requestUserInfo)>(get("SteamAPI_ISteamFriends_RequestUserInformation"));
     api.steamId = reinterpret_cast<decltype(api.steamId)>(get("SteamAPI_ISteamUser_GetSteamID"));
+    api.largeAvatar = reinterpret_cast<decltype(api.largeAvatar)>(get("SteamAPI_ISteamFriends_GetLargeFriendAvatar"));
+    api.mediumAvatar = reinterpret_cast<decltype(api.mediumAvatar)>(get("SteamAPI_ISteamFriends_GetMediumFriendAvatar"));
+    api.imageSize = reinterpret_cast<decltype(api.imageSize)>(get("SteamAPI_ISteamUtils_GetImageSize"));
+    api.imageRgba = reinterpret_cast<decltype(api.imageRgba)>(get("SteamAPI_ISteamUtils_GetImageRGBA"));
+    api.avatars = api.friends && api.utils && api.largeAvatar && api.mediumAvatar && api.imageSize && api.imageRgba;
     api.queries = api.ok && api.createUserQuery && api.createDetailsQuery && api.addRequiredTag && api.addExcludedTag &&
                   api.setMatchAnyTag && api.setTrendDays && api.setPlaytimeStats && api.setReturnMetadata && api.queryMetadata &&
                   api.queryStatistic;
@@ -190,7 +199,6 @@ void Await(uint64_t call, int callback, int size, std::function<void(const uint8
     Start(call, callback, size, std::move(done));
 }
 void* FriendsInterface() { return TheApi().friends; }
-int Pending() { return static_cast<int>(gRequests.size()); }
 
 void Frame() {
     if (gRequests.empty()) return;
@@ -384,6 +392,22 @@ bool RequestPersona(uint64_t steamId) {
 uint64_t OwnSteamId() {
     Api& api = TheApi();
     return api.names ? api.steamId(api.user) : 0;
+}
+
+bool Avatar(uint64_t steamId, uint32_t& width, uint32_t& height, std::vector<uint8_t>& rgba) {
+    Api& api = TheApi();
+    if (!api.avatars || !steamId) return false;
+    // An image handle, 0 for none, or -1 while the large one is on its way (ISteamFriends::GetLargeFriendAvatar).
+    int image = api.largeAvatar(api.friends, steamId);
+    if (image == 0) image = api.mediumAvatar(api.friends, steamId);
+    uint32_t w = 0, h = 0;
+    if (image <= 0 || !api.imageSize(api.utils, image, &w, &h) || !w || !h || w > 1024 || h > 1024) return false;
+    std::vector<uint8_t> pixels(static_cast<size_t>(w) * h * 4);
+    if (!api.imageRgba(api.utils, image, pixels.data(), static_cast<int>(pixels.size()))) return false;
+    width = w;
+    height = h;
+    rgba = std::move(pixels);
+    return true;
 }
 
 // --- web API tickets ------------------------------------------------------------------------------------------------

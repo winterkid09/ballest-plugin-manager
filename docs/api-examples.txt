@@ -7,6 +7,511 @@ Format:
                                               UI::Window.visible for a property)
   description (markdown), then a line "--", then the example (AngelScript) up to the next @@ or ==
 
+@@ Recording
+Native recording of the game window and game-only sound, with PB detection owned by the host. Requires
+and Windows build 20348+. No desktop capture, external recorder, or console commands. Only one plugin can record at
+a time. The recorder is removed automatically if its plugin stops, even on a script error.
+
+== Recording::Enable
+Enable capture for future attempts, or change the settings of a recorder that is already on. `width` and `height`
+must be even (256-7680 by 144-4320), `fps` is 1-600, `megabits` is 1-150 (1-2000 for PyroWave) and `audioKbps` is one of 32, 64, 96, 128,
+160, 192, 256 or 320.
+`audioCodec` and `reencodeAudioCodec` say what makes the sound of the recording and of the re-encode: `"auto"` (the
+default: `mp3`), `"mp3"` ([FLAME](https://github.com/marcoarment/flame), made for low bit
+rates), `"opus"` or `"aac"` (Windows' encoder, which only makes 96 to 192 kb/s: the nearest is used). `fps` and `megabits` are ceilings: the video is constant frame rate, so a slow game repeats
+frames rather than changing the rate. It initializes asynchronously; check
+`State` and `Error`. A run already underway is not partially recorded, and calling `Enable` again while recording
+never changes an attempt under way: the new settings apply from the next attempt.
+`directory` is resolved by `ResolveFolder` (environment variables are expanded, an empty or relative path is
+placed in `DefaultFolder`); the recording is always written to Matroska (`.mkv`).
+Each recording goes into a folder in it named after its map, and its re-encodes beside it.
+`spillMinutes` (1-1440, default 2) controls how long an attempt stays in memory before spilling to disk. Spilling
+can instead be limited by `bufferMiB` (a positive number of MiB, 0 retains the duration-based behavior); this applies to raw
+and compressed capture. The limit concerns queued recording bytes, not total process memory.
+Spilling also starts at 80% system memory use, or when free memory runs short (under 2 GB or 85% use), and then the video
+already held is written out at full speed; otherwise it is limited to twice the video bitrate until a run is saved.
+Low memory never discards an attempt by itself: one is only stopped when memory is critically short (under 512 MB
+free) and the recording still holds 256 MB or more that the disk has not yet taken. Windows may independently page
+memory to disk.
+`reencodeMemory` (default false) requires `reencode` and prefers keeping the recording in RAM for re-encoding
+instead of spilling it to disk. Low physical memory during capture still falls back to spilling (like any other
+attempt, at whatever rate the video needs to catch up): the attempt itself is only stopped if the disk then cannot
+keep up either. When that fallback happens, the source is saved and re-encoded from the file, as if `reencodeMemory`
+were off for that attempt; with `deleteOriginal` true this means the source is written to disk after all for that
+one attempt, where memory alone would otherwise have let none be written. With no fallback needed, and
+`deleteOriginal` true, no source file is written unless the re-encode fails (for any reason, including memory): the
+source then goes from RAM to disk instead of being lost, as `SaveSource` does it on request. With `deleteOriginal` false, the source is saved
+normally after the attempt and the re-encoder reads the memory copy. Windows may still page memory to disk.
+Memory-only re-encoding always runs, including for MP4 input under the cap.
+Fit attempts are kept in memory too: only the selected output is written. The encoder estimates available memory and
+waits when needed; every fit attempt and its result is written to the debug log.
+`save` chooses which runs are kept: `wr` (a world record), `top10` (a top 10 place), `author`, `gold`, `silver` or
+`bronze` (a personal best faster than that medal time) or `pb` (default, any personal best). Runs that don't
+qualify are discarded. A world record or top 10 place needs the official leaderboard, which is fetched when the
+attempt starts, and again every 2 seconds of the run while that fails. If it still can't be read when a personal best is
+finished, the run is kept when it beats the author time, or whatever its time on a map without one.
+With `reencode`, a saved run is re-encoded to an `.mp4` (also when the original is `.mkv`) of at most `maxFileMb`
+megabytes (1 MB is 1,048,576 bytes, as Windows shows sizes; 0 means no size limit, only the format changes). The
+limit is a ceiling, never a target. An
+`.mp4` that is already under 98% of the limit is kept as it is, and any other original under the limit is converted
+once to the smallest visually transparent file (rates and the software-AV1 CRF measured with VMAF against real
+recordings; see `tools/tests/reencode_lab.cpp`) — the limit is a ceiling the conversion never grows toward. An original over the limit has its video bitrate computed from 98% of
+the limit minus the audio and 2% for the container, the result is measured, and the setting is corrected (up to five
+tries). A try that fits and is made at the best quality (VMAF 95, or the original's own) is final, however small the
+file; a fit below 95% of the limit and below that quality is followed by a higher quality try, until the file is between
+95% and 98% of the limit or the best quality is reached. The largest file under the limit is kept.
+`deleteOriginal` removes the full size file once the re-encode is under the limit (`KeepSources` can keep some); otherwise the original is kept
+and the copy is named `... (re-encoded).mp4`.
+A recording too long to hold at the best quality within the limit is not squeezed into one file. The re-encoder
+aims at a VMAF of 95 at most (`PlanReencode` shows what it will do): when the footage would not fit the limit at
+VMAF 95 it lowers the quality, down to `minVmaf` (60-95, default 90), before cutting; when it still does not fit at
+`minVmaf` it is cut into the fewest equal parts that each fit, and then the quality is raised as far as those parts
+allow (up to 95). Every part is encoded from the original on its own under the same limit and
+named `... (re-encode_part1).mp4`, `... (re-encode_part2).mp4` and so on. Parts that were finished are kept if a later
+one fails, and the original is only deleted (with `deleteOriginal`) once every part is made.
+`reencodeWidth`, `reencodeHeight`, `reencodeFps` and `reencodeAudioKbps` give the re-encode a picture,
+frame rate and audio bitrate of its own; 0 is the recording's. The size is even, at least 256x144 and never larger
+than the recording's (a different shape is letterboxed; scaling runs on the graphics card), `reencodeFps` is the
+recording's `fps` divided by a whole number and at least 24 (120 offers 120, 60, 40, 30 and 24), and `reencodeAudioKbps`
+is one of the `audioKbps` values. The size predictions (`PlanReencode`) use these settings.
+`reencodeDuringRun` (`"pause"`, the default, or `"throttle"`) says what a background re-encode does while
+a run is on: `pause` waits for the run to end (the re-encode is queued, one at a time, and resumes afterwards) and
+`throttle` carries on during the run at a low priority: a software AV1 re-encode moves onto a few whole cores of its own (a
+quarter of the processor's cores, at the lowest priority) and gets every core back when the run is over; any other encoder runs at about half speed. A software AV1 re-encode also uses at most half of the cores whenever it runs, so the game and the capture keep the rest.
+`codec` is `h264` (default; High profile, CABAC, four reference frames, 8-bit limited range BT.709), `h265` or `av1`
+(10-bit full range BT.709 where the encoder takes it, else 8-bit and/or limited range on the same encoder). Re-encodes
+use the independently selected standard codec; PyroWave can be decoded as a source but is not an output codec.
+`hardware` is required (must be true) for `codec` `h264`, `h265` or `av1`: recording has no software fallback, and
+Enable fails clearly if the codec has no graphics-card encoder available; SVT-AV1 (software) remains available for
+`reencodeCodec`/`reencodeHardware` only. `reencodeCodec`
+and `reencodeHardware` give the re-encode an encoder of its own; an empty `reencodeCodec`
+re-encodes with `codec` and `hardware`. `autoBitrate` (default false) marks `megabits` as an Auto value worked
+out for 10-bit H.265/AV1: an encoder that only records 8-bit uses it divided by 1.25 (rounded up to whole Mbps).
+`codec = "pyrowave"` opts into the [PyroWave](https://github.com/Themaister/pyrowave) capture encoder. It requires `libpyrowave-shared-1.dll` beside
+`version.dll`, the PyroWave C API/ABI version 1.0.0, Vulkan and a supported GPU. The host loads it at runtime,
+so builds and `tools/tests` do not require the library; selecting PyroWave fails clearly if the DLL, API or GPU is
+unavailable, without silently changing encoders. Existing NV12 4:2:0 capture frames are uploaded through the C API's
+CPU-input path for Vulkan encoding; this is not a zero-copy GPU capture path. `megabits` is converted to a per-frame
+maximum bitstream size of `floor(megabits * 1,000,000 / (8 * fps))` bytes. PyroWave forces MKV with a private
+`V_PYROWAVE` video track and MP3, Opus or AAC audio; its frame packets are length-framed inside the Matroska blocks, and ordinary
+players will not decode the video without PyroWave support. Files can be very large. When post-run re-encoding is
+enabled, the host decodes PyroWave frames through the same optional Vulkan C API before writing MP4 in the chosen
+standard codec. PyroWave is never an output codec; if the decoder or GPU is unavailable, the re-encode fails explicitly
+and the original is kept (one held only in memory is written to disk then). PyroWave sources use the same predicted-VMAF planner, size-cap search and splitting as other
+inputs. Predictions are estimates, not measured VMAF; PyroWave results do not update software-AV1 calibration. Captured
+NV12 samples come from full-range GPU video processing without a second range expansion, and the Matroska video track is marked full-range.
+All capture encoders warm readback and codec/driver caches in a disposable recording before reporting ready.
+Warm-up frames are discarded; real attempts start in a fresh stream at timestamp zero. PyroWave also primes its
+actual encoder instance's lazy Vulkan resources before accepting frames.
+Attempts are skipped if their official leaderboard has not loaded at the start. The game image is letterboxed to preserve aspect ratio. Unsupported hardware/settings and an
+encoder unable to sustain the target FPS are errors. Ask the player to enable recording explicitly.
+--
+if (!Recording::Enable(1920, 1080, 60, 20, 192, "%USERPROFILE%\\Videos\\Ballest", 2, "gold", 50, true, false, "h265", true))
+    Log::Warn(Recording::Error());
+
+== Recording::PlanReencode
+What a re-encode of `seconds` of footage would do, computed on the spot without encoding anything, so it can follow a
+slider: the VMAF it aims at (`vmaf`, 60-95), the number of files (`files`) and the size of each in megabytes
+(`megabytesPerFile`, 1 MB is 1,048,576 bytes). The recording is `width` x `height` at `fps` with `audioKbps` audio and
+the re-encode takes the `reencode...` settings of `Enable` (0: the recording's), `codec` (`h264`, `h265` or `av1`) and
+`hardware` (whether the graphics card's encoder does it; software AV1 is the most efficient, then hardware AV1, H.265
+and H.264), the
+`maxFileMb` limit (0: none, always one file at 95) and `minVmaf` (60-95). Returns false, leaving the outputs 0, for
+settings `Enable` would refuse.
+The model: the video bit rate at VMAF 95 is the codec's rate for 1080p120 (AV1 < H.265 < H.264, estimates; a software AV1
+re-encode corrects its own from the files it makes), scaled by the picture's pixels per
+second to the power 0.9 (larger pictures need fewer bits per pixel); lower qualities need
+(odds(Q) / odds(95)) ^ 0.2 of it, odds(Q) = Q / (100 - Q), the steeper the closer to 95. The size adds the audio and
+2% for the container. With the limit L (used to 98%): the files are the fewest that hold the footage at `minVmaf`,
+`ceil(size(minVmaf) / L)`, then the quality is the highest whole VMAF at which that many files still hold it, up to 95.
+It is a prediction, not a measurement: the encode fills the limit when it is the limit that decides, so the quality
+it gets is at least what is shown.
+--
+int vmaf, files;
+double megabytes;
+if (Recording::PlanReencode(1920, 1080, 60, 128, 1280, 720, 30, 96, "h264", false, 20, 90, 600.0, vmaf, files, megabytes))
+    label.text = "VMAF " + vmaf + ", " + files + " file(s) of " + megabytes + " MB";
+
+== Recording::Memory
+Reads total and currently available physical memory in GiB. Returns false if Windows cannot report memory.
+--
+double total, available;
+if (Recording::Memory(total, available))
+    Log::Info("Physical memory available: " + available + " GiB");
+
+== Recording::DefaultFolder
+The recordings folder used when none is given: the player's Videos folder, `Ballest`, as a full path. Empty if it
+can't be found.
+--
+folderInput.text = Recording::DefaultFolder();
+
+== Recording::ResolveFolder
+Turns `directory` into the full path `Enable` would use: environment variables are expanded, `.` and `..` are
+resolved, and an empty or relative path is placed in `DefaultFolder`. Returns an empty string for a path that can't be
+used, so a settings window can warn without wrongly calling a relative path invalid.
+--
+folderInput.text = Recording::ResolveFolder(folderInput.text);
+
+== Recording::GameSize
+Gets the size in pixels of the game window's drawing area. Returns `false` (and sets both to 0) when the game has no
+visible window. Use it to offer resolutions with the game's aspect ratio.
+--
+int gameWidth, gameHeight;
+if (Recording::GameSize(gameWidth, gameHeight))
+    Log::Info("game " + gameWidth + "x" + gameHeight);
+
+== Recording::LoweredSize
+Gets the new size, and returns `true`, once each time the recorder lowered the selected resolution because it could not
+keep up (the capture failed, or too many frames were dropped, and the frame rate ladder was already at its floor; see
+`LoweredFps`). The recorder steps down through 3840x2160, 2560x1440,
+1920x1080, 1600x900, 1280x720 and 960x540 (a size in between goes to the next standard size below it), records at the new size from the
+next attempt and never raises it again by itself; the recording shows as blocked (red) until it works at the new size,
+and at 960x540 it stays blocked and retries every 10 seconds. A plugin calls this every frame, and shows and stores
+the size it returns as its own setting, so it is also what the next `Enable` carries. Returns `false` (and sets both to
+0) when there is nothing to take.
+--
+int w, h;
+if (Recording::LoweredSize(w, h))
+    Log::Info("recording resolution lowered to " + w + "x" + h);
+
+== Recording::LoweredFps
+Gets the new rate, and returns `true`, once each time the recorder lowered the selected frame rate because it could
+not keep up. Tried before `LoweredSize`: the recorder steps down through 600, 480, 360, 300, 240, 200, 120, 90 and 60
+(a rate in between goes to the next standard rate below it); only once the rate is already at 60 does a further
+failure lower the resolution instead. Records at the new rate from the next attempt and never raises it again by
+itself. A plugin calls this every frame, and shows and stores the rate it returns as its own setting. Returns `false`
+(and sets it to 0) when there is nothing to take.
+--
+int fps;
+if (Recording::LoweredFps(fps))
+    Log::Info("recording frame rate lowered to " + fps);
+
+== Recording::DisplayRefreshRate
+The current refresh rate, in Hz, of the monitor the game window is on, rounded to the nearest whole number. Returns
+`false` (and sets it to 0) when the game has no visible window or the monitor's rate can't be read.
+--
+int hertz;
+if (Recording::DisplayRefreshRate(hertz))
+    Log::Info("monitor refresh rate " + hertz + " Hz");
+
+== Recording::GameUserSettingsFps
+The game's own `FrameRateLimit`, read from its `GameUserSettings.ini` (its options menu's FPS limit), not the OS or
+monitor. Returns `false` (and sets it to 0) when the file or key can't be read; `fps` is 0 when present and the game
+itself is uncapped (neither is an error — check the return value).
+--
+int fps;
+if (Recording::GameUserSettingsFps(fps) && fps > 0)
+    Log::Info("game FPS limit " + fps);
+
+== Recording::GameUserSettingsResolution
+The game's own `ResolutionSizeX`/`ResolutionSizeY`, read from its `GameUserSettings.ini` (its options menu's
+resolution), not the OS/monitor or the live window size. Returns `false` (and sets both to 0) when the file or
+either key can't be read.
+--
+int width, height;
+if (Recording::GameUserSettingsResolution(width, height))
+    Log::Info("game resolution " + width + "x" + height);
+
+== Recording::HardwareEncoderSupported
+A pre-flight check (not a real recording) for whether the graphics card has a hardware encoder that can actually
+start for `codec` (`h264`, `h265` or `av1`) at `width`x`height`/`fps`. Recording has no software fallback, so a
+plugin's Auto encoder choice uses this to pick one that will actually work. Returns `false` for an invalid
+size/rate/codec too.
+It never waits: the first time a size, rate and codec are asked about, the graphics card is tried in the background and
+the answer is provisional (the codec's last result, or whether the card has an encoder for it at all). Ask again, for
+example once a second, for the real one; it is remembered until the game closes.
+`pyrowave` asks whether PyroWave can record: Vulkan is installed, `libpyrowave-shared-1.dll` is there and the card
+encodes a frame with it. Its first answer is `false` until that has been tried; hosts without this check always say
+`false`.
+--
+if (Recording::HardwareEncoderSupported(1920, 1080, 60, "av1"))
+    Log::Info("hardware AV1 available");
+
+== Recording::SetStopRules
+When the attempt being recorded is dropped before it ends, to free its memory and disk space; recording goes on with the
+next attempt. `pausedSeconds`, `freeCamSeconds` and `unfocusedSeconds`: once the pause menu has been open, the player in the
+free camera (T on a track) or in another program, that long in one go (0: at once, -1, the default: never, at most 86400). `timeLimit`: once the race clock is more
+than a second past the world record (`wr`), the tenth place (`top10`), the `author`, `gold`, `silver` or `bronze` time, the player's own best (`pb`)
+or `customSeconds` (`custom`), or past the slowest time that `Enable`'s `save` criterion still keeps (`save`: with `top10` the
+tenth place, with a medal its time, and never slower than the own best); `never` is the default. A time the map doesn't have, or that isn't known (yet), is no limit: without the leaderboard, `wr` and `top10` never go by another time.
+`atDeath`: when the ball falls into a kill zone, also after a checkpoint. A finished run is never dropped. The rules apply
+at once, also to the attempt in progress (`wr` and `top10` from the next one), and are kept while the recorder is turned off and on.
+Returns false, changing nothing, for values it doesn't know and while another plugin's recorder is on.
+--
+Recording::SetStopRules(10, 600, "pb");                 // 10 s paused, 10 min in the free camera, or slower than the best
+Recording::SetStopRules(10, 600, "pb", 0, false, 60);   // or a minute in another program
+
+== Recording::StopTimeLimit
+The time a `timeLimit` of `SetStopRules` stands for on the map that is on, in seconds: the medal's time for `gold`, your
+best for `pb`, the slowest time the `save` criterion (as in `Enable`) keeps for `save`. 0 when it is no limit, isn't known or
+no map is on, and for `never` and `custom`. The leaderboard is asked for when the limit needs it, so the answer can change a
+moment after a map opens.
+--
+double limit = Recording::StopTimeLimit("save", "gold");
+
+== Recording::SetIntro
+Whether the plugin's re-encodes open with an intro: a card with the map's blurred preview picture, its name and maker
+and the player's name and avatar, and what the run achieved with its time (only the time if the leaderboard could not be
+read). It fades into the recording from the first moment, sound included, and is gone as the race clock starts, so the
+re-encode is as long as the recording. Only a recording that began less than half a second before the clock gets longer, by
+what is missing of that. Of a re-encode cut into parts only the first has it. Off until called. The card's pieces are gathered
+while a map loads, so a run kept while this was off has no intro, also when it is re-encoded again later.
+--
+Recording::SetIntro(true);
+
+== Recording::SetReencodeFit
+Whether the re-encode made of each recording from now on may go down in picture size (`size`) and frame rate (`rate`) to fit
+one file of `Enable`'s `maxFileMb` at its `minVmaf`. It is decided after the run, from the recording's real length: first the
+frame rate halves (or goes to another whole division), to no less than 60, then the height goes to 1440, 1080, 900 and 720.
+It stops at the first that fits; a run too long for the last is cut into files at it. A re-encode asked for with `Reencode`
+keeps what it is given. Both off until called.
+--
+Recording::SetReencodeFit(true, true);
+
+== Recording::FitReencode
+What `SetReencodeFit` comes to for `seconds` of footage, computed on the spot: the picture (`fitWidth`, `fitHeight`) and
+frame rate (`fitFps`) of a re-encode set to `width` x `height` at `fps` with `audioKbps` audio. `codec`, `hardware`,
+`maxFileMb`, `minVmaf` and `audioCodec` (its `reencodeAudioCodec`) are as in `PlanReencode`. Returns false, leaving the outputs 0, for settings `Enable` would refuse.
+--
+int w, h, f;
+if (Recording::FitReencode(1920, 1080, 120, 160, "h265", true, 20, 90, 90.0, true, true, w, h, f))
+    label.text = "" + h + "p at " + f + " fps";
+
+== Recording::ExpectedSeconds
+The longest a run on this map that the `save` criterion (as in `Enable`) keeps is expected to take, in seconds; 0 when
+nothing tells or no map is on. It is the slowest time that would still be saved: the criterion's (tenth place for `top10`,
+the medal's time for `gold`), or your best time if that is faster, since only a new best is saved. With neither, it is one
+and a half times the map's slowest medal time. The leaderboard is asked for when the criterion needs it, so the answer can change
+a moment after a map opens.
+--
+double longest = Recording::ExpectedSeconds("top10");
+
+== Recording::Disable
+Stop capture. An unfinished attempt is discarded; a finished run already being kept is still saved (and re-encoded), its
+video ending there. `LastSaved` and `LastReencoded` keep their values and still report that run.
+--
+Recording::Disable();
+
+== Recording::State
+`off`, `starting`, `armed`, `recording`, or `error`. `armed` waits for a new attempt; `error` requires
+disable/re-enable after correcting the reported problem.
+--
+status.text = Recording::State();
+
+== Recording::Error
+The latest capture/save error, or empty. Refusals and capture failures are also logged.
+--
+error.text = Recording::Error();
+
+== Recording::Problem
+How bad things are now: `"error"` when it can't record or lost the run under way, `"warning"` when it records but not cleanly
+or something else went wrong since the last run began, or empty. A run dropped by `SetStopRules` is neither. `Error()` says
+what it was. Requires a host newer than 0.40.2.
+--
+if (Recording::Problem() == "error") error.SetColor(1, 0.3f, 0.3f, 1);
+
+== Recording::LastSaved
+The most recent automatically saved run's full path, or empty: the recording as the recorder wrote it, even when a
+re-encode was made from it (see LastReencoded).
+The host uses the game's accepted result and its personal-best flag, not a plugin-local best. Runs that don't meet
+the `save` rule, incomplete runs, practice and tainted runs are discarded.
+Existing files are not overwritten. If a final move fails, the temporary recording is retained and Error gives its path.
+--
+location.text = Recording::LastSaved();
+
+== Recording::LastReencoded
+The most recent re-encode's full path, or empty (the first part when the run was cut into several files).
+--
+reencoded.text = Recording::LastReencoded();
+
+== Recording::ShowInFolder
+Shows the last saved recording (`false`, the default) or the last re-encode (`true`) selected in File Explorer, or its
+folder when the file has been deleted. Nothing happens when there is none. Returns at once.
+--
+if (showSaved.Clicked()) Recording::ShowInFolder();
+if (showReencoded.Clicked()) Recording::ShowInFolder(true);
+
+== Recording::HistoryVersion
+The recorder's history: every recording kept for this plugin and every re-encode made or waiting to be made from one.
+The host saves it, so it is still there after a restart (the last 200 recordings; forgetting one never deletes a file).
+This number changes whenever the history does, also when the file of a recording or re-encode is deleted or put back outside
+the game or a `HistoryPreview` is ready, so a list needs to be built again only when it does. A re-encode's progress does not change it: see `ReencodeProgress`.
+--
+if (Recording::HistoryVersion() != shownVersion)
+{
+    shownVersion = Recording::HistoryVersion();
+    BuildList();
+}
+
+== Recording::HistorySources
+The ids of this plugin's recordings (the sources re-encodes are made from), newest first. One is left out once nothing of it
+is there any more: its file and those of all its re-encodes are gone, and no re-encode of it is queued or under way.
+--
+array<uint>@ sources = Recording::HistorySources();
+
+== Recording::HistoryReencodes
+The ids of the re-encodes made or waiting to be made from a recording, oldest first.
+--
+array<uint>@ reencodes = Recording::HistoryReencodes(sources[0]);
+
+== Recording::HistorySource
+What the history knows of a recording: the map, the run's time in seconds, when it was recorded (local time), its file,
+its size and what it was recorded with (`codec` is `h264`, `h265`, `av1` or `pyrowave`). `state` is `saving` (being written to disk), `memory` (only in
+memory: lost if the game closes, see `SaveSource`), `disk` (its file is there), `removed` (its file was deleted, by the
+recorder after a re-encode or by the player) or `lost` (it never reached the disk; `error` says why). `path` for one in
+memory is where it would be saved. False, with everything empty, for an id that is not this plugin's.
+--
+string map, recorded, path, state, codec, error;
+double seconds, megabytes;
+int w, h, fps, audio;
+if (Recording::HistorySource(sources[0], map, seconds, recorded, path, state, megabytes, w, h, fps, audio, codec, error))
+    window.AddText(map + ": " + state);
+
+== Recording::HistoryAchievement
+The best thing a recording's run achieved: `pb` (a personal best without a medal), `bronze`, `silver`, `gold`, `author`,
+`top10`, `wr`, or `none`. Empty when it isn't known (recorded by an older host, or the leaderboard could not be read) and for
+an id that is not this plugin's. Requires a host newer than 0.40.2.
+--
+if (Recording::HistoryAchievement(sources[0]) == "wr") window.AddText("World record!");
+
+== Recording::HistoryRank
+The place on the leaderboard a recording's run took when it was finished: 1 for a world record, 2 to 10 for a top 10 place. 0 for
+any other run, when it isn't known (recorded by an older host) and for an id that is not this plugin's. Requires a host newer
+than 0.40.2.
+--
+const int rank = Recording::HistoryRank(sources[0]);
+if (rank >= 2) window.AddImage("host:achievement-top10-" + rank + ".png", 20, 20);
+
+== Recording::HistoryPreview
+A picture file (320x180) of a recording: its map's title card, or the first frame of one without a card. For `Window.AddImage` or `Window.SetCardPicture`. Empty while there is none:
+for a recording without one, the first call has it made in the background, from the recording or a re-encode of it, and
+`HistoryVersion` changes once it is there. Never waits. Requires a host newer than 0.40.2.
+--
+window.AddImage(Recording::HistoryPreview(sources[0]), 160, 90);
+
+== Recording::HistorySlides
+Picture files (320x180) of about 30 frames spread evenly over a recording, in order, for `Window.SetCardSlideshow`. Empty while
+there are none: the first call has them made in the background, from the recording or a re-encode of it, waiting while a race
+is on. `HistoryVersion` doesn't change once they are there, so ask again now and then. Never waits. Requires a host newer than
+0.40.2.
+--
+array<string>@ slides = Recording::HistorySlides(sources[0]);
+if (slides.length() > 0) window.SetCardSlideshow(card, slides, 0.2f);
+
+== Recording::HistoryReencode
+What became of a re-encode. `state` is `queued`, `running`, `paused` (its turn, waiting for a run to end), `finished` or
+`failed` (`error` says why). `path` is the file made, or the first one still there of `files` when it was cut into parts; empty
+when none is there any more. `megabytes` is the size they had together. False, with everything empty, for an id that is not this plugin's.
+--
+string state, path, error;
+int files;
+double megabytes;
+if (Recording::HistoryReencode(reencodes[0], state, path, files, megabytes, error) && state == "failed")
+    window.AddText(error);
+
+== Recording::HistorySettings
+What a re-encode was asked to make: `codec` (`h264`, `h265` or `av1`), if by the graphics card, picture, frame rate, audio, size limit
+(0 for none) and lowest VMAF. False for an id that is not this plugin's.
+--
+string codec;
+bool hardware;
+int w, h, fps, audio, maxMb, vmaf;
+if (Recording::HistorySettings(reencodes[0], codec, hardware, w, h, fps, audio, maxMb, vmaf))
+    window.AddText("" + w + "x" + h + " " + codec);
+
+== Recording::ReencodeProgress
+The re-encode under way (there is one at a time) and how far it is: percent of the current try, and which part of how many (0 of 0 when it is
+not cut into parts) and which try at the size limit that is. False when none of this plugin's is running.
+--
+uint running;
+int percent, part, parts, attempt;
+if (Recording::ReencodeProgress(running, percent, part, parts, attempt))
+    progress.text = "" + percent + "%";
+
+== Recording::Reencode
+Re-encodes a recording again with other settings, which mean what they do in `Enable`, and returns the new re-encode's id. The
+recording must be on disk or in memory (`HistorySource`), and is kept, unless one of its earlier re-encodes still in the queue
+was to delete it: then it goes after the last one. The re-encode takes its place at the end of the queue. Returns 0, with the reason in `error`, when it can't be done.
+--
+string error;
+if (Recording::Reencode(source, "av1", false, 1280, 720, 30, 128, 10, 90, "pause", error) == 0)
+    Log::Warn(error);
+
+== Recording::RetryReencode
+Does a failed re-encode over with the same settings, as a new re-encode; its id, or 0 with the reason in `error`.
+--
+string error;
+if (retry.Clicked()) Recording::RetryReencode(reencode, error);
+
+== Recording::ResumeReencodes
+Goes on with this plugin's re-encodes that were waiting or under way when the game last closed, and returns how many. Call it once
+at the start; until then they wait. Parts already finished are kept, but a file that was being made is started over. One during which the
+game crashed three times is marked as failed instead. `duringRun` is `Enable`'s `reencodeDuringRun`.
+--
+void Main()
+{
+    Recording::ResumeReencodes("pause");
+}
+
+== Recording::KeepSources
+Says how large a recording may be, in megabytes (1 MB is 1,048,576 bytes), and still be kept when `Enable`'s `deleteOriginal` is on.
+A larger one is deleted after its first successful re-encode. The sizes go by the best thing the run achieved: `pb` (a personal best
+without a medal time), `bronze`, `silver`, `gold`, `author`, `top10` or `wr`. 0 keeps none; a size no file reaches keeps every one.
+A size smaller than a less impressive achievement's is raised to it. A run that is not a personal best is never kept, and one whose
+place on the leaderboard could not be read counts as `wr`.
+Nothing is ever deleted without a successful re-encode, and re-encodes made with `Reencode` keep the recording.
+A recording is deleted only if both the sizes set when it was saved and those set when its re-encode ends let it go. They last until
+the game closes, so set them before `ResumeReencodes`; a plugin that never does deletes every one. False for a negative size.
+--
+// Keeps personal bests without a medal up to 1 GB, medals up to 10 GB, a top 10 place or a world record up to 100 GB.
+Recording::KeepSources(1024, 10240, 10240, 10240, 10240, 102400, 102400);
+
+== Recording::SaveSource
+Writes a recording that is only in memory to its file, in the background, so the game can be closed before it has been re-encoded
+(its re-encode then goes on at the next start). `HistorySource` says `disk` once it is there. False when it
+is not in memory.
+--
+if (save.Clicked()) Recording::SaveSource(source);
+
+== Recording::DeleteSource
+Deletes a recording's file for good (not to the recycle bin), in the background. Its entry, preview and re-encodes stay, and
+`HistorySource` says `removed`; if the file can't be deleted it says `disk` again, with the reason in `error`. False, with
+the reason in `error`, when it is not on disk or a re-encode of it is queued or under way. Ask the player first. Requires a
+host newer than 0.40.2.
+--
+string error;
+if (confirmed.Clicked() && !Recording::DeleteSource(source, error)) Log::Warn(error);
+
+== Recording::CancelReencode
+Takes a re-encode that is still in the queue out of it, and out of the history. Its source recording is kept, and is written to
+disk first if it was only in memory. False, with the reason in `error`, when the re-encode is not waiting any more. Requires a
+host newer than 0.40.2.
+--
+string error;
+if (cancel.Clicked() && !Recording::CancelReencode(reencode, error)) Log::Warn(error);
+
+== Recording::SwitchToReencode
+Starts a queued re-encode now, ahead of all the others. The one under way stops and waits right behind it: it keeps the files
+it had finished and goes on from there afterwards. False, with the reason in `error`, when the re-encode is not waiting any
+more. Requires a host newer than 0.40.2.
+--
+string error;
+if (switchTo.Clicked() && !Recording::SwitchToReencode(reencode, error)) Log::Warn(error);
+
+== Recording::DeleteReencode
+Deletes the files of a finished or failed re-encode for good, as `DeleteSource` does for a recording. Its `path` in
+`HistoryReencode` is empty at once; a file that can't be deleted is named there again, with the reason in `error`. False,
+with the reason in `error`, when it has no file or is not done yet. Ask the player first. Requires a host newer than 0.40.2.
+--
+string error;
+if (confirmed.Clicked() && !Recording::DeleteReencode(reencode, error)) Log::Warn(error);
+
+== Recording::ShowHistoryFolder
+Opens the folder a recording is in, or the one its re-encodes are in when that is gone, in File Explorer. Every map has a
+folder of its own. Returns at once. Requires a host newer than 0.40.2.
+--
+if (show.Clicked()) Recording::ShowHistoryFolder(source);
+
 @@ Log
 Writes to the host log, `%LOCALAPPDATA%\Ballest\Saved\PluginManager\host.log`. It's recreated each time the game
 starts and is the first place to look when a plugin misbehaves. Every line is tagged with the plugin's id.
@@ -53,6 +558,13 @@ uint count = Log::LineCount();
 for (uint i = count > 20 ? count - 20 : 0; i < count; i++)
     text += Log::Line(i) + "\n";
 logArea.text = text;
+
+== Log::OpenFile
+Opens `host.log` in the player's program for `.log` files (Notepad unless they chose another), without waiting for
+it to start. For a "view the full log" button.
+--
+if (openLog.Clicked())
+    Log::OpenFile();
 
 @@ Host
 The plugin host itself: its version, a clock, and opening web pages.
@@ -351,6 +863,23 @@ Whether the setting is tagged `hidden`. Hidden settings are saved, but a setting
 if (Settings::Hidden(i))
     continue;
 
+== Settings::ReadOnly
+Whether the setting is tagged `readonly`: a text the plugin shows on its settings page, which the player can't change.
+Its value can change at any time. `Set` refuses it. Requires a host newer than 0.40.2.
+--
+if (Settings::ReadOnly(i))
+    window.AddText(Settings::Name(i) + ": " + Settings::Get(i));
+
+== Settings::Button
+The button's text for a setting tagged `button="..."`, or `""` for any other. Setting it to `"true"` presses it: its
+plugin does the work in `OnSettingsChanged()`. Requires a host newer than 0.40.2.
+--
+if (Settings::Button(i) != "")
+    @openButton = window.AddButton(Settings::Button(i));
+// later
+if (openButton.Clicked())
+    Settings::Set(i, "true");
+
 == Settings::HasRange
 Whether the setting has both `min` and `max`, so it can be shown as a slider.
 --
@@ -478,7 +1007,8 @@ for (uint i = 0; i < Registry::Count(); i++)
     if (Registry::Listed(i)) AddCard(i);
 
 == Registry::HostVersion
-The newest plugin host version the registry lists.
+The newest plugin host version the registry lists for this build, or `""`. The recording build ignores the stock
+plugin manager's releases, so this is `""` there.
 --
 if (Registry::HostVersion() != "" && Registry::HostVersion() != Host::Version())
     statusText.text = "plugin manager " + Registry::HostVersion() + " is available";
@@ -573,7 +1103,7 @@ if (resetPositionButton.Clicked())
     UI::ResetPositions("grind-timer");
 
 == UI::HasMovable
-Whether a plugin has any window the player can drag: one with `movable` on that isn't sized to the screen
+Whether a plugin has any window the player can drag: one with `movable` or `handle` on that isn't sized to the screen
 (`SetScreenSize`) or docked in one of the game's panels, since those can't be dragged.
 --
 resetPositionButton.visible = UI::HasMovable(Settings::Plugin(i));
@@ -735,6 +1265,15 @@ and the 12 under a header stay as they are. Requires host 0.23.6.
 --
 window.SetRowGap(0);
 
+== UI::Window.SetRowSize
+The row being filled is at least `height` pixels tall, its widgets centred in it, and `gap` pixels below the one above (a
+negative value: as the other rows). So rows of different controls can be the same distance apart. Requires a host newer
+than 0.40.2.
+--
+window.NewRow();
+window.SetRowSize(30, 5);
+window.AddText("frame rate", 14);
+
 == UI::Window.SetFont
 The font for the window's texts, buttons and dropdowns: one of the game's fonts by asset path, and a typeface of it
 (`""` for its default). A widget's own `SetFont` wins over it. `""` goes back to the default font. A path that isn't
@@ -777,6 +1316,25 @@ playhead.SetColor(1, 1, 1, 1);
 // every frame:
 playhead.SetRect(400 + time * pixelsPerSecond, 0, 2, 300);
 
+== UI::Window.AddLine
+Adds a horizontal rule in the window's own flow: it takes a row of its own (put a `NewRow` after it), is as wide as the
+row and `height` pixels tall (at least 1, default 1), in grey. `Rect.SetColor` changes its colour in place. Unlike
+`AddRect`, it is laid out with the other widgets, so it sits between rows without working out where they are.
+Requires a host newer than 0.40.2.
+--
+window.AddText("Settings", 16);
+window.NewRow();
+window.AddLine();
+window.NewRow();
+window.AddText("What it does", 14);
+
+== UI::Window.AddCircle
+Adds a filled circle, `diameter` pixels across (at least 1), to the current row, in white. `Rect.SetColor` changes its
+colour in place. Requires a host newer than 0.40.2.
+--
+window.AddCircle(20).SetColor(1, 0.4f, 0, 1);
+window.AddText("Gold", 16);
+
 == UI::Window.AddButton
 Adds a button with a text label.
 --
@@ -785,7 +1343,7 @@ UI::Button@ resetButton = window.AddButton("reset");
 == UI::Window.AddIconButton
 Adds a button that shows a drawn icon: `"play"`, `"pause"`, `"down"` or `"up"` (arrows, for showing and hiding
 more of a window). Change it with `icon`. From host 0.31.0 the icon can also be a picture file (a full path to a PNG,
-tinted by `SetTextColor`), or `""` for a plain button of its `SetSize`.
+tinted by `SetTextColor`), or `""` for a plain button of its `SetSize`. `"trash"`, a trash can, requires a host newer than 0.40.2.
 --
 UI::Button@ playButton = window.AddIconButton("pause");
 // later: playButton.icon = paused ? "play" : "pause";
@@ -952,6 +1510,33 @@ window.StartCard();                     // the next card
 window.AddText("Time size", 19);
 window.EndCard();
 
+== UI::Window.StartFold
+Rows added after this, cards among them, are a fold, until `EndFold()` or the next view: `SetFoldOpen` shows and hides them
+together. Hidden rows take no room. Returns the fold's number. Requires a host newer than 0.40.2.
+--
+int heading = window.StartCard(true);           // a click on it opens and closes the rows below
+window.AddText("More settings", 16);
+window.EndCard();
+int more = window.StartFold(false);
+window.AddCheckBox("Show the timer");
+window.EndFold();
+bool open = false;
+// in Update():
+if (window.CardClicked(heading)) window.SetFoldOpen(more, open = !open);
+
+== UI::Window.EndFold
+Ends the fold started by `StartFold()`. Widgets added afterwards go on a new row below it. Requires a host newer than 0.40.2.
+--
+int more = window.StartFold();
+window.AddText("a detail", 14);
+window.EndFold();
+window.AddText("always shown", 14);
+
+== UI::Window.SetFoldOpen
+Shows or hides the rows of a fold. Nothing is built again, so it can be called often. Requires a host newer than 0.40.2.
+--
+window.SetFoldOpen(more, showMore);
+
 == UI::Window.SetCardBackground
 The colour of this window's cards, red, green, blue and opacity from 0 to 1.
 --
@@ -970,6 +1555,16 @@ With `true`, the player can drag the window whenever the cursor is on screen. Wh
 --
 timerWindow.SetOffset(40, 40);
 timerWindow.movable = true;
+
+== UI::Window.handle
+With `true`, the window has a drag handle along its top, for a menu: the player moves it by the handle, and the chevron
+beside it shrinks the window to the handle and back. Where they leave it is saved and is added to the window's own
+`SetOffset`; **reset position** in the settings puts it back. The window is always kept inside the screen. It doesn't
+apply to a window sized to the screen (`SetScreenSize`) or docked in one of the game's panels. Requires a host newer than
+0.40.2.
+--
+menu.SetBlocksClicks(true);
+menu.handle = true;
 
 == UI::Window.hovered
 **Read only.** Whether the mouse is over the window, as it was last drawn: for a click on the window not to count as
@@ -1002,9 +1597,12 @@ for (uint i = 0; i < Settings::Count(); i++)
     AddSettingRow(i);
 
 == UI::Window.AddImage
-Adds an image from a PNG file (full path), shown `width` by `height` pixels.
+Adds an image from a PNG file (full path), shown `width` by `height` pixels. `host:` and a name shows one of the host's
+own pictures instead, such as `host:achievement-gold.png` (also `pb`, `bronze`, `silver`, `author`,
+`top10`, `top10-2` to `top10-10` for one place, and `wr`; 64x64, or 256x256 as `host:achievement-gold-256.png`), or `host:info.png`, a round (i).
 --
 window.AddImage(Plugins::Icon(i), 48, 48);
+window.AddImage("host:achievement-gold.png", 26, 26);
 
 == UI::Window.AddTextArea
 Adds a scrolling text box `width` by `height` pixels. `size` is the font height (14 if left out). While it's
@@ -1059,6 +1657,12 @@ rectangles, are simply not drawn).
 pauseButton.visible = UI::CursorShown();
 resetButton.visible = UI::CursorShown();
 
+== UI::Button.enabled UI::Slider.enabled UI::Dropdown.enabled UI::TextInput.enabled UI::CheckBox.enabled
+Whether the interactive widget accepts input. Disabled widgets are dimmed and ignore pointer, keyboard, and simulated
+input.
+--
+bitrateSlider.enabled = !rawOutput;
+
 == UI::Text.SetGapBefore UI::Button.SetGapBefore UI::Slider.SetGapBefore UI::Dropdown.SetGapBefore UI::TextArea.SetGapBefore UI::TextInput.SetGapBefore UI::Image.SetGapBefore UI::CheckBox.SetGapBefore
 Pixels between this widget and the one before it in its row (14 before a text, 8 before anything else); a negative value puts
 the default back. Has no effect on the first widget of a row. Requires host 0.23.6.
@@ -1080,6 +1684,12 @@ without a width it does nothing. Requires host 0.33.0.
 UI::Text@ about = window.AddText(description, 14);
 about.SetWidth(300);
 about.SetWrap(true);
+
+== UI::Text.SetStrikethrough
+`true` draws a line through the text, in its colour. The text then stands on the left of its width (`SetWidth`), on one
+line. Requires a host newer than 0.40.2.
+--
+if (deleted) row.SetStrikethrough(true);
 
 == UI::Text.SetAlign
 Where the text sits in its width (`SetWidth`): 0 left, 1 centre, 2 right.
@@ -1153,6 +1763,11 @@ picture file (a full path to a PNG) or game texture (`"/Game/..."`), or `""` for
 --
 playButton.icon = paused ? "play" : "pause";
 
+== UI::Button.size
+The label's font height in pixels, as `Text.size` (15 by default).
+--
+tab.size = 13;
+
 == UI::Button.SetFont
 The button's label in one of the game's fonts and a typeface of it, as `Text.SetFont`. Requires host 0.25.0.
 --
@@ -1193,6 +1808,32 @@ int title = window.StartCard(true);
 window.SetCardStyle(title, 0, 0, 0, 0, 0, 2);
 window.AddText("local only", 19);
 window.EndCard();
+
+== UI::Window.SetCardFrame
+A thin line around a card, in the colour of `AddLine` or your own. The card starts `left` pixels into the row and is `width`
+pixels wide (0: the rest of the row). Requires a host newer than 0.40.2.
+--
+int box = window.StartCard();
+window.SetCardStyle(box, 0, 0, 0, 0, 5, 5);     // only the line, no colour
+window.SetCardFrame(box, 20, 300);
+window.AddText("two rows that belong together", 14);
+window.EndCard();
+
+== UI::Window.SetCardPicture
+A picture on the left of a card, beside all of its rows: a file or one of the game's textures, as `AddImage` takes. A dark
+box while there is no such picture; width 0 takes it away. Requires a host newer than 0.40.2.
+--
+int run = window.StartCard();
+window.SetCardPicture(run, Plugins::Folder() + "preview.png", 160, 90);
+window.AddText("The Tower", 17);
+window.EndCard();
+
+== UI::Window.SetCardSlideshow
+Pictures shown one after another, `seconds` each and over and over, in the place of a card's picture (`SetCardPicture`) while
+the mouse is over it. An empty list stops that. The window isn't built again for it. Requires a host newer than 0.40.2.
+--
+array<string> slides = {Plugins::Folder() + "1.jpg", Plugins::Folder() + "2.jpg"};
+window.SetCardSlideshow(run, slides, 0.5f);
 
 == UI::Button.SetIconFill
 With `true`, an icon button's picture covers the whole button: drawn at the button's `SetSize`, with no padding
@@ -1240,6 +1881,19 @@ if (!slider.dragging)
 --
 if (slider.dragging)
     Replay::Seek(slider.value * Replay::Length());
+
+== UI::Slider.step
+How far the arrow keys move the slider while the mouse is over it, as a part of its 0 to 1 range (0 by default: the
+keys do nothing). Holding a key repeats. For a slider over 256 to 7680, use `2.0f / (7680 - 256)` for steps of 2.
+--
+slider.step = 1.0f / 239; // a 1 to 240 slider moves by 1
+
+== UI::Slider.SetColor
+Colours the slider: the handle in this colour and the bar in a darker one (the game's lime green and grey by default).
+Red, green, blue, alpha, each 0 to 1. Requires host 0.40.0.
+--
+// Red under 70, yellow under 90, green above
+qualitySlider.SetColor(0.9f, 0.2f, 0.2f, 1);
 
 @@ UI::Dropdown
 A dropdown in a window (from `Window.AddDropdown`).
@@ -1378,6 +2032,18 @@ A picture in a window (from `Window.AddImage`).
 The PNG file shown.
 --
 icon.path = Registry::Icon(i) != "" ? Registry::Icon(i) : Plugins::DefaultIcon();
+
+== UI::Image.SetTooltip
+The text shown when the cursor rests on the picture; `""` for none. Requires a host newer than 0.40.2.
+--
+window.AddImage("host:info.png", 18, 18).SetTooltip("What this setting does.");
+
+== UI::Image.SetHeightOf
+Keeps the picture as tall as a dropdown is drawn, whatever its font, and as wide as its own proportions then make it. So it
+never makes the dropdown's row taller. `null` keeps it at the size it has. Requires a host newer than 0.40.2.
+--
+UI::Dropdown@ medal = window.AddDropdown(220);
+window.AddImage("host:achievement-gold.png", 20, 20).SetHeightOf(medal);
 
 @@ UI::CheckBox
 A tick box with a label (from `Window.AddCheckBox`).

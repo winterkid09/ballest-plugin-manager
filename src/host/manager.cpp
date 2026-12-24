@@ -81,7 +81,7 @@ Layer* gFx = nullptr;
 constexpr double kBubbleOut = -3;
 const Color kKeyLit = ux::Hex("#16171A");     // the top bar's round keys' inside, hovered: a shade over black (Lvcid)
 const Color kWindow = ux::Hex("#0D0E11", 0.95f), kTabOff = ux::Hex("#4A4D52"), kTabHover = ux::Hex("#B9BCC1");
-const Color kRing = ux::Hex("#1E1E1E"), kField = ux::Hex("#1A1B1F"), kFieldEdge = ux::Hex("#232428"), kHint = ux::Hex("#5E6166");
+const Color kRing = ux::Hex("#1E1E1E"), kField = ux::Hex("#1A1B1F"), kFieldEdge = ux::Hex("#232428");
 const Color kRule = ux::Hex("#23252A"), kStrip = ux::Hex("#1E1E1E"), kSegText = ux::Hex("#5C5F63"), kChip = ux::Hex("#1E1F23");
 const Color kSub = ux::Hex("#8D9096"), kVer = ux::Hex("#6E7176"), kCard = ux::Hex("#18191C"), kCardEdge = ux::Hex("#1F2024");
 const Color kOffRow = ux::Hex("#141517"), kOpenEdge = ux::Hex("#2E3036"), kTile = ux::Hex("#16171A"), kTileRing = ux::Hex("#2B2D31");
@@ -90,7 +90,7 @@ const Color kDescOpen = ux::Hex("#B5B8BD"), kRed = ux::Hex("#FF2E4D"), kErr = ux
 const Color kBlue = ux::Hex("#7FC8FF"), kOverlay = ux::Hex("#0B0C0E", 0.985f), kSideEdge = ux::Hex("#1C1D21"), kHead = ux::Hex("#55585D");
 const Color kNightNavBg = ux::Hex("#1D1E21");     // Ballest Night's settings menu (shows about #16171A)
 const Color kRowLabel = ux::Hex("#D9DADD"), kSetRow = ux::Hex("#1E1F23"), kPopup = ux::Hex("#15161A"), kPopupRing = ux::Hex("#2A2C31");
-const Color kDescLine = ux::Hex("#6A6D72"), kDescLineHover = ux::Hex("#7E8187"), kHoverEdge = ux::Hex("#4A4D54");
+const Color kDescLine = ux::Hex("#6A6D72"), kHoverEdge = ux::Hex("#4A4D54");
 // A plugin's error: its caution triangle, its glow and its message, a golden orange (Lvcid).
 const Color kGold = ux::Hex("#FFA51F");
 // An update that failed: its pill a moment.
@@ -100,7 +100,6 @@ const Color kRemoveRedGlow = ux::Hex("#E8344E");
 // about 7 levels darker than its value: the card's #18191C shows as #111215, so that's the value to give.)
 const Color kButtonFill = ux::Hex("#18191C");
 const Color kOffFill = ux::Hex("#090A0D");   // what can't be clicked: blacked out (Lvcid: the dimmed trash's look)
-const Color kCogNone = ux::Hex("#232529");   // a cog with nothing to set: muted more (Lvcid), no hover
 const Color kCogOff = ux::Hex("#2E3035");    // a cog with nothing to set, "built in" on compact rows, "up to date": darker (Lvcid)
 const Color kTrim = ux::Hex("#2A2C32"), kTrimHover = ux::Hex("#3C3F46"), kVerMuted = ux::Hex("#55585E"), kLinkPanel = ux::Hex("#111215");
 const Color kPopupText = ux::Hex("#A9ACB1"), kConsole = ux::Hex("#08090B"), kOffKnob = ux::Hex("#6E7176"), kBannerInk = ux::Hex("#1C2600");
@@ -249,7 +248,7 @@ struct Plug {
     int priority = 0, order = 0;            // within its category (higher first); where it was listed (load or registry order)
     std::vector<std::string> needs;
     std::vector<std::string> net;           // the servers it may connect to ([net] domains; none listed for the maintainer's own)
-    bool installed = false, enabled = true, essential = false, update = false, settings = false, inRegistry = false;
+    bool installed = false, enabled = true, essential = false, update = false, settings = false;
     bool fresh = false;                     // new to the browser (its NEW tag)
     bool warned = false;                    // it logged a warning this session (on, but not quite right)
 };
@@ -370,7 +369,6 @@ void BuildModel() {
         p.enabled = !plugins::IsOff(info.id);
         p.pending = registry::Pending(info.id);
         if (const registry::Entry* e = entryOf(info.id)) {
-            p.inRegistry = true;
             p.latest = e->version;
             p.page = e->Page();
             p.home = e->repo.empty() ? "" : "https://github.com/" + e->repo;
@@ -413,7 +411,6 @@ void BuildModel() {
         p.home = e.repo.empty() ? "" : "https://github.com/" + e.repo;
         p.needs = e.dependencies;
         p.minHost = e.minHost;
-        p.inRegistry = true;
         p.pending = registry::Pending(e.id);
         plugins::Info info;
         p.installed = plugins::Find(e.id, &info);
@@ -603,7 +600,7 @@ void Tip(Layer& pane, const std::string& key, const Rect& hit, const std::string
 std::string LockReason(const std::string& need) {
     const HostNow h = Host();
     const std::string pm = "needs plugin manager " + need;
-    if (h.stage == HostStage::None || plugins::CompareVersions(h.version, need) < 0) return pm + " (not out yet)";
+    if (h.stage == HostStage::None || plugins::CompareVersions(h.version, need) < 0) return pm + " (this custom build doesn't have it yet)";
     switch (h.stage) {
         case HostStage::Available: return pm + ": update the plugin manager first";
         case HostStage::Downloading: return pm + ": the plugin manager is updating";
@@ -633,8 +630,6 @@ Obj gTypingField = nullptr;
 // (a map change) reads as null instead of a dangling pointer (AnythingGoes' review: a pad's Y could reach a freed one).
 struct FieldRef {
     eng::Weak weak;
-    FieldRef() = default;
-    FieldRef(Obj o) : weak(o ? eng::MakeWeak(o) : eng::Weak{}) {}
     FieldRef& operator=(Obj o) {
         weak = o ? eng::MakeWeak(o) : eng::Weak{};
         return *this;
@@ -2711,7 +2706,7 @@ void SubBar(Layer& wl, double W, double top) {
     }
     x += 16;
     // on the right (Lvcid): this version, muted, and "what's new" (the plugin manager's GitHub page), a dark, muted button
-    const std::string ver = std::string("v") + plugins::kHostVersion;
+    const std::string ver = "v" + plugins::HostLabel();
     const double ww = PillWidth(wl, "whatsnew", "what's new", 16, nullptr, 18);
     const Rect wr{W - 22 - ww, cy - 20, ww, 40};
     {
@@ -2811,7 +2806,7 @@ void UpdateAll(Layer& wl, double right, double cy) {
     } else if (!ready.empty()) {
         mode = All::Go;
     } else if (notOut) {
-        mode = All::Grey, tip = "These need a plugin manager that isn't out yet.";
+        mode = All::Grey, tip = "These need a newer plugin manager than this custom build.";
     }
     if (total == 0 && mode != All::Restart && mode != All::Busy) mode = All::None;
     const double pillRest = pmui::Width(mode == All::None ? "update all" : label, 14.5 * kPillK, "Bold") + 22 * kPillK;
@@ -3365,9 +3360,9 @@ Rect SettingLabel(Layer& pane, const std::string& key, double y, double w, const
         return {cx, y, kTightCtlW, h};
     }
     if (!note.empty()) {
-        // its wrapped height as last laid out, else an estimate from its length
+        // its wrapped height as last laid out (not wrapped yet while wider than its place), else an estimate from its length
         const pmui::Entry* e = pmui::Find(pane, key + ".n");
-        noteH = e && e->height > 0 ? e->height : 18 * std::ceil(pmui::Width(note, 13.5, "Semilight") / std::max(80.0, lw - 40));
+        noteH = e && e->height > 0 && e->width <= lw - 39 ? e->height : 18 * std::ceil(pmui::Width(note, 13.5, "Semilight") / std::max(80.0, lw - 40));
         h = std::max(kRowH, 34 + noteH + 11);
     }
     gRowH = h;
@@ -3481,6 +3476,18 @@ bool ButtonRow(Layer& pane, const std::string& key, double y, double w, const st
     const Rect c = SettingLabel(pane, key, y, w, label, note);
     const double bw = PillWidth(pane, key + ".btn", button, 17, nullptr);
     return Pill(pane, key + ".btn", 3, {c.R() - bw, c.Cy() - 20, bw, 40}, button, 17, nullptr, lime ? PillKind::Lime : PillKind::Ghost, false, 11);
+}
+
+// A text the plugin shows (a readonly setting), wrapped beside its label; one taller than the label makes the row taller.
+void ReadOnlyRow(Layer& pane, const std::string& key, double y, double w, const std::string& label, const std::string& note,
+                 const std::string& value) {
+    const Rect c = SettingLabel(pane, key, y, w, label, note);
+    const double width = std::max(120.0, w - c.x);
+    // its wrapped height as last laid out, else an estimate from its length
+    const pmui::Entry* e = pmui::Find(pane, key + ".v");
+    const double h = e && e->height > 0 ? e->height : 22 * std::ceil(pmui::Width(value, 16, "Regular") / width);
+    pmui::Para(pane, key + ".v", 3, value, 16, "Regular", kRowLabel, {c.x, y + std::max(0.0, (c.h - h) / 2), width, std::max(22.0, h)});
+    gRowH = std::max(gRowH, h);
 }
 
 void ChoiceRow(Layer& pane, Layer& overlay, const std::string& key, double y, double w, const std::string& label, const std::string& note,
@@ -4279,7 +4286,7 @@ double Advanced(Layer& pane, Layer& overlay, double w) {
         ux::ScreenSize(&sw, &sh);
         const std::string rs = registry::State();
         y = Stat(pane, "st.game", y, w, "game", GameBuild());
-        y = Stat(pane, "st.pm", y, w, "plugin manager", plugins::kHostVersion);
+        y = Stat(pane, "st.pm", y, w, "plugin manager", plugins::HostLabel());
         y = Stat(pane, "st.plugins", y, w, "plugins", std::to_string(gInstalled.size()) + " installed  \xC2\xB7  " + std::to_string(running) + " running");
         y = Stat(pane, "st.cos", y, w, "cosmetics", std::to_string(cosmetics));
         y = Stat(pane, "st.reg", y, w, "registry", (rs.empty() ? "not loaded" : rs) + "  \xC2\xB7  " + std::to_string(registry::Entries().size()) + " plugins listed");
@@ -4399,7 +4406,11 @@ double PluginSection(Layer& pane, Layer& overlay, double w, const std::string& i
         if (s.pluginId != id || s.hidden) continue;
         any = true;
         const std::string key = "set." + s.variable, label = s.name.empty() ? s.variable : s.name, value = settings::Get(i);
-        if (s.kind == settings::Kind::Bool) {
+        if (s.readOnly) {
+            ReadOnlyRow(pane, key, y, w, label, s.description, value);
+        } else if (!s.button.empty()) {
+            if (ButtonRow(pane, key, y, w, label, s.description, s.button)) settings::Set(i, "true");
+        } else if (s.kind == settings::Kind::Bool) {
             if (ToggleRow(pane, key, y, w, label, s.description, value == "true")) settings::Set(i, value == "true" ? "false" : "true");
         } else if (!s.choices.empty()) {
             const auto at = std::find(s.choices.begin(), s.choices.end(), value);

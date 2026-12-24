@@ -332,6 +332,11 @@ void ReadHost(const json::Value* v) {
             h.files.emplace_back(path, LowerHex(sha.string));
         }
     if (!why.empty()) return hostlog::Warn("registry: host entry ignored: " + why);
+    // Another repo's host would replace this custom build and remove recording, so it is never offered, whatever its
+    // version. (A local test copy's own DLL is: tools/registry.py mirror.)
+    if (h.repo != plugins::kHostRepo && !fromTestCopy)
+        return hostlog::Info("registry: host " + h.version + " from " + h.repo + " not offered: this is the custom build " +
+                             plugins::HostLabel() + ", updated only from " + plugins::kHostRepo);
     gHost = h;
 }
 
@@ -382,7 +387,7 @@ void Loaded(const std::string& body, const std::string& fetchError, const std::s
     gState = "ready";
     CachePlaces(gEntries);
     hostlog::Info("registry: " + std::to_string(gEntries.size()) + " plugin(s) from " + url +
-                  (gHost.version.empty() ? "" : "; host " + gHost.version + " (this is " + plugins::kHostVersion + ")"));
+                  (gHost.version.empty() ? "" : "; host " + gHost.version + " (this is " + plugins::HostLabel() + ")"));
     for (const auto& e : gEntries)
         if (!e.iconFile.empty()) FetchIcon(e);
 }

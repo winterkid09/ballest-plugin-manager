@@ -60,7 +60,36 @@ plugin's GitHub repo and lists the SHA-256 of every file the game downloads:
 - To test a registry before publishing, put a `file:///` URL in
   `%LOCALAPPDATA%\Ballest\Saved\PluginManager\registry_url.txt` (see `tools/registry.py mirror`).
 
-### Releasing the host
+### The recording build and stock updates
+
+This branch is a custom build: it adds the recording API, which the stock host doesn't have. It ignores a `host` entry
+whose `repo` isn't `kHostRepo` (`src/host/plugins.hpp`), so the game never offers a stock release that would remove
+recording. The log says so ("host 0.41.0 from ... not offered"). A local test registry's own DLL
+(`tools/registry.py mirror`) is still offered.
+
+`kHostVersion` stays the stock version this branch has merged, because plugins' `min_host` is compared with it. Take a
+newer stock version by merging it here; the merge brings its `kHostVersion`. Don't raise the number by hand. The game
+shows the build as `0.40.2-recording`.
+
+### Releasing the recording build
+
+PB Recorder and this host only work together, so they are released together, as one zip on a release of
+[PB-Recorder](https://github.com/winterkid09/PB-Recorder). `install.sh` downloads the latest one and checks it against
+the `.sha256` beside it.
+
+1. Merge both repositories' changes to their `main`, set `version` in PB Recorder's `info.toml` and add the version to both
+   changelogs.
+2. With both checked out next to each other: `tools/tests/run.sh`, `./build.sh pyrowave`, then `tools/package.sh`. It
+   writes `build/release/ballest-pb-recorder-<version>.zip` and its `.sha256`. Install that zip and record a run with it.
+3. Tag this repository `pb-recorder-v<version>` and PB-Recorder `v<version>`, and push both tags. FLAME's licence
+   (LGPL) asks that the exact source of `version.dll` stays available to those who have the binary, which the tag does.
+4. Create the release for PB-Recorder's tag with the zip and the `.sha256`.
+
+The game offers no update to it: players run `./install.sh` again or unpack the new zip.
+
+### Releasing the stock host
+
+These are the stock repository's steps, kept for merging back.
 
 1. Bump `kHostVersion` in `src/host/plugins.hpp` (and the plugin manager's version if it changed), commit, tag
    (`v0.5.0`) and push the tag.
@@ -71,6 +100,26 @@ plugin's GitHub repo and lists the SHA-256 of every file the game downloads:
    checks each against the registry's SHA-256, renames the running `version.dll` aside (a loaded DLL can be renamed
    but not replaced), puts the new one in its place, and asks for a restart; the old copy is deleted at the next
    start.
+
+The optional PyroWave capture runtime is built separately with `./build.sh pyrowave`. On the first build this fetches
+pinned PyroWave and Granite source revisions and their required Vulkan submodules, then writes
+`build/pyrowave/libpyrowave-shared-1.dll`. It is not required by the host build or offline tests. To include it in a
+local install, build it before `./install.sh --from-build`; the installer also copies `THIRD-PARTY-NOTICES.txt`.
+The DLL must sit beside `version.dll` and requires the system Vulkan runtime and a supported GPU.
+The same optional runtime decodes `V_PYROWAVE` tracks for post-run re-encoding to H.264, H.265 or AV1 MP4. The
+PyroWave track is not an output codec; decoded PyroWave input uses the same predicted-VMAF quality planner, size-cap
+search and smart splitting as other sources. Predictions are estimates, not measured VMAF. PyroWave conversions do not
+update the software-AV1 calibration. If the decoder or GPU is unavailable, the original recording is kept and the
+re-encode reports an error.
+Memory re-encoding holds the source in RAM without recorder-initiated disk spill; it stops on a full buffer or low
+physical memory. With deletion selected only the re-encoded output is written; when that fails, or the game closes first, the source is written to disk.
+Windows may still page memory to disk.
+Fit attempts for memory re-encoding are held in RAM until the best is chosen; the re-encoder waits for physical memory
+when necessary, and logs each attempt and whether it fits. If the retained recording and candidate cannot fit together
+with the safety reserve, it reports an error instead of waiting indefinitely.
+PyroWave capture accepts up to 2000 Mbps (other codecs: 150 Mbps), consumes full-range NV12 directly and reuses frame
+buffers. Every capture encoder warms GPU readback and codec/driver caches in a disposable stream before reporting
+ready; PyroWave additionally primes its real instance's lazy Vulkan resources without writing warm-up frames.
 
 ### Publishing a plugin
 
@@ -133,6 +182,10 @@ The local copy serves them from disk through its `release_base`, which the host 
 | `src/host/widgets.*` | Building and styling the game's own UMG widgets |
 | `src/host/footer.cpp`, `windows.cpp` | Turning the UI model into live widgets, rebuilt whenever the game destroys them |
 | `src/host/plugins.*` | Plugin discovery, manifests, compilation, callbacks, time budgets, loading and unloading at runtime |
+| `src/host/recorder/history.*` | The recorder's history (`recordings.json` in the data folder): every source recording and re-encode with its state, the sources held only in memory, the re-encode queue, and what an earlier session left unfinished. No encoding: `tools/tests/history_test.cpp` checks it offline |
+| `src/host/recorder/history_preview.*` | The history's pictures, in `previews` in the data folder: each recording's title card (else its first frame) and about 30 frames from all over it for the slideshow, read in the background between races |
+| `src/host/recorder/intro.*`, `intro_parts.*` | The re-encodes' intro: `intro` makes the card (blurred preview picture, names, avatar, achievement and time) and fades it into the recording's first frames, no game needed (`tools/tests/intro_test.cpp`); `intro_parts` gathers a map's picture and has the game draw the words in its own font |
+| `src/host/recorder/close_guard.*` | What happens when the game closes: a source that is only in memory or still being written is on disk before the game goes, whatever its re-encode is doing (a small window says so when it takes a while), and with a re-encode under way it asks: finish the re-encodes first (the game stays open and closes by itself when they are done; a race started meanwhile calls that off), close now, or stay. Closing the window and the main menu's quit entry can be called off; any other quit has already been decided by the engine, so there the game is only held until the re-encodes are done. `tools/tests/close_guard_test.cpp` checks it offline |
 | `src/host/registry.*` | registry.json, installs (download, verify, swap in, start) and removals |
 | `src/host/net.*`, `json.*` | HTTPS downloads and requests and SHA-256 with what Windows ships; a small JSON reader |
 | `src/host/settings.*` | `[Setting]` variables: read from the script's metadata, saved, edited, `OnSettingsChanged` |
@@ -156,9 +209,10 @@ The local copy serves them from disk through its `release_base`, which the host 
 | `src/host/prefabs.*` | `Prefabs::` for plugins: the game's prefab files (its Saved\SaveGames\Prefabs) read, written, saved from the selection, placed and deleted through the game's own prefab commands |
 | `src/host/screen.*` | `Screen::Capture`: a picture of the game's view without any UI (the game's own screenshot), cut to a 480 x 300 thumbnail in the plugin's cache folder |
 | `src/host/menubutton.cpp` | Plugin entries in the main menu's own list (`UI::AddMenuButton`) |
+| `src/host/recorder/gamebutton.*` | Clicks on the game's own menu buttons: their shared click event, wrapped once; a click can be kept from the game |
 | `src/host/campaigns.*` | Custom campaigns: the "custom campaigns" tab in the play page's sidebar (a clone of the game's own tab widget), the campaign list and each campaign's screen in the play page's body, and the menu's back button and Escape stepping from a campaign back to the list |
 | `src/host/draw.*` | Shapes plugins draw in the world (tubes, balls, glow and glass), models made solid on the player's own never-published maps, and the camera a plugin takes |
-| `src/host/steam.*` | Steam's flat API: leaderboards, their entries and attached files (UGC), workshop search |
+| `src/host/steam.*` | Steam's flat API: leaderboards, their entries and attached files (UGC), workshop search, names and avatars |
 | `src/host/ghostdata.*` | Replay JSON parsed into samples, looks and splits; positions and checkpoint orders |
 | `src/host/ghosts.*` | Loading a leaderboard's runs (paged, downloaded in parallel, parsed on worker threads), player balls, crowds |
 | `src/host/tracks.*` | The game's tracks and the workshop's, their titles and pictures, and opening them; the player's own never-published map files raced as a race (alone or as a playlist) and maps a plugin ships installed into the player's maps folder |
@@ -170,15 +224,21 @@ The local copy serves them from disk through its `release_base`, which the host 
 | `src/proxy/` | The `version.dll` export stubs (generated from the system DLL's export table) |
 | `plugins/` | The bundled plugins: Plugin Manager (the footer entry; with the Classic theme, its classic menu: console, plugin browser) and Hello World (an example) |
 | `third_party/angelscript/` | AngelScript 2.38.0 (zlib license): the engine and the string, array and script builder add-ons |
+| `third_party/svt-av1/` | The license and patent notices of [SVT-AV1-HDR](https://github.com/juliobbv-p/svt-av1-hdr), a fork of SVT-AV1 (the notices are the same). `build.sh` builds the library itself (v4.3.1, pinned to a commit) from source into `build/svtav1/` |
+| `third_party/flame/` | [FLAME](https://github.com/marcoarment/flame) (LGPL), a LAME made for low bit rates: the recorder's MP3 encoder (`src/host/recorder/audio_encoder.*`). `build.sh` builds it once into `build/flame/`. Opus (v1.6.1, pinned to a commit) is fetched and built into `build/opus/` |
 
 ## Build
 
-Needs [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) (the x86_64 UCRT build) extracted to
-`tools/llvm-mingw`, and bash (Git Bash is fine). No Visual Studio.
+Needs [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) (the x86_64 UCRT build)
+extracted to `tools/llvm-mingw` (`tools/fetch_compiler.sh` does that on Linux), and bash (Git Bash is fine). No Visual Studio. The first build also needs git,
+[CMake](https://cmake.org/download/) and [NASM](https://www.nasm.us/) (on PATH, or extracted to `tools/cmake` and
+`tools/nasm`) to build SVT-AV1 and Opus.
 
 ```bash
 ./build.sh            # build/version.dll (plus build/version.sym.dll with symbols, for tools/symbolize.py)
 ./build.sh install    # also copies version.dll and the bundled plugins into the game folder
+./build.sh pyrowave   # build/pyrowave/libpyrowave-shared-1.dll, PB Recorder's optional PyroWave runtime
+tools/tests/run.sh    # the offline tests, without the game (on Linux under Wine: apt install wine64)
 ```
 
 `install` uses the default Steam path; set `BALLEST_GAME_DIR` to the game's `Binaries\Win64` folder if yours is
@@ -211,6 +271,31 @@ Measured 2026-11-03 with Proton Experimental 11.0 and host 0.33.2:
   table, though, and names each thunk `win<Interface>_<version>_<Method>`, so under Wine the host reads that table
   once (`ReadThunks`) and finds a method by name when the address isn't there (`ThunkOf`). The log says how many
   were found that way per interface. Should Proton ever strip the DLL, those methods report missing as before.
+
+## The graphics card's AV1 settings
+
+Measured 2026-12-23 on an RX 7900 XTX (driver 32.0.32031.5009) with five 20-second 1080p120 clips of the game at 4 to
+25 Mbit/s. The recorder asks the encoder for a balance of quality and speed (`CODECAPI_AVEncCommonQualityVsSpeed`,
+`kAv1RecordingQuality` and `kAv1ReencodeQuality` in `video_encoder.cpp`):
+
+| Setting | Used for | Speed at 1080p | Encoder time a frame | Bits for the same VMAF |
+|---|---|---|---|---|
+| 0 to 30 | recordings (0) | 525 to 710 fps | 1.4 ms | 11% more |
+| 33 to 67 | the driver's own choice | 218 fps | 4.6 ms | (compared with this) |
+| 75 to 100 | re-encodes (100) | 117 fps | 8.5 ms | 1.7% fewer |
+
+- **There are only these three steps**: every value tried within one gives the same file. At 120 fps the middle one keeps the
+  encoder about 55% busy, against 17% for the fastest, and it can't follow a 240 fps recording.
+- **AMD's own library** (AMF) can also look ahead (pre-analysis), which Media Foundation can't turn on. At its best that
+  took 3.8% fewer bits on average: 14% on the hardest 8-bit clip, but 4% more on the 10-bit one. Two of several hundred such
+  test encodes ended at once with no error, for a reason not found, so it isn't used: the encoder runs inside the game,
+  where a crash would lose the run being recorded.
+- **SVT-AV1-HDR on the processor** needs about half the bits the graphics card does for the same VMAF.
+- **The size prediction** for this encoder (`kConversionBitsPerPixel`) is an estimate, and too low: on these clips VMAF 95
+  took about 0.050 bits a pixel, with an exponent of 0.93 (`reencode_plan.hpp`). It stays until H.264 and H.265 are measured
+  on the same clips, as changing one alone would make the codecs' predictions misleading beside each other.
+
+To measure again, see the head of `tools/tests/reencode_lab.cpp`.
 
 ## Testing and debugging
 

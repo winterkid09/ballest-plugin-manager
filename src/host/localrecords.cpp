@@ -208,8 +208,6 @@ bool Suppress(const std::string& levelName, std::string* error) {
     return true;
 }
 
-void Unsuppress(const std::string& levelName) { gSuppressed.erase(levelName); }
-
 bool Read(const std::string& levelName, double* best, int* splits, int* samples) {
     *best = 0;
     *splits = *samples = 0;

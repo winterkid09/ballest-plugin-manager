@@ -29,7 +29,6 @@ struct Rect {
     double x = 0, y = 0, w = 0, h = 0;
     bool ok = false;
     double Right() const { return x + w; }
-    double Bottom() const { return y + h; }
     bool Has(double px, double py) const { return ok && px >= x && px < x + w && py >= y && py < y + h; }
 };
 Rect Bounds(Obj widget);                         // where a widget was last drawn, in widget units of the viewport
@@ -75,7 +74,8 @@ Obj LoadPicture(const std::wstring& file);       // a PNG/JPEG file as a texture
 // One of the host's own pictures (src/host/pictures, built into the DLL: "slot-ball.png", "globe.png", "glow-halo.png", ...),
 // written to the host's cache folder the first time and loaded from there; null if it can't be.
 Obj Picture(const char* name);
-
+// The PNG bytes of one of those pictures, as built into the DLL (valid for the process's life); false if there is none.
+bool PictureBytes(const char* name, const unsigned char** data, size_t* size);
 // A screen of its own: a UserWidget on the viewport whose root is a canvas. Made again after a map change.
 struct Screen {
     eng::Weak host, tree, canvas;
@@ -150,7 +150,6 @@ void RoundBrush(Obj widget, const char* brush, double tl, double tr, double br, 
 void OutlineBrush(Obj widget, const char* brush, float width, const Color& c);
 
 // Plain UMG pieces for scrolling lists inside a panel (the browser's grid).
-Obj Spawn(const char* cls, Obj tree);
 Obj TextBlock(Obj tree, const std::string& s, double px, const Color& c, const char* face = "Regular");
 Obj Rounded(Obj tree, const Color& fill, double radius, ui::widgets::Margin padding);
 Obj Sized(Obj tree, Obj child, double w, double h);

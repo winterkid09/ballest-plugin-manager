@@ -39,6 +39,10 @@ if [ -f "$GAME/version.dll" ]; then
     say "version.dll is not the plugin manager's; left alone"
   fi
 fi
+# The recording build's PyroWave runtime and the licences beside it.
+for file in libpyrowave-shared-1.dll THIRD-PARTY-NOTICES.txt; do
+  [ -e "$GAME/$file" ] && run rm -f "$GAME/$file" && done_ "removed $file"
+done
 for old in "$GAME"/version.dll.old-*; do
   [ -e "$old" ] && run rm -f "$old" && done_ "removed $(basename "$old") (left by an update)"
 done

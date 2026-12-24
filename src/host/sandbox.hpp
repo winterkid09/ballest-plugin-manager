@@ -28,7 +28,6 @@ long LoopbackDatagrams();       // datagrams let through that way so far
 // In a player's game, before Create Together hosts or joins: Steam's networking sockets can't open plain IP sockets
 // (ConnectByIPAddress / CreateListenSocketIP refused), only peer-to-peer ones through Steam's relay.
 bool RefuseSteamIpSockets();
-long IpSocketsRefused();
 bool Flagged();                 // the flag is there (before InstallEarly has read it)
 bool Interactive();             // a copy the player uses (interactive.txt): normal window and sound, every block kept
 std::wstring OwnHostPath();     // a test copy's own host build, run in place of the installed one when it exists
@@ -42,5 +41,9 @@ bool MuteAudio();
 
 // For the test channel: the calls the game would make, through the same paths it uses, so the blocks can be checked.
 std::string SelfTest();
+
+// Sandboxed or not: replaces a function the game exe imports (its entry in the import table, no game code). False when
+// the exe doesn't import it.
+bool ReplaceImport(const char* dll, const char* function, void* replacement, void** original);
 
 }  // namespace sandbox

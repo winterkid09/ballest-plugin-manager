@@ -1,0 +1,22 @@
+// The game's part of a re-encode's intro (intro.hpp): the current map's preview picture and the names in the game's own
+// font, gathered once per map while it loads. The game draws the names (its font's files can't be used outside it):
+// into a texture of its own, read back as coverage. Game thread only.
+#pragma once
+#include <memory>
+
+#include "intro.hpp"
+#include "native_capture.hpp"
+
+namespace introparts {
+
+// Each frame while a recorder is on (its history shows the card, also when no re-encode opens with it). Gathers the map's parts a moment after it opened, never
+// during a race or its countdown (reading a texture back waits for the graphics card, a few milliseconds).
+void Frame();
+// The current map's parts, gathered now if they weren't yet; null when there is no map.
+std::shared_ptr<const recording::intro::Parts> Now();
+// `parts` with what the run achieved, its icon and its time. An Unknown achievement leaves only the time. A Top 10 with a
+// known `rank` (2 to 10) has that place's icon.
+std::shared_ptr<const recording::intro::Parts> WithRun(const recording::intro::Parts& parts, recording::Achievement achievement,
+                                                       int rank, double seconds);
+
+}  // namespace introparts

@@ -1,0 +1,223 @@
+// The recorder's history: every source recording it kept and every re-encode made (or to be made) from one, with what
+// became of each. It is written to %LOCALAPPDATA%\Ballest\Saved\PluginManager\recordings.json on every change, so a
+// re-encode that was waiting or under way when the game closed is still known at the next start. Also the re-encode
+// queue (one at a time, in the order they were asked for unless the player switches to another) and the sources that exist only in memory.
+//
+// Records and files only: the encoding is in reencode.cpp. Every function may be called from any thread.
+#pragma once
+
+#include "native_capture.hpp"
+
+#include <wrl/client.h>
+#include <objidl.h>
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace recording::history {
+
+// Saving: being written to its file. Memory: only in memory, lost if the game closes. Disk: its file is there.
+// Removed: its file was deleted (by the recorder after a re-encode, or by the player). Lost: it never reached a file.
+enum class SourceState { Saving, Memory, Disk, Removed, Lost };
+enum class JobState { Queued, Running, Finished, Failed };
+
+struct Source {
+    uint64_t id = 0;
+    std::string plugin, track, error;
+    double time = 0;                    // the run's, in seconds
+    int64_t recordedAt = 0;             // seconds since 1970
+    std::wstring path;                  // its file; for one in memory, the file it would be saved as
+    SourceState state = SourceState::Saving;
+    uint64_t bytes = 0;
+    Options options;                    // what it was recorded with
+    Achievement achievement = Achievement::Unknown;
+    int rank = 0;                       // Clip::rank; also 0 for one recorded before it was kept
+    int64_t countdown = -1;             // Clip::countdown
+};
+// A finished try at a file that has to get under the cap: `size` is what the search goes by, `bytes` the size of its file
+// (`<source's name>.job<id>.fit<n>.mp4`, n from 1). With it, a re-encode the closing game interrupted goes on with the next try.
+// `bytes` is 0 for one that has no file: of the tries of a source in memory only the best is kept, in memory too, and it
+// is written when the game closes.
+struct Try {
+    int64_t start = 0;                  // of the part of the recording it is of (100 ns units)
+    Codec codec = Codec::H264;
+    bool hardware = false;
+    double setting = 0;                 // the CRF, or the bit rate
+    uint64_t size = 0, bytes = 0;
+};
+struct Job {
+    uint64_t id = 0, source = 0;
+    JobState state = JobState::Queued;
+    Options options;                    // the source's, with this re-encode's own settings
+    std::vector<std::wstring> outputs;  // the files made
+    std::wstring there;                 // the first of them that is still there, "" when none is (not saved)
+    uint64_t outputBytes = 0;           // all of them together
+    std::string error;
+    // A re-encode cut into parts: how many, and the finished ones (still under temporary names) that a re-encode
+    // interrupted by the game closing takes up again instead of making them anew.
+    uint64_t parts = 0;
+    std::vector<std::wstring> partsDone;
+    uint64_t sooner = 0;                // the one with the highest goes first; among equals the one asked for first
+    std::vector<Try> tries;             // of the file being made, in order
+    unsigned crashes = 0;               // times the game ended without closing normally while it ran
+};
+// A re-encode stopped this many times by the game crashing is not started by itself again: it may be the cause.
+constexpr unsigned kMostCrashes = 3;
+
+// --- records ---------------------------------------------------------------------------------------------------------
+uint64_t AddSource(const std::string& plugin, const Clip& clip, const Options& options);
+void SourceOnDisk(uint64_t source, const std::wstring& path, uint64_t bytes);
+void SourceLost(uint64_t source, const std::string& error);
+void SourceRemoved(uint64_t source);
+// Where a source's intro card (intro.hpp) is, or would be: a picture in the data folder that lasts as long as the source.
+std::wstring IntroFile(uint64_t source);
+// Adds a re-encode of `source` with `options` to the end of the queue; its id.
+uint64_t AddJob(uint64_t source, const Options& options);
+bool JobStarted(uint64_t job);          // false when it was cancelled: it must not run
+void JobStopped(uint64_t job);          // it gave way to another (SwitchTo): queued again, its finished parts kept
+void JobParts(uint64_t job, uint64_t parts);
+void JobFitted(uint64_t job, unsigned width, unsigned height, unsigned fps);    // the picture and rate it settled on (Options::fitSize)
+void JobPartDone(uint64_t job, const std::wstring& file);     // forgets its tries
+void JobTries(uint64_t job, const std::vector<Try>& tries);
+// The best try so far of a source in memory: tries[index] of the job, until its tries are forgotten. `write` puts it into
+// its file and returns its size there (throws Failure).
+struct HeldTry {
+    size_t index = 0;
+    Microsoft::WRL::ComPtr<IStream> file;
+    bool fullRange = false;
+    std::function<uint64_t(IStream*)> write;
+};
+void HoldTry(uint64_t job, HeldTry held);
+bool FindHeldTry(uint64_t job, HeldTry& out);
+void SaveHeldTries(uint64_t job = 0);   // writes them (0: every job's), so that another run or session can go on after them
+void JobEnded(uint64_t job, bool ok, const std::vector<std::wstring>& outputs, const std::string& error);
+void Drop(uint64_t job, const std::string& error);          // a queued one that cannot be run: out of the queue, failed
+bool Find(uint64_t source, Source& out);
+bool FindJob(uint64_t job, Job& out);
+std::vector<Source> Sources(const std::string& plugin);     // newest first
+// The ids of those that still have something to show, newest first: a file on disk (its own or a re-encode's), one only in
+// memory or being saved, or a re-encode to come.
+std::vector<uint64_t> WithFiles(const std::string& plugin);
+std::vector<Job> Jobs(uint64_t source);                     // oldest first
+// Changes whenever anything above does (and when the file of a source or re-encode is found to be gone, or back: looked
+// at in the background, every few seconds at most, while this is being asked).
+unsigned Version();
+void Changed();                         // something shown with the history did, that is not in its file
+// The picture of a source, and the folder of the ones its slideshow is made of (made by history_preview.hpp; deleted when the
+// history forgets the source).
+std::wstring PreviewFile(uint64_t source);
+std::wstring OldPreviewFile(uint64_t source);       // an earlier version's, always the first frame
+std::wstring FramesFolder(uint64_t source);
+
+// --- which sources may be deleted ----------------------------------------------------------------------------------------
+// The largest source, in bytes, that is kept once a re-encode of it succeeded, for each Achievement up to WorldRecord.
+// A larger one is deleted. 0 keeps none.
+using KeepSizes = std::array<uint64_t, 8>;
+// Sets `plugin`'s sizes. One smaller than a less impressive achievement's is raised to it.
+void SetKeepSizes(const std::string& plugin, KeepSizes sizes);
+bool HasKeepSizes(const std::string& plugin);
+// Whether the sizes, as they are now, let `source` be deleted after a successful re-encode. True for a plugin that never
+// set any. It says nothing about whether a re-encode succeeded: that is for the caller to know.
+bool MayDelete(uint64_t source);
+
+// --- sources in memory -------------------------------------------------------------------------------------------------
+// Keeps `memory` (a source's whole file) until Release. The source's state becomes Memory.
+void Hold(uint64_t source, IStream* memory);
+Microsoft::WRL::ComPtr<IStream> Held(uint64_t source);      // a view of its own from the start; null when not held
+void Release(uint64_t source);
+// Writes a source held in memory to its file (under another name if that is taken) and waits for it; its state becomes
+// Disk. True when it is on disk, also when it already was. A second call for the same source waits for the first.
+bool SaveHeld(uint64_t source, std::string& error);
+
+// --- deleting files because the player asked -----------------------------------------------------------------------------
+// Only one on disk that no re-encode is queued for or reading. MarkDeleted makes it Removed at once, so nothing starts to
+// use it (false, with the reason, when it can't be); DeleteMarked then deletes the file, which can take a while. When that
+// fails the source is on Disk again and its error says why.
+bool MarkDeleted(uint64_t source, std::string& error);
+void DeleteMarked(uint64_t source);
+// The same for all the files of a re-encode that has ended: its `there` is empty at once, and names what is left on failure.
+bool MarkJobDeleted(uint64_t job, std::string& error);
+void DeleteMarkedJob(uint64_t job);
+
+// --- the queue ---------------------------------------------------------------------------------------------------------
+// Waits, from its construction, until this re-encode is the first in the queue and nothing else runs, or until it is
+// cancelled (see Cancelled); the next one's turn comes when it is destroyed. Current() is about this job until then.
+class Turn {
+public:
+    explicit Turn(uint64_t job);
+    ~Turn();
+    void StayQueued() { stay_ = true; }     // the job keeps its place when this is destroyed: it will take another turn
+    Turn(const Turn&) = delete;
+    Turn& operator=(const Turn&) = delete;
+private:
+    uint64_t job_;
+    bool stay_ = false;
+};
+// The re-encode of `source` waiting last in the queue takes over deleting the source: true when there is one, and then
+// the caller must leave the source alone.
+bool PassDeletionOn(uint64_t source);
+bool Waiting(uint64_t source);          // a re-encode of `source` is in the queue
+bool Needed(uint64_t source);           // the same, or one is running
+void SkipQueue(uint64_t job);           // it runs without waiting for its turn
+// Takes a queued re-encode out of the queue and the history, with the parts it had finished. What waits for its turn finds
+// out by Cancelled, and must then see to a source that is only in memory. False, with the reason, when it isn't queued.
+bool Cancel(uint64_t job, std::string& error);
+bool Cancelled(uint64_t job);
+// Makes a queued re-encode the next one, before all others, and asks the one whose turn it is to stop and wait right
+// behind it (Progress::stop). False, with the reason, when `job` isn't queued.
+bool SwitchTo(uint64_t job, std::string& error);
+// Queued re-encodes left by an earlier session that nothing runs yet, oldest first; each is given out once. `policy`
+// becomes theirs. Those whose source is gone are marked as failed instead.
+std::vector<uint64_t> TakeUnfinished(const std::string& plugin, RunPolicy policy);
+
+// What the running re-encode is doing (there is one at a time).
+struct Progress {
+    std::atomic<uint64_t> job{0};
+    std::atomic<uint64_t> stop{0};      // the job that is to stop: cancelled, or another was switched to
+    std::atomic<unsigned> part{0}, parts{0}, attempt{0}, permille{0};
+    std::atomic<bool> paused{false};    // waiting for a race to end
+};
+Progress& Current();
+// A race is on (the game thread keeps this current): re-encodes pause or slow down while it is. It belongs to no recorder:
+// a re-encode goes on, and still makes way for races, when the recorder that made its source has been turned off.
+std::atomic<bool>& RunActive();
+// The game closes once the re-encodes are done (close_guard.hpp): they no longer make way for a race.
+std::atomic<bool>& FinishingUp();
+bool MakeWay();                         // a race is on, and re-encodes pause or slow down for it
+
+// --- closing the game ---------------------------------------------------------------------------------------------------
+struct Unfinished {
+    unsigned unsaved = 0;               // sources only in memory, or not completely written yet
+    unsigned writing = 0;               // those of them being written now
+    uint64_t bytes = 0;                 // of the ones in memory
+    std::string unsavedNames;           // "Park (0:27.184), ..." of the first few
+    unsigned running = 0, queued = 0;   // re-encodes
+};
+Unfinished Pending();
+bool Used();                            // there is anything in the history
+// Writes every source held in memory to disk, waits for those being written for as long as the disk takes them, and writes
+// the held tries of re-encodes. False with the reason if a source failed.
+bool SaveEverything(std::string& error);
+void ClosingNormally();                 // so an interrupted re-encode is not counted as a crash
+
+// `text` as a file name: what Windows does not allow in one replaced, at most 64 characters. "" when nothing is left.
+std::wstring CleanName(const std::string& text);
+// The name of the folder in the recordings folder that everything recorded on the map `track` goes into.
+std::wstring FolderName(const std::string& track);
+void MakeFolderOf(const std::wstring& file);        // the folder `file` is in, when it is not there yet (not the ones above it)
+
+std::string Utf8(const std::wstring& text);
+std::wstring Wide(const std::string& text);
+// Moves `from` to `stem` + ext, or `stem (n)` + ext if that exists; the new path, "" if it could not be moved.
+std::wstring MoveUnique(const std::wstring& from, const std::wstring& stem, const std::wstring& ext);
+// Writes all of `memory` to a new file at `path`; throws Failure. `temporary`: a file that fails is removed.
+void WriteStream(IStream* memory, const std::wstring& path, bool temporary);
+
+// Tests: forget everything in memory, so the next call reads the file again as a new session would.
+void ReloadForTest();
+}

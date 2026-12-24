@@ -25,10 +25,8 @@ struct OfficialTrack {
     std::string level, group;           // group: "season 1", "season 2", ..., "collabs", "trials"
 };
 std::vector<OfficialTrack> OfficialTracks();
-std::vector<std::string> Official();                    // level names, in the circuit's order (TryEnterLevelByIndex)
 std::string Title(const std::string& level);            // its descriptive name ("01" for the circuit's), or ""
 std::string Image(const std::string& level);            // its preview picture (a game texture path), or ""
-bool OpenOfficial(int index);
 bool Open(const std::string& level);                    // as the game's own play button does
 
 // A workshop search: results arrive later (SearchState "searching" until then).

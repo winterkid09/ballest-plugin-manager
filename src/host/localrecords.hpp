@@ -29,7 +29,6 @@ void Frame();                   // clears asked for earlier, once their map is r
 // player's own never-published one (a track of another kind with the same name keeps its records). Several levels may
 // be suppressed.
 bool Suppress(const std::string& levelName, std::string* error);
-void Unsuppress(const std::string& levelName);
 // The game's record for the level as the profile holds it now: best time (seconds, 0 none), whether found.
 bool Read(const std::string& levelName, double* best, int* splits, int* samples);
 int Medal(const std::string& levelName);        // the profile's medal for the level (Enum_MedalGranted), -1 none

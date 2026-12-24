@@ -18,7 +18,6 @@ namespace steam {
 
 bool Available();                       // the game's Steam DLL is loaded and has everything used here
 void Frame();                           // polls the requests under way; call once a frame
-int Pending();                          // requests under way
 // Any Steam API call's result (a SteamAPICall_t), polled with the rest: `done` gets the callback struct (`size` bytes,
 // callback id `callback`), or null if the call failed. For other modules' calls (lobby.cpp).
 void Await(uint64_t call, int callback, int size, std::function<void(const uint8_t* result, bool failed)> done);
@@ -86,6 +85,9 @@ void QueryWorkshop(const Query& query, std::function<void(bool ok, std::vector<D
 std::string PersonaName(uint64_t steamId);
 bool RequestPersona(uint64_t steamId);
 uint64_t OwnSteamId();
+// A Steam user's avatar as Steam shows it (184x184, or 64x64 if that is all there is): RGBA, rows top down. False while
+// Steam doesn't have it yet (asking for it starts the download) and for a user without one.
+bool Avatar(uint64_t steamId, uint32_t& width, uint32_t& height, std::vector<uint8_t>& rgba);
 
 // A Steam Web API auth ticket for this player, per plugin (ISteamUser::GetAuthTicketForWebApi), so the plugin's server can
 // check who is asking (ISteamUserAuth/AuthenticateUserTicket with the same identity). The identity is always
