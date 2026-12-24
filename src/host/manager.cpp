@@ -3319,6 +3319,7 @@ struct ChoiceList {
     bool custom = false;                    // its row draws its own list (the theme's)
 };
 std::vector<ChoiceList> gChoices;           // the dropdowns drawn this frame (the open one's list goes over everything)
+std::string gChoiceShown, gChoiceFocus;     // the open list as last drawn, and its option the keys or a pad were on
 std::map<std::string, std::string> gFieldShown;
 
 constexpr double kCtlW = 400, kRowH = 56;
@@ -4597,26 +4598,53 @@ void SettingsOverlay(Layer& wl, const Rect& area, double t) {
         drawn = true;
         if (c.custom) continue;
         pmui::Level(kDropLevel);
-        Rect list{c.r.x, c.r.B() + 6, c.r.w, 12 + 40.0 * static_cast<double>(c.options.size())};
-        if (pmui::OnScreen(o, list).B() > o.clip.B() - 8) list.y = c.r.y - 6 - list.h;     // (no room under it: above)
+        // under its box, or above it when only that side has room; too long for either: on the roomier side, scrolling
+        constexpr double kOptionH = 40, kListPad = 6;
+        const double content = kOptionH * static_cast<double>(c.options.size()), full = content + 2 * kListPad;
+        const Rect box = pmui::OnScreen(o, c.r);
+        const double under = o.clip.B() - 8 - (box.B() + 6), above = box.y - 6 - (o.clip.y + 8);
+        const bool down = full <= under || (full > above && under >= above);
+        const double listH = std::min(full, std::max(kOptionH + 2 * kListPad, down ? under : above));
+        const Rect list{c.r.x, down ? c.r.B() + 6 : c.r.y - 6 - listH, c.r.w, listH};
+        const Rect rows{list.x, list.y + kListPad, list.w, list.h - 2 * kListPad};
         Glow(o, "choice.shadow", 600, list, kBlack, 0.8);
         pmui::Box(o, "choice.b", 601, list, kPopup, 12).Outline(2, kPopupRing);
+        Layer& in = pmui::Group(o, "choice.in", 602, rows, true);
+        Scroll& s = gS.scrolls["choice.scroll"];
+        if (gChoiceShown != c.key) {        // (just opened: the option in use in the middle)
+            gChoiceShown = c.key;
+            gChoiceFocus.clear();
+            s.pos = s.target = std::max(0.0, kOptionH * (c.current + 0.5) - rows.h / 2);
+        }
+        // the keys or a pad moved to an option: the ones next to it are scrolled into sight, to be moved to next
+        if (const std::string focus = pmui::Navigating() ? pmui::Focus() : ""; focus != gChoiceFocus) {
+            gChoiceFocus = focus;
+            for (size_t n = 0; n < c.options.size(); ++n) {
+                if (focus != "choice." + std::to_string(n)) continue;
+                const double top = kOptionH * static_cast<double>(n);
+                s.target = std::min(std::max(s.target, top + 2 * kOptionH - rows.h), std::max(0.0, top - kOptionH));
+            }
+        }
+        const double scrolled = Scrolled("choice.scroll", in, {0, 0, rows.w, rows.h}, content);
+        const double barW = s.max > 0.5 ? 12 : 0;
         for (size_t n = 0; n < c.options.size(); ++n) {
-            const Rect r{list.x + 6, list.y + 6 + 40.0 * static_cast<double>(n), list.w - 12, 40};
+            const Rect r{6, kOptionH * static_cast<double>(n) - scrolled, rows.w - 12 - barW, kOptionH};
             const std::string k = "choice." + std::to_string(n);
-            const double h = Ease(k, pmui::Over(o, r));
+            const double h = Ease(k, pmui::Over(in, r));
             const bool current = static_cast<int>(n) == c.current;
-            pmui::Box(o, k + ".b", 602, r, A(kWhite, 0.08 * h), 8);      // (hovered: a faint lift, as the sort's list: Lvcid)
-            pmui::Text(o, k + ".t", 603, c.options[n], 17, "Regular", current ? kLime : Mix(kRowLabel, kWhite, h), r.x + 12, r.Cy());
-            if (pmui::Click(o, r, k)) {
+            pmui::Box(in, k + ".b", 1, r, A(kWhite, 0.08 * h), 8);       // (hovered: a faint lift, as the sort's list: Lvcid)
+            pmui::Text(in, k + ".t", 2, c.options[n], 17, "Regular", current ? kLime : Mix(kRowLabel, kWhite, h), r.x + 12, r.Cy());
+            if (pmui::Click(in, r, k)) {
                 if (c.pick) c.pick(static_cast<int>(n));
                 gS.choiceOpen.clear();
             }
         }
+        ScrollBar(in, "choice.scroll", 20, {rows.w - 12, 2, 5, rows.h - 4}, rows.h);
         if (pmui::PressedOutside(o, list) && pmui::PressedOutside(o, c.r)) gS.choiceOpen.clear();
         pmui::Level(kBarLevel);
     }
     if (!drawn) gS.choiceOpen.clear();
+    if (gS.choiceOpen.empty()) gChoiceShown.clear();
 }
 
 // --- the console --------------------------------------------------------------------------------------------------------------

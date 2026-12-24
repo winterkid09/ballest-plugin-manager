@@ -34,3 +34,5 @@ Based on the stock plugin manager 0.40.2, which the game shows as `0.40.2-record
 ### Fixed
 
 - The plugins' footer buttons went missing after entering a map from another one.
+- A long list on a plugin's settings page (Screen Filters' Filter, for one) opened upwards and was cut off at the top. It
+  now opens on the side with more room and scrolls when it doesn't fit.
