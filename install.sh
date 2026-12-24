@@ -63,7 +63,7 @@ if [ $FROM_BUILD = 1 ]; then
   RECORDER=${PB_RECORDER_DIR:-$HERE/../ballest-PB-Recorder}
   if [ -f "$RECORDER/info.toml" ]; then
     mkdir -p "$RELEASE/plugins/pb-recorder"
-    cp "$RECORDER/info.toml" "$RECORDER/LICENSE" "$RELEASE/plugins/pb-recorder/"
+    cp "$RECORDER/info.toml" "$RECORDER/icon.png" "$RECORDER/LICENSE" "$RELEASE/plugins/pb-recorder/"
     # the scripts info.toml lists, in their folders
     sed -n 's/^files = \[\(.*\)\].*/\1/p' "$RECORDER/info.toml" | tr -d '\r" ' | tr ',' '\n' | while IFS= read -r file; do
       mkdir -p "$RELEASE/plugins/pb-recorder/$(dirname "$file")"
