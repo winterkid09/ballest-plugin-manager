@@ -20,7 +20,8 @@
 
 namespace registry {
 
-constexpr const char* kDefaultUrl = "https://raw.githubusercontent.com/AnythingGoes-ballest/ballest-plugin-manager/main/registry.json";
+// This build's own list: upstream's plugins with PB Recorder, and no "host" entry, as upstream's host can't record yet.
+constexpr const char* kDefaultUrl = "https://raw.githubusercontent.com/winterkid09/ballest-plugin-manager/native-recording/registry.json";
 
 struct Entry {
     std::string id, name, description, author, repo, path, version, commit, minHost;

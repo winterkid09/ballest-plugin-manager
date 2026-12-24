@@ -37,7 +37,7 @@ You need [Git for Windows](https://git-scm.com/download/win), which comes with G
 Open **Git Bash** and run:
 
 ```bash
-git clone https://github.com/winterkid09/ballest-plugin-manager.git
+git clone -b native-recording https://github.com/winterkid09/ballest-plugin-manager.git
 ```
 
 Downloads this repo, which contains the installer.
@@ -61,7 +61,8 @@ If the installer can't find the game, give it the folder:
 ./install.sh --game "C:\Program Files (x86)\Steam\steamapps\common\Ballest of Them All\Ballest\Binaries\Win64"
 ```
 
-**Updating:** run `git pull` and `./install.sh` again, or accept the plugin manager's update when the game offers one.
+**Updating:** run `git pull` and `./install.sh` again. The game offers updates of your plugins, but none of this plugin
+manager.
 
 ### Linux and Steam Deck
 
@@ -75,7 +76,7 @@ Close the game.
 **With the installer:** open a terminal (Konsole on the Steam Deck) and run the same three commands as above:
 
 ```bash
-git clone https://github.com/winterkid09/ballest-plugin-manager.git
+git clone -b native-recording https://github.com/winterkid09/ballest-plugin-manager.git
 cd ballest-plugin-manager
 ./install.sh
 ```

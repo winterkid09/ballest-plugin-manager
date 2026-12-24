@@ -60,6 +60,13 @@ plugin's GitHub repo and lists the SHA-256 of every file the game downloads:
 - To test a registry before publishing, put a `file:///` URL in
   `%LOCALAPPDATA%\Ballest\Saved\PluginManager\registry_url.txt` (see `tools/registry.py mirror`).
 
+### The recording build's own list
+
+This build reads `registry.json` from this repository's `native-recording` branch (`kDefaultUrl` in
+`src/host/registry.hpp`), so that browse lists PB Recorder. The list is upstream's plus PB Recorder. To bring in upstream's
+newer plugins, merge its `main` here. It has no `host` entry on purpose: upstream's releases can't record yet, so offering
+one would remove recording. Leave the entry out when a merge brings it back.
+
 ### Releasing the recording build
 
 Players install this host with `install.sh`, which downloads this repository's latest release and checks it against the
