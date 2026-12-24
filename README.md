@@ -30,7 +30,7 @@ The plugin manager is free. If you'd like to support its author anyway, you can
 
 ## Install
 
-> **1.0.0 is not released yet.** Until it is, the installer takes the newest test release.
+> **This build is in beta.** The installer takes the newest test release.
 
 You need [Git for Windows](https://git-scm.com/download/win), which comes with Git Bash. Close the game first.
 

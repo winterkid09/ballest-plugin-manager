@@ -4,7 +4,27 @@ What the recording build adds to the stock [Ballest plugin manager](https://gith
 Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s, which this build is made for; the format is
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [1.0.0] - unreleased
+## [1.0.0-beta.2] - 2026-12-24
+
+Shown in the game as 0.40.2.2.
+
+### Added
+
+- The game can offer a new version of this build as an update.
+
+### Changed
+
+- Every recording and re-encode has a name of its own: `Src00` for the source, `Enc01` and up for its re-encodes, then the
+  encoder. Nothing is written over; older videos keep their names.
+
+### Fixed
+
+- "Slow down re-encoder" paused re-encodes that were already waiting or running.
+- PyroWave recordings that couldn't keep up never lowered the frame rate or the resolution.
+- Changed recording settings weren't used for as long as the player kept restarting.
+- `install.sh --from-build` left out PB Recorder's icon.
+
+## [1.0.0-beta.1] - 2026-12-24
 
 Based on the stock plugin manager 0.40.2.
 
