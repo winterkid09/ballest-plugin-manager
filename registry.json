@@ -942,22 +942,23 @@
       "description": "Records your runs and saves a video when you set a personal best.",
       "author": "Winter",
       "repo": "winterkid09/ballest-PB-Recorder",
-      "version": "1.0.0",
-      "commit": "a2399acee32ec77edb86bb520b722634cc10b753",
-      "min_host": "",
-      "icon": "",
+      "version": "1.0.1",
+      "commit": "16fbdbdec800ba69271fc624f2af6fb88194f004",
+      "min_host": "0.40.2.2",
+      "icon": "icon.png",
       "dependencies": [],
       "files": {
-        "info.toml": "6bebab868ac2ece1ebb224b3bd04667def07890df8722c90ae2543dce530940b",
+        "info.toml": "7d38c6c2f256dd4106d6547eeb1f8a97c76e9c571c12594159db3ff0052ce8fb",
         "src/constants.as": "bb86e1721b4838ad8104f6afe691d84e1ba99fcf9da164cb3417ff93d2837f2a",
         "src/controls.as": "7f73623d2a632c747c2daf4e8cac0978f30ea132ae40b529fe93c43172b7cdfe",
-        "src/state.as": "6fae62586c6b11c4f77a6a13a168b961803413fdc1c4154e9ca5c98db2e60fae",
-        "src/recorder-tab.as": "55603dd2347397051fe8f506c5fbe5ab5c3bbe472de847004da69873b6d397d2",
+        "src/state.as": "2ec0aa03af64a665bb0afc28acde8b7a83b3a833462b6c246c9d2e3d954e38f8",
+        "src/recorder-tab.as": "aa2af98ed534a606dd7658e0f41ad9cccf92a01c2c73a5b28c8bc7c43ea17133",
         "src/reencoder-tab.as": "56f176596a743301ab7ac748bf790a617a4a646a5242f8a8c9a9d6afdda9fdbd",
-        "src/history-tab.as": "a51463c723988729f4c19a6b40c854cc082a8bcfef96f2ec23a9f6328744f839",
+        "src/history-tab.as": "20e130933c38af9ed1a65c7ac29cfdeda708bca8d9099ff79b0aa9d0310c5957",
         "src/recorder-sections.as": "25601ebc08f30c0ab818c81f324d7032420362864feb6294c51eace05754d2ff",
         "src/debug-tab.as": "983a1fa1f37d28a9284efac1890e2aa7e2d94c4a4130ec963d7e9075bbeb34e4",
-        "main.as": "0a41bf949f1cc35554e1ad019ecddb840a93111cb2d1faf884e78bb5b56d591b"
+        "main.as": "776d404948f177ee2037cb40246a21f8f6863c1056ef3848ee6f66fa9966e131",
+        "icon.png": "1d1e621445702bfbb64b79abb18f94b8aea7beba637b133f3e7d8b7d1854adf9"
       },
       "category": "utilities",
       "priority": 60,
@@ -1312,5 +1313,20 @@
         "icon.png": "79b4fb9125d9d0bc9fd4516ea583b0148de3a68c8c7b1114f5298a3c306f1372"
       }
     }
-  ]
+  ],
+  "host": {
+    "version": "0.40.2.2",
+    "repo": "winterkid09/ballest-plugin-manager",
+    "commit": "f8e6b135868e93fc4222e1238cfe884c1e775b81",
+    "dll": "https://github.com/winterkid09/ballest-plugin-manager/releases/download/recording-v1.0.0-beta.2/version.dll",
+    "dll_sha256": "5ad3459e3387d9dbf937610dffa2c34de6a57c23674977f0c5b9e30e0cce2e44",
+    "files": {
+      "plugins/hello-world/info.toml": "5300e78277bc1e92d4d1626ce17ed15e938f37e692b2271b58c3c9c30b79be40",
+      "plugins/hello-world/main.as": "825951b31edcc40dd15bb497c1a68426835c0c123e5a8879a8550543b6c84893",
+      "plugins/plugin-manager/default-icon.png": "304d27462febbf15c8645b64ae6b01624e4a59e29e0304ffac1f28313a3ba362",
+      "plugins/plugin-manager/icon.png": "fb60df477ecffe4942dc7500d2f4f6cb8b65d017bde68b49b81541c29f8e144e",
+      "plugins/plugin-manager/info.toml": "223c7d8deb23eaa521e0bebfc5e74127e92b5fd521ad182f2bbef31800dbf70f",
+      "plugins/plugin-manager/main.as": "444168803d1666b29de3f264563d7c2ebff950de5fc2c54f884d1463d37a2484"
+    }
+  }
 }
