@@ -704,6 +704,34 @@ int main() {
     recording::gCapture->ready = true;
     recording::Frame();
     assert(recording::gCapture->commands.empty());
+    // New settings, or a step down, are taken between two attempts: a restart that still counts down waits for that, one
+    // whose timer runs already does not.
+    for (const bool lower : {false, true}) {
+        const auto restart = [&](bool counting) {
+            Start();
+            fixture::complete = false;
+            fixture::active = !counting;
+            fixture::countdown = counting;
+            fixture::run = 2;
+            if (lower) recording::gCapture->lowerNext = true;
+            else recording::gCapture->pending = recording::gCapture->options;
+            recording::Frame();
+        };
+        auto& capture = recording::gCapture;
+        restart(true);
+        assert(capture->commands.size() == 1 && capture->commands.front().kind == recording::Command::Finish && !capture->ready);
+        recording::Frame();
+        assert(capture->commands.size() == 1 && !capture->attemptLost);
+        capture->commands.clear();      // the recorder took the Finish and the settings
+        capture->pending.reset();
+        capture->lowerNext = false;
+        capture->ready = true;
+        recording::Frame();
+        assert(capture->commands.size() == 1 && capture->commands.front().kind == recording::Command::Begin);
+        restart(false);
+        assert(capture->commands.size() == 2 && capture->commands.back().kind == recording::Command::Begin && capture->ready);
+    }
+    fixture::countdown = false;
     std::puts("recording_test: the 3-2-1 countdown begins the attempt: ok");
 
     // A PB verdict already judged Keep holds the clip open so it reaches the results screen's reveal; it is not ended

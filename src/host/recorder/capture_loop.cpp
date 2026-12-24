@@ -32,6 +32,8 @@ constexpr int64_t kDiskCheckInterval = 50000000;
 constexpr int kFailuresBeforeFallback = 3, kStableFrames = 20;
 // Dropping this many frames over a warning interval, and a quarter of all frames, is a recording that cannot keep up.
 constexpr unsigned kSustainedDrops = 30;
+// This many windows of checkKeepingUp in a row behind is no hiccup either: the next attempt is recorded at less.
+constexpr int kBehindWindows = 2;
 // With memory critically short, an attempt is only given up when the recorder itself still holds this much unwritten video.
 constexpr uint64_t kHeldMemoryLimit = uint64_t{256} * 1048576;
 constexpr const char* kLowestStatus = "recording failed at lowest supported resolution";
@@ -109,6 +111,7 @@ void CaptureLoop::clearDrops() {
     droppedSinceLog = writtenSinceLog = 0;
     windowStart = 0;
     windowSlots = windowBad = 0;
+    behindWindows = 0;
     longestStep = 0;
     stepAt = CaptureClock();
     degraded = false;
@@ -130,6 +133,8 @@ void CaptureLoop::endStep(const char* name) {
 
 // A quarter or more of the slots dropped or written late over a few seconds means the video has repeated frames and the
 // audio, polled once per loop, glitches: the attempt is recorded, but not cleanly. Once seen, it stays so for the attempt.
+// When it goes on, the attempt is still kept but the next one gets a lower frame rate or resolution. This is the only step
+// down for PyroWave: it encodes inside writeFrame, so it is never Busy() and no frame counts as dropped, only as late.
 void CaptureLoop::checkKeepingUp(int64_t now) {
     constexpr int64_t kWindow = 20000000;
     constexpr uint64_t kMinimumBad = 3;
@@ -141,6 +146,13 @@ void CaptureLoop::checkKeepingUp(int64_t now) {
     windowStart = now;
     windowSlots = windowBad = 0;
     longestStep = 0;
+    behindWindows = behind ? behindWindows + 1 : 0;
+    if (behindWindows == kBehindWindows) {
+        std::lock_guard lock(state->mutex);
+        unsigned width = 0, height = 0, fps = 0;
+        state->lowerNext = NextLowerFramerate(state->options.fps, fps) ||
+                           NextLowerResolution(state->options.width, state->options.height, width, height);
+    }
     if (!behind || degraded) return;
     degraded = true;
     const std::string note = "The recorder cannot keep up (" + std::to_string(bad) + " of " + std::to_string(slots) +
@@ -318,6 +330,7 @@ void CaptureLoop::lowerResolution() {
     unsigned width = 0, height = 0;
     {
         std::lock_guard lock(state->mutex);
+        state->lowerNext = false;
         Options& options = state->options;
         if (!NextLowerResolution(options.width, options.height, width, height)) {
             width = 0;
@@ -357,6 +370,7 @@ bool CaptureLoop::lowerFramerate() {
         std::lock_guard lock(state->mutex);
         Options& options = state->options;
         if (!NextLowerFramerate(options.fps, fps)) return false;
+        state->lowerNext = false;
         state->loweredFps = CaptureState::LoweredFps{options.fps, fps};
         // A setting waiting for the next attempt that still has the old rate takes the new one.
         if (state->pending && state->pending->fps == options.fps) state->pending->fps = fps;
@@ -377,6 +391,23 @@ bool CaptureLoop::lowerFramerate() {
 // lowering the resolution once the rate is already at its floor.
 void CaptureLoop::lowerFramerateOrResolution() {
     if (!lowerFramerate()) lowerResolution();
+}
+
+bool CaptureLoop::lowerIfDue() {
+    {
+        std::lock_guard lock(state->mutex);
+        if (!state->lowerNext || !state->commands.empty()) return false;
+        const Options& old = state->options;
+        // Settings changed since then may be the cure: they are tried as they are first.
+        if (const auto& next = state->pending; next && (next->width != old.width || next->height != old.height ||
+                                                        next->fps != old.fps || next->pyrowave != old.pyrowave ||
+                                                        next->codec != old.codec)) {
+            state->lowerNext = false;
+            return false;
+        }
+    }
+    lowerFramerateOrResolution();
+    return true;
 }
 
 // Several failed captures in a row lower the selected frame rate or resolution too; at the lowest of both the
@@ -559,7 +590,8 @@ void CaptureLoop::Run() {
                 state->attemptLost = true;
             }
             if (!active.id) {
-                const bool changed = applyPending();
+                const bool lowered = lowerIfDue();
+                const bool changed = applyPending() || lowered;
                 if (changed || (window && window->resized) || (!window && CaptureClock() >= retryAt)) rebuildWindow();
                 if (!encoder && window && !state->stop) prepare();
                 else if (encoder && window) setReady(true);

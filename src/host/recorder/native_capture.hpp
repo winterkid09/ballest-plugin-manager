@@ -151,6 +151,8 @@ struct CaptureState {
     // rate because it could not keep up, before resorting to LoweredSize.
     struct LoweredFps { unsigned fromFps, fps; };
     std::optional<LoweredFps> loweredFps;
+    // The attempt under way kept falling behind: once it has ended, the loop lowers the rate or resolution before the next.
+    bool lowerNext = false;
     std::string error;
     std::shared_ptr<SavedPaths> paths = std::make_shared<SavedPaths>();
     std::deque<Command> commands;

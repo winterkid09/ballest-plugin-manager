@@ -60,6 +60,9 @@ private:
     bool lowerFramerate();
     // Tries lowerFramerate() first; falls back to lowerResolution() once the rate can't go any lower.
     void lowerFramerateOrResolution();
+    // Between attempts: carries out the step down an attempt that kept falling behind asked for (CaptureState::lowerNext).
+    // True when it did, and the capture has to be rebuilt.
+    bool lowerIfDue();
     void block(const std::string& status);
     void onFrame();
     void publish();
@@ -80,6 +83,7 @@ private:
     // or written late (a frame that arrived after its time, because the encoder held the loop up).
     int64_t windowStart = 0;
     uint64_t windowSlots = 0, windowBad = 0;
+    int behindWindows = 0;                  // of those, how many in a row were behind
     int64_t stepAt = 0, longestStep = 0;
     const char* longestStepName = "";
     bool diskShort = false;                 // the drive may fill up: said once for the attempt

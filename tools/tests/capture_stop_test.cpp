@@ -1,6 +1,7 @@
 // Runs the real capture loop on its own thread with a stand-in window, encoder and audio, without a game or a graphics
 // card: what happens to an attempt when the recorder is turned off. Leaving a map queues the Finish of a PB being kept
-// and stops the recorder in the same frame, before the loop has looked at its commands.
+// and stops the recorder in the same frame, before the loop has looked at its commands. Also what an encoder that is too
+// slow, without ever being busy (PyroWave), does to the attempt under way and to the next.
 #include "../../src/host/recorder/capture_loop.hpp"
 #include "../../src/host/recorder/history.hpp"
 #include "../../src/host/log.hpp"
@@ -14,6 +15,7 @@ namespace {
 std::atomic<int> gSaved{0};
 std::atomic<uint64_t> gSavedClip{0};
 int64_t gBegun = 0, gSavedCountdown = 0;     // when the attempt was begun, and the saved clip's countdown
+std::atomic<int> gFrameMs{0};                 // how long the stand-in encoder takes for every fourth frame
 int gFailed = 0;
 void Expect(bool ok, const char* what) {
     if (ok) return;
@@ -22,7 +24,8 @@ void Expect(bool ok, const char* what) {
 }
 struct FakeEncoder final : recording::IVideoEncoder {
     void Start(int64_t) override {}
-    void Frame(const recording::Bytes&, int64_t, int64_t) override {}
+    unsigned frames = 0;
+    void Frame(const recording::Bytes&, int64_t, int64_t) override { if (gFrameMs && ++frames % 4 == 0) Sleep(gFrameMs); }
     void Audio(recording::AudioChunk) override {}
     void Finish() override {}
     bool FullRange() const override { return false; }
@@ -114,6 +117,52 @@ int StopWith(std::initializer_list<recording::Command> last) {
     Expect(WaitFor([&] { return state->saves == 0; }), "every save ends");
     return gSaved;
 }
+
+// Records an attempt with an encoder too slow for the frame rate now and then, and then keeps it. `change` is made to the recorder's
+// state before the attempt ends. Returns the settings the recorder is ready with afterwards.
+template<class Change> recording::Options KeepSlow(unsigned width, unsigned height, unsigned fps, Change change) {
+    using namespace recording;
+    gSaved = 0;
+    auto state = std::make_shared<CaptureState>();
+    state->plugin = "test";
+    state->options.width = width;
+    state->options.height = height;
+    state->options.fps = fps;
+    state->options.reencodeMemory = true;
+    std::thread worker([state] { CaptureLoop(state).Run(); });
+    const auto locked = [&](auto read) {
+        return WaitFor([&] { std::lock_guard lock(state->mutex); return read(); });
+    };
+    Expect(locked([&] { return state->ready; }), "the recorder gets ready for a slow encoder");
+    gFrameMs = 3000 / static_cast<int>(fps);        // three frames' time: some are late, but it catches up again
+    {
+        std::lock_guard lock(state->mutex);
+        state->commands.push_back({Command::Begin, Clip{1, L"unused.mkv", "map", 0, {}}, false, CaptureClock()});
+    }
+    Sleep(4800);
+    {
+        std::lock_guard lock(state->mutex);
+        Expect(state->recording && state->recordingDegraded && !state->attemptLost && state->options.fps == fps,
+               "an attempt that falls behind goes on as it is, with a warning");
+        change(*state);
+        ++state->finishing;
+        state->ready = false;
+        state->commands.push_back({Command::Finish, Clip{1, L"unused.mkv", "map", 12.345, L"kept.mkv"}, true, CaptureClock()});
+    }
+    gFrameMs = 0;
+    Expect(locked([&] { return state->ready && !state->recording && !state->pending; }), "the recorder gets ready again");
+    Expect(WaitFor([&] { return state->saves == 0; }) && gSaved == 1, "the attempt that fell behind is saved");
+    Options after;
+    {
+        std::lock_guard lock(state->mutex);
+        after = state->options;
+        Expect(state->loweredFps.has_value() == (after.fps < fps && !after.pyrowave), "the plugin is told of a lower rate");
+        Expect(!state->lowerNext, "the step down is taken once");
+        state->stop = true;
+    }
+    worker.join();
+    return after;
+}
 }
 
 int main() {
@@ -137,6 +186,18 @@ int main() {
     Expect(StopWith({keep, next}) == 1 && gSavedClip == 1, "a kept PB is saved and no new attempt begins after the stop");
     Expect(StopWith({discard}) == 0, "a discarded attempt is not saved");
     Expect(StopWith({}) == 0, "an unfinished attempt is not saved");
+    const auto nothing = [](recording::CaptureState&) {};
+    Expect(KeepSlow(256, 144, 120, nothing).fps == 90, "falling behind for long lowers the next attempt's frame rate");
+    const recording::Options smaller = KeepSlow(1280, 720, 60, nothing);
+    Expect(smaller.fps == 60 && smaller.width == 960 && smaller.height == 540, "at the lowest rate it lowers the resolution");
+    const recording::Options lowest = KeepSlow(256, 144, 60, nothing);
+    Expect(lowest.fps == 60 && lowest.width == 256, "at the lowest of both nothing changes");
+    // (pyrowave stands for a setting the player changed during the attempt)
+    const recording::Options changed = KeepSlow(256, 144, 120, [](recording::CaptureState& state) {
+        state.pending = state.options;
+        state.pending->pyrowave = true;
+    });
+    Expect(changed.fps == 120 && changed.pyrowave, "settings changed meanwhile are tried before a step down");
     if (gFailed) return 1;
-    std::puts("capture_stop_test: turning the recorder off saves a kept PB and discards the rest: ok");
+    std::puts("capture_stop_test: turning the recorder off saves a kept PB and discards the rest, a slow encoder lowers the next attempt: ok");
 }

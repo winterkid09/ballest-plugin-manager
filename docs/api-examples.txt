@@ -163,7 +163,7 @@ if (Recording::GameSize(gameWidth, gameHeight))
 
 == Recording::LoweredSize
 Gets the new size, and returns `true`, once each time the recorder lowered the selected resolution because it could not
-keep up (the capture failed, or too many frames were dropped, and the frame rate ladder was already at its floor; see
+keep up (the capture failed, or too many frames were dropped or late, and the frame rate ladder was already at its floor; see
 `LoweredFps`). The recorder steps down through 3840x2160, 2560x1440,
 1920x1080, 1600x900, 1280x720 and 960x540 (a size in between goes to the next standard size below it), records at the new size from the
 next attempt and never raises it again by itself; the recording shows as blocked (red) until it works at the new size,

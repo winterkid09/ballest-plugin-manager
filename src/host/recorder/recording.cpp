@@ -956,6 +956,17 @@ void Frame() {
     if (run < 0) return; // A checkpoint respawn may briefly remove the pawn; it is not a new attempt.
     if (run == gRun) return;
     EndPending();
+    if (!race::Active()) {
+        // New settings (or a step down) are taken between two attempts, and a restart leaves no time there: the one just
+        // ended and the next would reach the recorder together, run after run. While this one still counts down it can
+        // wait for that; it begins once the recorder is ready again (see above).
+        std::lock_guard lock(gCapture->mutex);
+        if (!gCapture->commands.empty() && (gCapture->pending || gCapture->lowerNext)) {
+            gCapture->ready = false;
+            gRun = -1;
+            return;
+        }
+    }
     if (!race::Active() && !race::Countdown()) return;
     gRun = run;
     {
