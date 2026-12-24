@@ -2,7 +2,7 @@
 
 This repository is the recording build of the [Ballest plugin manager](https://github.com/AnythingGoes-ballest/ballest-plugin-manager).
 A change that has nothing to do with recording belongs there: it reaches this build when the stock version is merged. For
-the PB Recorder window, its settings and its texts, see [PB-Recorder](https://github.com/winterkid09/PB-Recorder).
+the PB Recorder window, its settings and its texts, see [ballest-PB-recorder](https://github.com/winterkid09/ballest-PB-recorder).
 
 ## Before you start
 

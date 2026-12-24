@@ -1417,7 +1417,7 @@ bool HardwareEncoderSupported(int width, int height, int fps, const std::string&
     return HardwareEncoderSupported(options);
 }
 
-// Every re-encoder choice exposed in the UI (PB-Recorder's kReencoderKeys), in the fixed priority order one that
+// Every re-encoder choice exposed in the UI (ballest-PB-recorder's kReencoderKeys), in the fixed priority order one that
 // stops working falls back through (see ResolveReencoder).
 const ReencoderChoice kReencoderLadder[5] = {
     {Codec::AV1, false, "(CPU) AV1"},   {Codec::AV1, true, "(GPU) AV1"},   {Codec::H265, true, "(GPU) H.265"},

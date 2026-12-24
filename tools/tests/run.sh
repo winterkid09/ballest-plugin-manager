@@ -95,12 +95,12 @@ code=0; "$PYTHON" $T/release_files_test.py > $OUT/log/release_files_test.txt 2>&
 finish release_files_test $code
 if [ $# -eq 0 ]; then
   set -- plugins/*/
-  [ -d ../PB-Recorder ] && set -- "$@" ../PB-Recorder
+  [ -d ../ballest-PB-recorder ] && set -- "$@" ../ballest-PB-recorder
 fi
 code=0; run_exe $OUT/ascheck.exe "$@" > $OUT/log/ascheck.txt 2>&1 || code=$?
 finish ascheck $code
-if [ -d ../PB-Recorder ]; then
-  code=0; run_exe $OUT/asrun.exe ../PB-Recorder $T/pb_recorder_test.as > $OUT/log/asrun.txt 2>&1 || code=$?
+if [ -d ../ballest-PB-recorder ]; then
+  code=0; run_exe $OUT/asrun.exe ../ballest-PB-recorder $T/pb_recorder_test.as > $OUT/log/asrun.txt 2>&1 || code=$?
   finish asrun $code
 fi
 if [ "${RECORDING_TEST:-0}" = 1 ]; then
