@@ -56,9 +56,10 @@ void Reencode(const std::wstring& from, const std::wstring& to, Options options,
 // Encodes [start, end) of a saved recording (either container; 100 ns units, end 0 is the end) again into an MP4 that fits
 // the cap. Each try starts from the original so losses don't stack; measured size corrects the bitrate or software-AV1 CRF
 // for the next try. Returns the file made (`made`, next to `path`) and whether it is under the cap; the largest one under
-// the cap is kept, or the smallest when none is. It never cuts the recording into parts.
+// the cap is kept, or the smallest when none is. `encoder` is what it was made with (history::EncoderTag), which may not
+// be the one asked for. It never cuts the recording into parts.
 bool ReencodeToMp4Range(const std::wstring& path, const Options& settings, int64_t start, int64_t end, std::wstring& made,
-                        IStream* memory = nullptr);
+                        std::wstring& encoder, IStream* memory = nullptr);
 
 // Thrown through everything to stop the re-encode on this thread for now, because the player switched to another: its finished tries and parts stay, on disk and in
 // the history, and the job goes on after them when it is run again. (Any Failure deletes the tries.)
@@ -71,25 +72,27 @@ struct PartLog {
     uint64_t count = 0;
     std::vector<std::wstring> done;
     std::wstring tag;       // in the temporary names, so two unfinished re-encodes of one recording keep theirs apart
+    std::wstring encoder;   // for the final names of parts in `done` that an earlier version made: the one asked for
     std::function<void(uint64_t count)> planned;
     // The picture and frame rate were settled (Options::fitSize, fitRate): another run of it must take the same.
     std::function<void(unsigned width, unsigned height, unsigned fps)> fitted;
     std::function<void(const std::wstring& file)> finished;
 };
 
-// Encodes `[start, end)` of a recording (end 0: to its end) into `made` and says if it is under the cap.
-using SegmentEncoder = std::function<bool(int64_t start, int64_t end, std::wstring& made)>;
+// Encodes `[start, end)` of a recording (end 0: to its end) into `made` and says if it is under the cap. `encoder` is
+// what it was made with (history::EncoderTag).
+using SegmentEncoder = std::function<bool(int64_t start, int64_t end, std::wstring& made, std::wstring& encoder)>;
 
 // Encodes `count` equal parts of a recording of `duration` (100 ns units) one after another with `encode`, and names
-// them `<path's name> (re-encode_partN).mp4` (MoveUnique). A part that fails, or does not fit, stops the rest, but the
-// parts before it are kept and named. Appends the named files to `madeParts`; true only when every part was made.
-// `error` says which part failed.
+// them `<run>_Enc<number>_<encoder>_PartN.mp4` (history::RunName), all with the same number. A part that
+// fails, or does not fit, stops the rest, but the parts before it are kept and named. Appends the named files to
+// `madeParts`; true only when every part was made. `error` says which part failed.
 bool ReencodeSegments(const std::wstring& path, int64_t duration, uint64_t count, const SegmentEncoder& encode,
                       std::vector<std::wstring>& madeParts, std::string& error, const PartLog* log = nullptr);
 
 // Re-encodes a saved recording for the cap in one file at the transparent rate when the cap holds it (ReencodeToMp4Range,
-// the file made, still under its temporary name, is the one in `madeParts`), else in the fewest equal parts that each
-// do (ReencodeSegments, `*segmented` set, the files in `madeParts` named). Returns whether everything made fits.
+// the file in `madeParts`, named `<run>_Enc<number>_<encoder>.mp4`), else in the fewest equal parts that each
+// do (ReencodeSegments, `*segmented` set). Returns whether everything made fits.
 bool ReencodeToMp4Segmented(const std::wstring& path, const Options& settings, std::vector<std::wstring>& madeParts,
                             std::string& error, bool* segmented = nullptr, IStream* memory = nullptr,
                             const PartLog* log = nullptr);

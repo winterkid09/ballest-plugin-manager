@@ -219,6 +219,18 @@ std::string Utf8(const std::wstring& text);
 std::wstring Wide(const std::string& text);
 // Moves `from` to `stem` + ext, or `stem (n)` + ext if that exists; the new path, "" if it could not be moved.
 std::wstring MoveUnique(const std::wstring& from, const std::wstring& stem, const std::wstring& ext);
+// The names of a run's files. Its recording is `<run>_Src00_<encoder>.mkv` and each re-encode of it
+// `<run>_Enc01_<encoder>.mp4`, 02 and so on (reencode.cpp), where <run> is `Ballest_<map>_<time>_<player>`.
+// The encoder: SW (the processor, and PyroWave) or HW (the graphics card's video encoder), then the codec ("HW_AV1").
+std::wstring EncoderTag(Codec codec, bool hardware);
+std::wstring SourceTag(const Options& options);         // the one a recording is made with
+// `run`, a path without what follows the player, or that with " (2)", " (3)"... when an earlier run has it: the same time twice.
+std::wstring FreeRunName(const std::wstring& run);
+std::wstring SourceName(const std::wstring& run, const Options& options);       // no extension
+// The path `recording`'s re-encodes start with: <run>, or for one named before there was a Src00 all but its extension.
+std::wstring RunName(const std::wstring& recording);
+// The number of the next re-encode of `recording`: above all it had, whether their files are still there or not.
+unsigned NextReencode(const std::wstring& recording);
 // Writes all of `memory` to a new file at `path`; throws Failure. `temporary`: a file that fails is removed.
 void WriteStream(IStream* memory, const std::wstring& path, bool temporary);
 

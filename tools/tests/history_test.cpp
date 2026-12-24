@@ -489,6 +489,57 @@ void Folders() {
     history::Release(held);
 }
 
+// The files' names: a recording is Src00 of its run, its re-encodes Enc01 and on, and no name is ever given twice.
+void Names() {
+    Clean();
+    Options options = Settings();
+    options.pyrowave = options.rawOutput = false;
+    options.codec = Codec::H265;
+    options.hardware = true;
+    assert(history::SourceTag(options) == L"HW_H265" && history::EncoderTag(Codec::AV1, false) == L"SW_AV1" && history::EncoderTag(Codec::H264, true) == L"HW_H264");
+    options.pyrowave = true;
+    const std::wstring run = kDir + L"\\Ballest_map_0-00-29.905_Player";
+    const std::wstring name = history::SourceName(run, options);
+    assert(name == run + L"_Src00_SW_PYW" && history::RunName(name + L".mkv") == run && history::RunName(run + L".mkv") == run);
+    assert(history::FreeRunName(run) == run && history::NextReencode(name + L".mkv") == 1);
+    // A run is known while its recording is only in memory; the same time again is a run of its own.
+    Clip clip;
+    clip.track = "map";
+    clip.path = kDir + L"\\temporary.mkv";
+    clip.target = name + L".mkv";
+    const uint64_t source = history::AddSource(kPlugin, clip, options);
+    assert(history::FreeRunName(run) == run + L" (2)");
+    // Numbers go on from the highest, also when a re-encode's file was deleted, or the history doesn't know the file.
+    const auto ended = [](uint64_t of, const std::wstring& file) { history::JobEnded(history::AddJob(of, Settings()), true, {file}, ""); };
+    ended(source, run + L"_Enc01_HW_AV1.mp4");
+    assert(history::NextReencode(name + L".mkv") == 2);
+    Write(run + L"_Enc04_SW_AV1_Part1.mp4", "4");
+    assert(history::NextReencode(name + L".mkv") == 5);
+    Write(run + L"_Enc120_SW_AV1.mp4", "120");
+    assert(history::NextReencode(name + L".mkv") == 121);
+    // Only the player's name differs in its end: another run.
+    assert(history::FreeRunName(run + L"2") == run + L"2" && history::NextReencode(run + L"2.mkv") == 1);
+    // One from before the numbers keeps its name, and its earlier re-encodes count.
+    const std::wstring before = kDir + L"\\Ballest_map_0-00-31.000_Player";
+    clip.target = before + L".mkv";
+    const uint64_t old = history::AddSource(kPlugin, clip, options);
+    assert(history::NextReencode(clip.target) == 1 && history::FreeRunName(before) == before + L" (2)");
+    ended(old, before + L".mp4");
+    ended(old, before + L" (re-encoded).mp4");
+    assert(history::NextReencode(clip.target) == 3);
+    ended(old, before + L"_Enc03_HW_AV1.mp4");
+    assert(history::NextReencode(clip.target) == 4);
+    // Files the history has forgotten are a run too.
+    const std::wstring forgotten = kDir + L"\\Ballest_map_0-00-32.000_Player";
+    Write(forgotten + L" (re-encoded).mp4", "old");
+    Write(forgotten + L" (2)_Src00_HW_AV1.mkv", "new");
+    assert(history::FreeRunName(forgotten) == forgotten + L" (3)");
+    DeleteFileW((run + L"_Enc04_SW_AV1_Part1.mp4").c_str());
+    DeleteFileW((run + L"_Enc120_SW_AV1.mp4").c_str());
+    DeleteFileW((forgotten + L" (re-encoded).mp4").c_str());
+    DeleteFileW((forgotten + L" (2)_Src00_HW_AV1.mkv").c_str());
+}
+
 void Queue() {
     Clean();
     const uint64_t source = AddOnDisk(L"queue");
@@ -821,6 +872,7 @@ void GoingOn() {
         assert(after.tries.empty() && !Exists(kDir + L"\\going.job" + own + L".fit1.mp4") && !Exists(kDir + L"\\going.job" + own + L".fit2.mp4") && !Exists(kDir + L"\\going.job" + own + L".fit3.mp4"));
         assert(after.state == (whole ? JS::Finished : JS::Failed) && Exists(path) != whole);
         assert(!whole || Read(after.outputs.front()) == std::string(965000, 'b'));
+        assert(!whole || after.outputs.front() == kDir + L"\\going_Enc01_SW_AV1.mp4");     // named by what made it
     }
     // The same with the source and its best try only in memory, as after switching to another re-encode: no file of either is
     // written while the game runs. Closing it writes both, and the next session goes on after the tries.
@@ -898,6 +950,7 @@ int main() {
     Availability();
     Deleting();
     Folders();
+    Names();
     Queue();
     Failing();
     Switching();

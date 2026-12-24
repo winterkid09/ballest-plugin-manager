@@ -1090,7 +1090,8 @@ void DeleteTries(const std::wstring& recording, uint64_t job) {
 // again on a late, unexpected failure (ReencoderNotStarted) instead of giving up outright.
 namespace {
 bool ReencodeToMp4RangeOnce(const std::wstring& path, const Options& settings, int64_t start, int64_t end,
-                            std::wstring& made, IStream* memory, std::vector<std::pair<Codec, bool>>& excluded) {
+                            std::wstring& made, std::wstring& encoder, IStream* memory,
+                            std::vector<std::pair<Codec, bool>>& excluded) {
     Runtime runtime;
     const int64_t whole = settings.pyrowave || settings.rawOutput
         ? (memory ? PyrowaveMkvReader(CloneMemory(memory).Get(), settings.rawOutput).duration
@@ -1101,6 +1102,7 @@ bool ReencodeToMp4RangeOnce(const std::wstring& path, const Options& settings, i
     const double seconds = footage + IntroSeconds(settings);
     const ReencodePlan plan = PlanReencode(path, settings, seconds, static_cast<double>(whole) / 10000000, memory, excluded);
     const Options& options = plan.options;
+    encoder = history::EncoderTag(options.codec, options.hardware);
     const double audioBits = plan.audioBits, capRate = plan.capRate, originalVideoRate = plan.originalVideoRate;
     const std::wstring stem = path.substr(0, path.find_last_of(L'.'));
     const bool qualityMode = options.codec == Codec::AV1 && !options.hardware;
@@ -1246,11 +1248,11 @@ bool ReencodeToMp4RangeOnce(const std::wstring& path, const Options& settings, i
 // one, cannot actually start: a later rung always replans and resolves completely fresh, carrying over nothing from an
 // earlier one's settings.
 bool ReencodeToMp4Range(const std::wstring& path, const Options& settings, int64_t start, int64_t end, std::wstring& made,
-                        IStream* memory) {
+                        std::wstring& encoder, IStream* memory) {
     std::vector<std::pair<Codec, bool>> excluded;
     for (;;) {
         try {
-            return ReencodeToMp4RangeOnce(path, settings, start, end, made, memory, excluded);
+            return ReencodeToMp4RangeOnce(path, settings, start, end, made, encoder, memory, excluded);
         } catch (const ReencoderNotStarted& failure) {
             ThrowIfStopped();
             hostlog::Write("warn", "recorder",
@@ -1258,6 +1260,27 @@ bool ReencodeToMp4Range(const std::wstring& path, const Options& settings, int64
             excluded.push_back({failure.codec, failure.hardware});
         }
     }
+}
+
+namespace {
+// A finished part's temporary name says what made it: one that fell back to another encoder may be named in a later session.
+std::wstring PartFile(const std::wstring& stem, size_t number, const std::wstring& encoder) {
+    return stem + L".part" + std::to_wstring(number) + L"." + encoder + L".fit.mp4";
+}
+// What PartFile was given; `otherwise` for a part an earlier version left, whose name doesn't say.
+std::wstring PartEncoder(const std::wstring& file, const std::wstring& otherwise) {
+    for (const Codec codec : {Codec::H264, Codec::H265, Codec::AV1})
+        for (const bool hardware : {false, true}) {
+            const std::wstring tag = history::EncoderTag(codec, hardware), end = L"." + tag + L".fit.mp4";
+            if (file.size() > end.size() && file.compare(file.size() - end.size(), end.size(), end) == 0) return tag;
+        }
+    return otherwise;
+}
+// Gives a finished re-encode of `recording` its name, never one that is taken; "" when it can't. `part` 0: it is in one file.
+std::wstring NameReencode(const std::wstring& file, const std::wstring& recording, unsigned number, const std::wstring& encoder, size_t part) {
+    const std::wstring name = history::RunName(recording) + (number < 10 ? L"_Enc0" : L"_Enc") + std::to_wstring(number) + L"_" + encoder;
+    return MoveUnique(file, part ? name + L"_Part" + std::to_wstring(part) : name, L".mp4");
+}
 }
 
 bool ReencodeSegments(const std::wstring& path, int64_t duration, uint64_t count, const SegmentEncoder& encode,
@@ -1285,17 +1308,17 @@ bool ReencodeSegments(const std::wstring& path, int64_t duration, uint64_t count
             history::Current().part = static_cast<unsigned>(number);
             history::Current().attempt = 0;
         }
-        std::wstring made;
+        std::wstring made, encoder;
         bool fits = false;
         try {
-            fits = encode(start, end, made);
+            fits = encode(start, end, made, encoder);
         } catch (const Failure& failure) {
             ThrowIfStopped();
             hostlog::Write("warn", "recorder", "Re-encode part " + std::to_string(number) + " failed: " + failure.message);
         } catch (const std::bad_alloc&) {
             hostlog::Write("warn", "recorder", "Re-encode part " + std::to_string(number) + " ran out of memory");
         }
-        const std::wstring temp = stem + (log ? log->tag : std::wstring()) + L".part" + std::to_wstring(number) + L".fit.mp4";
+        const std::wstring temp = PartFile(stem + (log ? log->tag : std::wstring()), number, encoder);
         if (!fits || !MoveFileExW(made.c_str(), temp.c_str(), MOVEFILE_REPLACE_EXISTING)) {
             if (!made.empty()) DeleteFileW(made.c_str());
             failed = number;
@@ -1305,8 +1328,9 @@ bool ReencodeSegments(const std::wstring& path, int64_t duration, uint64_t count
         if (log && log->finished) log->finished(temp);
     }
     size_t unnamed = 0;
+    const unsigned number = history::NextReencode(path);
     for (size_t i = 0; i < temps.size(); ++i) {
-        const std::wstring result = MoveUnique(temps[i], stem + L" (re-encode_part" + std::to_wstring(i + 1) + L")", L".mp4");
+        const std::wstring result = NameReencode(temps[i], path, number, PartEncoder(temps[i], log ? log->encoder : std::wstring()), i + 1);
         if (result.empty()) {
             DeleteFileW(temps[i].c_str());
             if (!unnamed) unnamed = i + 1;
@@ -1369,9 +1393,12 @@ bool ReencodeToMp4Segmented(const std::wstring& path, const Options& asked, std:
                                            (chosen.feasible ? "" : " (the maximum file size is too small for the lowest quality allowed)"));
     hostlog::Write("info", "recorder", "Re-encode bit rates: " + DescribeBreakdown(chosen.rates));
     if (count <= 1) {
-        std::wstring made;
-        const bool fits = ReencodeToMp4Range(path, settings, 0, 0, made, memory);
-        if (!made.empty()) madeParts.push_back(made);
+        std::wstring made, encoder;
+        const bool fits = ReencodeToMp4Range(path, settings, 0, 0, made, encoder, memory);
+        if (made.empty()) return fits;
+        const std::wstring named = NameReencode(made, path, history::NextReencode(path), encoder, 0);
+        if (named.empty()) error = "The re-encoded file could not be named; it is at " + Utf8(made);
+        madeParts.push_back(named.empty() ? made : named);
         return fits;
     }
     if (segmented) *segmented = true;
@@ -1381,11 +1408,11 @@ bool ReencodeToMp4Segmented(const std::wstring& path, const Options& asked, std:
                                            std::to_string(static_cast<unsigned>(seconds)) + " s at VMAF " +
                                            std::to_string(settings.minVmaf) + " or better in fewer");
     return ReencodeSegments(path, duration, count,
-                            [&](int64_t start, int64_t end, std::wstring& made) {
-                                if (!start) return ReencodeToMp4Range(path, settings, start, end, made, memory);
+                            [&](int64_t start, int64_t end, std::wstring& made, std::wstring& encoder) {
+                                if (!start) return ReencodeToMp4Range(path, settings, start, end, made, encoder, memory);
                                 Options later = settings;
                                 later.introCard.reset();        // the first part has it
-                                return ReencodeToMp4Range(path, later, start, end, made, memory);
+                                return ReencodeToMp4Range(path, later, start, end, made, encoder, memory);
                             },
                             madeParts, error, log);
 }
@@ -1425,33 +1452,24 @@ void EncodeJob(const history::Job& job, const history::Source& source, IStream* 
     log.count = job.parts;
     log.done = job.partsDone;
     log.tag = L".job" + std::to_wstring(job.id);
+    log.encoder = history::EncoderTag(options.reencodeCodec, options.reencodeHardware);
     log.planned = [&](uint64_t count) { if (count != job.parts) history::JobParts(job.id, count); };
     log.fitted = [&](unsigned width, unsigned height, unsigned fps) { history::JobFitted(job.id, width, height, fps); };
     log.finished = [&](const std::wstring& file) { history::JobPartDone(job.id, file); };
-    std::vector<std::wstring> made;
-    bool segmented = false;
-    const bool fits = ReencodeToMp4Segmented(source.path, options, made, result.error, &segmented, memory, &log);
+    std::vector<std::wstring>& made = result.outputs;
+    const bool fits = ReencodeToMp4Segmented(source.path, options, made, result.error, nullptr, memory, &log);
     if (!fits && result.error.empty()) result.error = "The re-encode could not get under the maximum file size";
     if (fits && made.empty()) result.error = "The re-encode produced no output";
     // The source goes once every file made from it is there and fits, unless another re-encode of it is waiting: that one
     // deletes it then. The sizes to delete from may have changed since the recording: it takes both, those it was saved
     // under (options.deleteOriginal, see SavePb) and those set now.
-    bool removed = false;
     if (result.error.empty() && options.deleteOriginal && AllOnDisk(made) && history::MayDelete(source.id) && !history::PassDeletionOn(source.id)) {
         history::Release(source.id);            // (waits for it to be written to disk, if that is going on)
         history::Source now;
         const bool onDisk = history::Find(source.id, now) && now.state == history::SourceState::Disk;
-        removed = !onDisk || DeleteFileW(now.path.c_str()) || !FileExists(now.path);
+        const bool removed = !onDisk || DeleteFileW(now.path.c_str()) || !FileExists(now.path);
         if (removed) history::SourceRemoved(source.id);
         else result.error = "Re-encoded, but the original could not be deleted: " + Utf8(now.path);
-    }
-    if (segmented) {
-        result.outputs = made;                  // named by ReencodeSegments
-    } else if (!made.empty()) {
-        // With the original gone the MP4 takes its name; kept beside it, " (re-encoded)" tells them apart.
-        const std::wstring named = MoveUnique(made.front(), removed ? stem : stem + L" (re-encoded)", L".mp4");
-        if (named.empty()) result.error = "The re-encoded file could not be named; it is at " + Utf8(made.front());
-        result.outputs = {named.empty() ? made.front() : named};
     }
 }
 

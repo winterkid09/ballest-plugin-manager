@@ -24,7 +24,11 @@ frames rather than changing the rate. It initializes asynchronously; check
 never changes an attempt under way: the new settings apply from the next attempt.
 `directory` is resolved by `ResolveFolder` (environment variables are expanded, an empty or relative path is
 placed in `DefaultFolder`); the recording is always written to Matroska (`.mkv`).
-Each recording goes into a folder in it named after its map, and its re-encodes beside it.
+Each recording goes into a folder in it named after its map, and its re-encodes beside it:
+`Ballest_<map>_<time>_<player>_Src00_SW_PYW.mkv`, `Ballest_<map>_<time>_<player>_Enc01_HW_AV1.mp4`, then `Enc02` and
+so on, also when an earlier one was deleted. The end is what made the file: `HW` (the graphics card's video encoder)
+or `SW` (the processor, and PyroWave), then `H264`, `H265`, `AV1`, `PYW` (PyroWave) or `RAW`. When a run on a map has the
+same time as an earlier one, ` (2)`, ` (3)`... follows the player in all its files. No file is ever written over.
 `spillMinutes` (1-1440, default 2) controls how long an attempt stays in memory before spilling to disk. Spilling
 can instead be limited by `bufferMiB` (a positive number of MiB, 0 retains the duration-based behavior); this applies to raw
 and compressed capture. The limit concerns queued recording bytes, not total process memory.
@@ -60,14 +64,13 @@ the limit minus the audio and 2% for the container, the result is measured, and 
 tries). A try that fits and is made at the best quality (VMAF 95, or the original's own) is final, however small the
 file; a fit below 95% of the limit and below that quality is followed by a higher quality try, until the file is between
 95% and 98% of the limit or the best quality is reached. The largest file under the limit is kept.
-`deleteOriginal` removes the full size file once the re-encode is under the limit (`KeepSources` can keep some); otherwise the original is kept
-and the copy is named `... (re-encoded).mp4`.
+`deleteOriginal` removes the full size file once the re-encode is under the limit (`KeepSources` can keep some); otherwise the original is kept.
 A recording too long to hold at the best quality within the limit is not squeezed into one file. The re-encoder
 aims at a VMAF of 95 at most (`PlanReencode` shows what it will do): when the footage would not fit the limit at
 VMAF 95 it lowers the quality, down to `minVmaf` (60-95, default 90), before cutting; when it still does not fit at
 `minVmaf` it is cut into the fewest equal parts that each fit, and then the quality is raised as far as those parts
 allow (up to 95). Every part is encoded from the original on its own under the same limit and
-named `... (re-encode_part1).mp4`, `... (re-encode_part2).mp4` and so on. Parts that were finished are kept if a later
+named `..._Enc01_HW_AV1_Part1.mp4`, `..._Enc01_HW_AV1_Part2.mp4` and so on. Parts that were finished are kept if a later
 one fails, and the original is only deleted (with `deleteOriginal`) once every part is made.
 `reencodeWidth`, `reencodeHeight`, `reencodeFps` and `reencodeAudioKbps` give the re-encode a picture,
 frame rate and audio bitrate of its own; 0 is the recording's. The size is even, at least 256x144 and never larger

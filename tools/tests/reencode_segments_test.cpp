@@ -27,8 +27,8 @@ void Clean() {
     CreateDirectoryW(kDir.c_str(), nullptr);
     Touch(kOriginal);
 }
-std::wstring Part(unsigned number, const wchar_t* suffix = L"") {
-    return kDir + L"\\clip (re-encode_part" + std::to_wstring(number) + L")" + suffix + L".mp4";
+std::wstring Part(unsigned number, const wchar_t* reencode = L"01", const wchar_t* encoder = L"HW_AV1") {
+    return kDir + L"\\clip_Enc" + reencode + L"_" + encoder + L"_Part" + std::to_wstring(number) + L".mp4";
 }
 
 struct Call { int64_t start, end; };
@@ -36,8 +36,9 @@ struct Call { int64_t start, end; };
 struct Fake {
     unsigned failAt = 0, throwAt = 0;
     std::vector<Call> calls;
-    bool operator()(int64_t start, int64_t end, std::wstring& made) {
+    bool operator()(int64_t start, int64_t end, std::wstring& made, std::wstring& encoder) {
         calls.push_back({start, end});
+        encoder = L"HW_AV1";
         const size_t number = calls.size();
         if (number == throwAt) throw recording::Failure{"fake encode failed"};
         made = kDir + L"\\clip.fit" + std::to_wstring(number) + L".mp4";
@@ -70,8 +71,8 @@ int main() {
     assert(lowLevelRejected);
     bool plannerReached = false;
     try {
-        std::wstring ignored;
-        recording::ReencodeToMp4Range(L"missing-pyrowave.mkv", pyrowaveInput, 0, 0, ignored);
+        std::wstring ignored, encoder;
+        recording::ReencodeToMp4Range(L"missing-pyrowave.mkv", pyrowaveInput, 0, 0, ignored, encoder);
     } catch (const recording::Failure& failure) {
         plannerReached = failure.message.find("could not open PyroWave recording") != std::string::npos;
     }
@@ -88,7 +89,7 @@ int main() {
     assert(fake.calls[2].start == 667 && fake.calls[2].end == 0);
     for (unsigned i = 1; i <= 3; ++i) assert(made[i - 1] == Part(i) && Exists(Part(i)));
     for (unsigned i = 1; i <= 3; ++i)
-        assert(!Exists(kDir + L"\\clip.part" + std::to_wstring(i) + L".fit.mp4") && !Exists(kDir + L"\\clip.fit" + std::to_wstring(i) + L".mp4"));
+        assert(!Exists(kDir + L"\\clip.part" + std::to_wstring(i) + L".HW_AV1.fit.mp4") && !Exists(kDir + L"\\clip.fit" + std::to_wstring(i) + L".mp4"));
     assert(Exists(kOriginal));
 
     // Part 3 of 4 does not fit: parts 1 and 2 are kept and named, part 3's file is deleted, part 4 is never started.
@@ -101,8 +102,8 @@ int main() {
     assert(fake.calls.size() == 3);
     assert(made.size() == 2 && made[0] == Part(1) && made[1] == Part(2));
     assert(Exists(Part(1)) && Exists(Part(2)) && !Exists(Part(3)) && !Exists(Part(4)));
-    assert(!Exists(kDir + L"\\clip.fit3.mp4") && !Exists(kDir + L"\\clip.part3.fit.mp4"));
-    assert(!Exists(kDir + L"\\clip.part1.fit.mp4") && !Exists(kDir + L"\\clip.part2.fit.mp4"));
+    assert(!Exists(kDir + L"\\clip.fit3.mp4") && !Exists(kDir + L"\\clip.part3.HW_AV1.fit.mp4"));
+    assert(!Exists(kDir + L"\\clip.part1.HW_AV1.fit.mp4") && !Exists(kDir + L"\\clip.part2.HW_AV1.fit.mp4"));
     assert(Exists(kOriginal));
 
     // An encode that throws is the same: part 1 stays.
@@ -122,24 +123,27 @@ int main() {
     assert(!recording::ReencodeSegments(kOriginal, duration, 2, std::ref(fake), made, error));
     assert(error == "PB saved, but re-encode segmentation failed at part 1" && made.empty() && !Exists(Part(1)) && Exists(kOriginal));
 
-    // A name that is taken gets " (1)" (MoveUnique); the file that was there is untouched.
+    // The next re-encode of the same recording takes the next number for all its parts, also with another encoder; the
+    // files that were there are untouched.
     Clean();
     made.clear();
-    Touch(Part(1));
+    Touch(Part(1, L"01", L"SW_H264"));
     fake = Fake{};
     assert(recording::ReencodeSegments(kOriginal, duration, 2, std::ref(fake), made, error));
-    assert(made.size() == 2 && made[0] == Part(1, L" (1)") && made[1] == Part(2) && Exists(Part(1)) && Exists(Part(1, L" (1)")));
+    assert(made.size() == 2 && made[0] == Part(1, L"02") && made[1] == Part(2, L"02") && Exists(Part(1, L"01", L"SW_H264")) && Exists(made[0]));
 
     // Taken up again after the game closed in part 3 of 4: the cut is kept, parts 1 and 2 are named as they are, and a
-    // part whose file has gone since is made again.
+    // part whose file has gone since is made again. Part 1 is from a version whose part files didn't say the encoder; part 2
+    // fell back to another one than the rest.
     Clean();
     made.clear();
-    const std::wstring first = kDir + L"\\clip.part1.fit.mp4", second = kDir + L"\\clip.part2.fit.mp4";
+    const std::wstring first = kDir + L"\\clip.part1.fit.mp4", second = kDir + L"\\clip.part2.SW_H264.fit.mp4";
     Touch(first);
     Touch(second);
     std::vector<std::wstring> logged;
     recording::PartLog log;
     log.count = 4;
+    log.encoder = L"HW_H265";
     log.done = {first, second};
     log.planned = [](uint64_t) {};
     log.finished = [&](const std::wstring& file) { logged.push_back(file); };
@@ -147,7 +151,8 @@ int main() {
     assert(recording::ReencodeSegments(kOriginal, duration, 4, std::ref(fake), made, error, &log));
     assert(fake.calls.size() == 2 && fake.calls[0].start == 500 && fake.calls[0].end == 750 && fake.calls[1].end == 0);
     assert(made.size() == 4 && logged.size() == 2);
-    for (unsigned i = 1; i <= 4; ++i) assert(made[i - 1] == Part(i) && Exists(Part(i)));
+    assert(made[0] == Part(1, L"01", L"HW_H265") && made[1] == Part(2, L"01", L"SW_H264") && made[2] == Part(3) && made[3] == Part(4));
+    for (const auto& file : made) assert(Exists(file));
     Clean();
     made.clear();
     fake = Fake{};
@@ -164,7 +169,7 @@ int main() {
     other.finished = log.finished;
     fake = Fake{};
     assert(recording::ReencodeSegments(kOriginal, duration, 2, std::ref(fake), made, error, &other));
-    assert(made.size() == 2 && Exists(first) && logged[0] == kDir + L"\\clip.job7.part1.fit.mp4");
+    assert(made.size() == 2 && Exists(first) && logged[0] == kDir + L"\\clip.job7.part1.HW_AV1.fit.mp4");
 
     // Stopped in part 2, for another re-encode: not a failure, and part 1 stays under its temporary name for the next time.
     Clean();
@@ -172,9 +177,9 @@ int main() {
     logged.clear();
     bool stopped = false;
     try {
-        recording::ReencodeSegments(kOriginal, duration, 2, [&](int64_t start, int64_t end, std::wstring& file) {
+        recording::ReencodeSegments(kOriginal, duration, 2, [&](int64_t start, int64_t end, std::wstring& file, std::wstring& encoder) {
             if (start) throw recording::Stopped{};
-            return fake(start, end, file);
+            return fake(start, end, file, encoder);
         }, made, error, &other);
     } catch (const recording::Stopped&) {
         stopped = true;

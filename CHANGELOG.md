@@ -16,6 +16,8 @@ Based on the stock plugin manager 0.40.2.
 - The graphics card's AV1 encoder is set for speed in recordings and for quality in re-encodes.
 - Re-encoding to MP4 within a file size, with H.264, H.265, AV1 or SVT-AV1-HDR on the processor. It pauses or slows down
   during runs, continues after a restart and splits what doesn't fit one file.
+- Every file of a run has a name of its own that says what it is and what made it: `..._Src00_SW_PYW.mkv` for the recording,
+  `..._Enc01_HW_AV1.mp4`, `..._Enc02_...` for its re-encodes.
 - MP3 (FLAME), Opus and AAC sound.
 - A history of recordings and their re-encodes, kept across game starts, with a title card and a slideshow of each run.
 - Map intros, rules for when to discard a recording early and for which source recordings to keep.

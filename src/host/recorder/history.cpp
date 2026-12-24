@@ -473,6 +473,77 @@ std::wstring MoveUnique(const std::wstring& from, const std::wstring& stem, cons
     }
     return {};
 }
+
+namespace {
+constexpr wchar_t kSourceMark[] = L"_Src00_", kReencodeMark[] = L"_Enc";
+bool SamePath(const std::wstring& a, const std::wstring& b) { return _wcsicmp(a.c_str(), b.c_str()) == 0; }
+// The names of the files that match `pattern`, a path with wildcards.
+std::vector<std::wstring> FilesLike(const std::wstring& pattern) {
+    std::vector<std::wstring> names;
+    WIN32_FIND_DATAW found;
+    const HANDLE find = FindFirstFileW(pattern.c_str(), &found);
+    if (find == INVALID_HANDLE_VALUE) return names;
+    do names.emplace_back(found.cFileName); while (FindNextFileW(find, &found));
+    FindClose(find);
+    return names;
+}
+// The number in `<...>_Enc<number>_<...>`; 0 when there is none.
+unsigned ReencodeNumber(const std::wstring& file) {
+    const size_t mark = file.rfind(kReencodeMark);
+    if (mark == std::wstring::npos) return 0;
+    const wchar_t* digits = file.c_str() + mark + std::size(kReencodeMark) - 1;
+    if (*digits < L'0' || *digits > L'9') return 0;
+    wchar_t* end = nullptr;
+    const unsigned long number = std::wcstoul(digits, &end, 10);
+    return *end == L'_' && number < 1000000 ? static_cast<unsigned>(number) : 0;
+}
+}
+std::wstring EncoderTag(Codec codec, bool hardware) {
+    return std::wstring(hardware ? L"HW_" : L"SW_") + (codec == Codec::AV1 ? L"AV1" : codec == Codec::H265 ? L"H265" : L"H264");
+}
+std::wstring SourceTag(const Options& options) {
+    return options.pyrowave ? L"SW_PYW" : options.rawOutput ? L"SW_RAW" : EncoderTag(options.codec, options.hardware);
+}
+std::wstring RunName(const std::wstring& recording) {
+    const size_t slash = recording.find_last_of(L'\\'), dot = recording.find_last_of(L'.');
+    const size_t name = slash == std::wstring::npos ? 0 : slash + 1;
+    const std::wstring stem = recording.substr(0, dot == std::wstring::npos || dot < name ? recording.size() : dot);
+    const size_t mark = stem.rfind(kSourceMark);
+    return mark == std::wstring::npos || mark < name ? stem : stem.substr(0, mark);
+}
+std::wstring SourceName(const std::wstring& run, const Options& options) { return run + kSourceMark + SourceTag(options); }
+std::wstring FreeRunName(const std::wstring& run) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    const auto taken = [&](const std::wstring& name) {
+        // In the history also when its files are gone, or its recording is only in memory; on disk also when the history
+        // has forgotten it. (" (re-enc" is how re-encodes were named before they had numbers.)
+        if (std::any_of(gSources.begin(), gSources.end(), [&](const Source& s) { return SamePath(RunName(s.path), name); })) return true;
+        for (const wchar_t* rest : {L".*", L"_Src*", L"_Enc*", L" (re-enc*"})
+            if (!FilesLike(name + rest).empty()) return true;
+        return false;
+    };
+    std::wstring name = run;
+    for (unsigned number = 2; number < 10000 && taken(name); ++number) name = run + L" (" + std::to_wstring(number) + L")";
+    return name;
+}
+unsigned NextReencode(const std::wstring& recording) {
+    const std::wstring run = RunName(recording);
+    unsigned highest = 0;
+    {
+        std::lock_guard lock(gLock);
+        LoadLocked();
+        for (const Job& j : gJobs) {
+            const Source* s = j.outputs.empty() ? nullptr : SourceAt(j.source);
+            if (!s || !SamePath(RunName(s->path), run)) continue;
+            // One from before the numbers counts as the next.
+            const unsigned number = ReencodeNumber(j.outputs.front());
+            highest = number ? std::max(highest, number) : highest + 1;
+        }
+    }
+    for (const auto& file : FilesLike(run + kReencodeMark + L"*")) highest = std::max(highest, ReencodeNumber(file));
+    return highest + 1;
+}
 void WriteStream(IStream* memory, const std::wstring& path, bool temporary) {
     ComPtr<IStream> input;
     Check(memory->Clone(&input), "clone the memory recording");

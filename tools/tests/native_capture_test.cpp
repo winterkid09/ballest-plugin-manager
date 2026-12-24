@@ -1,3 +1,4 @@
+#include "../../src/host/recorder/history.hpp"
 #include "../../src/host/recorder/native_capture.hpp"
 #include "../../src/host/recorder/capture_check.hpp"
 #include "../../src/host/recorder/reencode.hpp"
@@ -170,8 +171,8 @@ int main(int argc, char** argv) {
     if (rawTest || captureOnly) {
         const std::wstring raw = rawTest ? L"build\\recorder-raw.mkv" : L"build\\recorder-capture" + ext;
         DeleteFileW(raw.c_str());
-        const std::wstring converted = raw.substr(0, raw.find_last_of(L'.')) +
-                                       (memoryMode && !state->options.deleteOriginal ? L" (re-encoded).mp4" : L".mp4");
+        const std::wstring converted = raw.substr(0, raw.find_last_of(L'.')) + L"_Enc01_" +
+            recording::history::EncoderTag(state->options.reencodeCodec, state->options.reencodeHardware) + L".mp4";
         if (memoryMode) DeleteFileW(converted.c_str());
         recording::Clip rawClip{10, temp, "raw", 2, raw};
         if (ok) {
@@ -330,10 +331,15 @@ int main(int argc, char** argv) {
         std::thread fourthWorker(recording::CaptureWorker, fourth);
         ok = Pump(fourth, 15, true);
         const std::wstring full = L"build\\recorder-full" + ext;
-        const std::wstring small = L"build\\recorder-small.mp4";
-        const std::wstring copy = L"build\\recorder-both (re-encoded).mp4";
+        // A re-encode's name says what made it.
+        const auto reencode = [&](const std::wstring& stem) {
+            return stem + L"_Enc01_" + recording::history::EncoderTag(state->options.reencodeCodec, state->options.reencodeHardware);
+        };
+        const std::wstring smallSource = L"build\\recorder-small" + ext;
+        const std::wstring small = reencode(L"build\\recorder-small") + L".mp4";
+        const std::wstring copy = reencode(L"build\\recorder-both") + L".mp4";
         const std::wstring both = L"build\\recorder-both" + ext;
-        for (const auto& file : {full, small, copy, both}) DeleteFileW(file.c_str());
+        for (const auto& file : {full, smallSource, small, copy, both}) DeleteFileW(file.c_str());
         const auto record = [&](unsigned id, const std::wstring& target) {
             recording::Clip run{id, temp, "test", 3, target};
             std::string previous;
@@ -364,7 +370,7 @@ int main(int argc, char** argv) {
             planned.height = 1080;
             planned.maxBytes = original * 95 / 100;
             const auto partName = [&](unsigned number) {
-                return std::wstring(L"build\\recorder-full (re-encode_part") + std::to_wstring(number) + L").mp4";
+                return reencode(L"build\\recorder-full") + L"_Part" + std::to_wstring(number) + L".mp4";
             };
             for (unsigned number = 1; number <= 12; ++number) DeleteFileW(partName(number).c_str());
             std::vector<std::wstring> parts;
@@ -389,11 +395,11 @@ int main(int argc, char** argv) {
             for (unsigned number = 1; number <= 12; ++number) DeleteFileW(partName(number).c_str());
         }
         const uint64_t cap = original / 10 * 9;
-        // Delete original: only the smaller MP4 is left, under the cap, with the original's name.
+        // Delete original: only the smaller MP4 is left, under the cap.
         fourth->options.reencode = fourth->options.deleteOriginal = true;
         fourth->options.maxBytes = cap;
-        ok = record(8, small) && ok;
-        ok = ok && bytes(small) > 0 && bytes(small) < cap && bytes(L"build\\recorder-small" + ext) == (state->options.mp4 ? bytes(small) : 0);
+        ok = record(8, smallSource) && ok;
+        ok = ok && bytes(small) > 0 && bytes(small) < cap && bytes(smallSource) == 0;
         // Keep original: both stay, the copy named apart.
         fourth->options.deleteOriginal = false;
         ok = record(9, both) && ok;
@@ -403,7 +409,7 @@ int main(int argc, char** argv) {
         // A cap far above the original is a ceiling, not a target: an MP4 under it is kept as it is, and a
         // conversion is encoded at the original's quality, never grown toward the cap.
         const std::wstring convert = L"build\\recorder-convert" + ext;
-        const std::wstring convertCopy = L"build\\recorder-convert (re-encoded).mp4";
+        const std::wstring convertCopy = reencode(L"build\\recorder-convert") + L".mp4";
         for (const auto& file : {convert, convertCopy}) DeleteFileW(file.c_str());
         const uint64_t wideCap = original * 10;
         fourth->options.maxBytes = wideCap;

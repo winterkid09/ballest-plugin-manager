@@ -317,8 +317,9 @@ std::wstring Target(const Clip& clip, double time) {
     wchar_t duration[64];
     std::swprintf(duration, 64, L"%lld-%02lld-%02lld.%03lld",
                   ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000);
-    return gAttempt.directory + L"\\" + history::FolderName(clip.track) + L"\\Ballest_" + track + L"_" + duration + L"_" + player +
-           (gAttempt.mp4 ? L".mp4" : L".mkv");
+    const std::wstring run = gAttempt.directory + L"\\" + history::FolderName(clip.track) + L"\\Ballest_" + track + L"_" +
+                             duration + L"_" + player;
+    return history::SourceName(history::FreeRunName(run), gAttempt) + (gAttempt.mp4 ? L".mp4" : L".mkv");
 }
 bool RefuseOwner() {
     hostlog::Warn("recording: no recorder is enabled for the calling plugin");
