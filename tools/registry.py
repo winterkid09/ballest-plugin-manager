@@ -8,7 +8,7 @@
         is then the plugin's id and version (grind-stats-v0.1.0), and the entry needs a host that reads "path".
 
     python tools/registry.py host <tag> <path to version.dll>
-        Points the registry's "host" entry at a release of this repo: the tag's commit, the DLL uploaded to that
+        Points the registry's "host" entry at a release of this repo: kBuildVersion at the tag, its commit, the DLL uploaded to that
         GitHub release (its SHA-256 from the file given), and the SHA-256 of every bundled plugin file at the tag.
         The game offers the update to anyone running an older host. Build the DLL from the tag, upload it to the
         release as version.dll, then run this and push registry.json.
@@ -37,7 +37,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "registry.json"
 DEFAULT_OWNER = "AnythingGoes-ballest"
-HOST_REPO = f"{DEFAULT_OWNER}/ballest-plugin-manager"
+HOST_REPO = "winterkid09/ballest-plugin-manager"
 PATH_MIN_HOST = "0.12.0"        # the first host that reads an entry's "path"
 
 
@@ -162,10 +162,11 @@ def bundled_files(commit):
 def host(tag, dll):
     commit = git(ROOT, "rev-parse", f"{tag}^{{commit}}").decode().strip()
     source = git(ROOT, "show", f"{commit}:src/host/plugins.hpp").decode()
-    version = tag.lstrip("v")
-    if f'kHostVersion = "{version}"' not in source:
-        sys.exit(f"{tag}: src/host/plugins.hpp at that commit does not have kHostVersion = {version}")
+    version = re.search(r'kBuildVersion = "([\d.]+)"', source).group(1)
     registry = load()
+    offered = registry.get("host", {}).get("version")
+    if offered and not newer(version, offered):
+        sys.exit(f"{tag}: kBuildVersion in src/host/plugins.hpp is {version}, and {offered} is already offered: raise it")
     registry["host"] = {
         "version": version,
         "repo": HOST_REPO,

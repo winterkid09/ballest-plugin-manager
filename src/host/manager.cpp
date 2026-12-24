@@ -465,7 +465,7 @@ const Plug* FindPlug(const std::string& id) {
 
 std::string HostUpdate() {
     const std::string latest = registry::HostVersion();
-    return !latest.empty() && plugins::CompareVersions(latest, plugins::kHostVersion) > 0 ? latest : "";
+    return !latest.empty() && plugins::CompareVersions(latest, plugins::kBuildVersion) > 0 ? latest : "";
 }
 
 // The plugin manager plugin's Theme setting ("Ballest Night", "Ballest Light", "Lucid Lime" or "Classic"): Classic, its classic menu is used instead
@@ -1469,7 +1469,7 @@ bool gBannerUpdateClicked = false;          // "update now" clicked this session
 // "welcome on every open" tests it); there's no separate "first ever" (an install is an update from nothing). It plays
 // when the window is first opened, never by itself when the game starts.
 bool gFirstOpen = false;
-const std::string kBuild = plugins::kHostVersion;
+const std::string kBuild = plugins::kBuildVersion;
 bool FirstOpenNow() {
     const std::string seen = storage::Get(kSelf, "manager.welcomed", "");
     const bool first = gTestFirstOpen || seen != kBuild;
@@ -1518,7 +1518,7 @@ double Banner(Layer& wl, double W, double y) {
     pmui::Bubble(b, "bub", 1, r, 16, 1);
     pmui::Box(b, "ico", 2, {20, 13, 40, 40}, kBlack, 20);
     pmui::Pic(b, "ico.i", 3, {29, 22, 22, 22}, state == "restart" ? "pm-refresh.png" : "pm-down.png", kLime);
-    std::string title = "Plugin Manager " + latest + " is out", sub = "you have " + std::string(plugins::kHostVersion) + "  \xC2\xB7  it finishes when the game restarts";
+    std::string title = "Plugin Manager " + latest + " is out", sub = "you have " + std::string(plugins::kBuildVersion) + "  \xC2\xB7  it finishes when the game restarts";
     if (state == "downloading") title = "Updating the plugin manager to " + latest + "...", sub = "downloading and checking every file";
     if (state == "restart") title = "Plugin Manager " + latest + " is installed", sub = "restart the game to finish";
     if (state.rfind("error", 0) == 0) title = "The update did not finish", sub = state;
@@ -2706,7 +2706,7 @@ void SubBar(Layer& wl, double W, double top) {
     }
     x += 16;
     // on the right (Lvcid): this version, muted, and "what's new" (the plugin manager's GitHub page), a dark, muted button
-    const std::string ver = std::string("v") + plugins::kHostVersion;
+    const std::string ver = std::string("v") + plugins::kBuildVersion;
     const double ww = PillWidth(wl, "whatsnew", "what's new", 16, nullptr, 18);
     const Rect wr{W - 22 - ww, cy - 20, ww, 40};
     {
@@ -4287,7 +4287,7 @@ double Advanced(Layer& pane, Layer& overlay, double w) {
         ux::ScreenSize(&sw, &sh);
         const std::string rs = registry::State();
         y = Stat(pane, "st.game", y, w, "game", GameBuild());
-        y = Stat(pane, "st.pm", y, w, "plugin manager", plugins::kHostVersion);
+        y = Stat(pane, "st.pm", y, w, "plugin manager", plugins::kBuildVersion);
         y = Stat(pane, "st.plugins", y, w, "plugins", std::to_string(gInstalled.size()) + " installed  \xC2\xB7  " + std::to_string(running) + " running");
         y = Stat(pane, "st.cos", y, w, "cosmetics", std::to_string(cosmetics));
         y = Stat(pane, "st.reg", y, w, "registry", (rs.empty() ? "not loaded" : rs) + "  \xC2\xB7  " + std::to_string(registry::Entries().size()) + " plugins listed");
@@ -5270,7 +5270,7 @@ void Open(const std::string& page_) {
     if (!gS.open) {
         gFirstOpen = first;
         if (gFirstOpen) {
-            hostlog::Info(std::string("manager: first open since ") + plugins::kHostVersion + " was installed" +
+            hostlog::Info(std::string("manager: first open since ") + plugins::kBuildVersion + " was installed" +
                           (gTestFirstOpen ? " (pretend, from DEBUG)" : "") + ": the welcome plays");
             StartWelcome();
         }

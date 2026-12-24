@@ -64,8 +64,8 @@ plugin's GitHub repo and lists the SHA-256 of every file the game downloads:
 
 This build reads `registry.json` from this repository's `native-recording` branch (`kDefaultUrl` in
 `src/host/registry.hpp`), so that browse lists PB Recorder. The list is upstream's plus PB Recorder. To bring in upstream's
-newer plugins, merge its `main` here. It has no `host` entry on purpose: upstream's releases can't record yet, so offering
-one would remove recording. Leave the entry out when a merge brings it back.
+newer plugins, merge its `main` here. Its `host` entry names this repository's releases. Upstream's can't record yet, so
+offering one would remove recording: keep ours when a merge brings theirs.
 
 ### Releasing the recording build
 
@@ -73,13 +73,17 @@ Players install this host with `install.sh`, which downloads this repository's l
 `.sha256` beside it. They get [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder) in the game, under
 **browse**. Until there is a normal release, `install.sh` takes the newest one marked as a pre-release.
 
-1. Add the version to `CHANGELOG.md`, and commit.
+1. Raise the last number of `kBuildVersion` (`src/host/plugins.hpp`), add the version to `CHANGELOG.md`, and commit. After
+   merging a new stock version, `kBuildVersion` is that version with the next number behind it. `kHostVersion` stays
+   the stock one.
 2. With PB Recorder checked out next to this folder: `tools/tests/run.sh`, `./build.sh`, `./build.sh pyrowave`, then
-   `tools/package.sh`. It writes `build/release/ballest-plugin-manager.zip` and its `.sha256`. Install that zip, get
-   PB Recorder and record a run.
+   `tools/package.sh`. It writes `build/release/ballest-plugin-manager.zip`, its `.sha256` and `version.dll`. Install
+   that zip, get PB Recorder and record a run.
 3. Tag the commit it was built from `recording-v<version>` and push the tag. FLAME's licence (LGPL) asks that the exact
    source of `version.dll` stays available to those who have the binary, which the tag does.
-4. Create the release for that tag with the zip and the `.sha256`.
+4. Create the release for that tag with those three files.
+5. `python tools/registry.py host <tag> build/release/version.dll`, then commit and push `registry.json`: the game now
+   offers it as an update. Not before step 4, or the update would fail.
 
 A new version of PB Recorder needs no host release unless it uses new API: set `version` in its `info.toml`, commit, tag
 it `v<version>`, push the tag, then list it as in "Publishing a plugin" with `--repo winterkid09/ballest-PB-Recorder`.

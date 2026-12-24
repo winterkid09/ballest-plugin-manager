@@ -332,6 +332,7 @@ void ReadHost(const json::Value* v) {
             h.files.emplace_back(path, LowerHex(sha.string));
         }
     if (!why.empty()) return hostlog::Warn("registry: host entry ignored: " + why);
+    if (plugins::CompareVersions(h.version, plugins::kBuildVersion) <= 0) return;       // this one, or an older one
     gHost = h;
 }
 
@@ -382,7 +383,7 @@ void Loaded(const std::string& body, const std::string& fetchError, const std::s
     gState = "ready";
     CachePlaces(gEntries);
     hostlog::Info("registry: " + std::to_string(gEntries.size()) + " plugin(s) from " + url +
-                  (gHost.version.empty() ? "" : "; host " + gHost.version + " (this is " + plugins::kHostVersion + ")"));
+                  (gHost.version.empty() ? "" : "; host " + gHost.version + " (this is " + plugins::kBuildVersion + ")"));
     for (const auto& e : gEntries)
         if (!e.iconFile.empty()) FetchIcon(e);
 }
@@ -576,7 +577,7 @@ std::string HostUpdateState() { return gHostState; }
 
 void UpdateHost() {
     if (gHost.version.empty() || gHostState == "downloading" || gHostState == "restart") return;
-    if (plugins::CompareVersions(gHost.version, plugins::kHostVersion) <= 0) return;
+    if (plugins::CompareVersions(gHost.version, plugins::kBuildVersion) <= 0) return;
     if (sandbox::On()) return hostlog::Info("registry: a sandboxed test copy doesn't update the host other copies share");
     gHostState = "downloading";
     const HostRelease h = gHost;

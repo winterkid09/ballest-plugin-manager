@@ -1012,7 +1012,7 @@ for (uint i = 0; i < Registry::Count(); i++)
     if (Registry::Listed(i)) AddCard(i);
 
 == Registry::HostVersion
-The newest plugin host version the registry lists.
+The newest plugin host version the registry lists, or `""` when that is the one running or an older one.
 --
 if (Registry::HostVersion() != "" && Registry::HostVersion() != Host::Version())
     statusText.text = "plugin manager " + Registry::HostVersion() + " is available";

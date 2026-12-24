@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Puts what players install into build/release: the recording build, its PyroWave runtime, the bundled plugins and the
 # licences. PB Recorder isn't in it: players get it from the plugin manager's browse page.
-#   tools/package.sh           build/release/ballest-plugin-manager.zip and its .sha256, for a GitHub release of this
-#                              repository (install.sh downloads them)
+#   tools/package.sh           build/release/ballest-plugin-manager.zip and its .sha256 (install.sh downloads them) and
+#                              version.dll (the in-game update downloads it), for a GitHub release of this repository
 #   tools/package.sh folder    only the folder build/release/files (what ./install.sh --from-build installs)
 # Needs ./build.sh and ./build.sh pyrowave run first.
 set -euo pipefail
@@ -29,4 +29,5 @@ ZIP=ballest-plugin-manager.zip
 PYTHON=$(command -v python3 || command -v python) || fail "needs Python to write the zip"
 (cd "$FILES" && "$PYTHON" -m zipfile -c "../$ZIP" ./*)
 (cd "$OUT" && sha256sum "$ZIP" > "$ZIP.sha256")
-echo "packed $OUT/$ZIP"
+cp build/version.dll "$OUT/"
+echo "packed $OUT/$ZIP and $OUT/version.dll"

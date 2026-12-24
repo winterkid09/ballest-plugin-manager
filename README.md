@@ -61,8 +61,8 @@ If the installer can't find the game, give it the folder:
 ./install.sh --game "C:\Program Files (x86)\Steam\steamapps\common\Ballest of Them All\Ballest\Binaries\Win64"
 ```
 
-**Updating:** run `git pull` and `./install.sh` again. The game offers updates of your plugins, but none of this plugin
-manager.
+**Updating:** click **update now** in the game when it offers a new plugin manager, or run `git pull` and `./install.sh`
+again.
 
 ### Linux and Steam Deck
 
