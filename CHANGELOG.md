@@ -4,21 +4,16 @@ What the recording build adds to the stock [Ballest plugin manager](https://gith
 Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s, which this build is made for; the format is
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
-
-### Added
-
-- `Recording::SetSingleFolder`, `FilesToMove` and `MoveFiles`: recordings directly in the output folder instead of a folder
-  for each map, and moving the existing ones between the two.
-- `Settings::Ask` and `Answer`: a plugin's question over its settings page.
-
 ## [1.0.0-beta.2] - 2026-12-24
 
 Shown in the game as 0.40.2.2.
 
 ### Added
 
-- The game can offer a new version of this build as an update.
+- The game can offer a new version of this build as an update. A plugin's `min_host` can ask for one, such as `0.40.2.2`.
+- `Recording::SetSingleFolder`, `FilesToMove` and `MoveFiles`: recordings directly in the output folder instead of a folder
+  for each map, and moving the existing ones between the two.
+- `Settings::Ask` and `Answer`: a plugin's question over its settings page.
 
 ### Changed
 

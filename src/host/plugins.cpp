@@ -297,9 +297,9 @@ void Start(size_t index) {
         hostlog::Write("info", p.id, "off (turned off in the plugin manager)");
         return;
     }
-    if (!p.minHost.empty() && CompareVersions(p.minHost, kHostVersion) > 0) {
+    if (!p.minHost.empty() && CompareVersions(p.minHost, kBuildVersion) > 0) {
         p.status = "needs host " + p.minHost;
-        hostlog::Write("error", p.id, p.status + " (this is " + kHostVersion + ")");
+        hostlog::Write("error", p.id, p.status + " (this is " + kBuildVersion + ")");
         return;
     }
     for (const auto& dependency : p.dependencies) {

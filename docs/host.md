@@ -85,7 +85,8 @@ Players install this host with `install.sh`, which downloads this repository's l
 5. `python tools/registry.py host <tag> build/release/version.dll`, then commit and push `registry.json`: the game now
    offers it as an update. Not before step 4, or the update would fail.
 
-A new version of PB Recorder needs no host release unless it uses new API: set `version` in its `info.toml`, commit, tag
+A new version of PB Recorder needs no host release unless it uses new API. Then set `min_host` in its `info.toml` to the
+`kBuildVersion` that has it, so an older host asks for its own update first. To release one: set `version` in its `info.toml`, commit, tag
 it `v<version>`, push the tag, then list it as in "Publishing a plugin" with `--repo winterkid09/ballest-PB-Recorder`.
 
 ### Releasing the stock host

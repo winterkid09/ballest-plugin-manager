@@ -593,7 +593,7 @@ std::string NeedsHost(const std::string& id, int depth = 0) {
     for (const registry::Entry& x : registry::Entries())
         if (x.id == id) e = &x;
     if (!e) return need;
-    if (!e->minHost.empty() && plugins::CompareVersions(e->minHost, plugins::kHostVersion) > 0) keep(e->minHost);
+    if (!e->minHost.empty() && plugins::CompareVersions(e->minHost, plugins::kBuildVersion) > 0) keep(e->minHost);
     if (depth < 8)
         for (const std::string& d : e->dependencies)
             if (!plugins::Find(d, nullptr)) keep(NeedsHost(d, depth + 1));

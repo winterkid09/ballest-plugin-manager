@@ -497,9 +497,9 @@ void Install(const std::string& id) {
         if (e.id == id) found = &e;
     const std::string busy = Pending(id);
     if (!found || busy == "installing" || busy == "removing") return;
-    if (!found->minHost.empty() && plugins::CompareVersions(found->minHost, plugins::kHostVersion) > 0) {
+    if (!found->minHost.empty() && plugins::CompareVersions(found->minHost, plugins::kBuildVersion) > 0) {
         gPending[id] = "error: needs host " + found->minHost;
-        hostlog::Error("registry: " + id + " needs plugin manager " + found->minHost + " (this is " + plugins::kHostVersion +
+        hostlog::Error("registry: " + id + " needs plugin manager " + found->minHost + " (this is " + plugins::kBuildVersion +
                        "): not installed");
         return;
     }
