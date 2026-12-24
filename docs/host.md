@@ -63,16 +63,16 @@ plugin's GitHub repo and lists the SHA-256 of every file the game downloads:
 ### Releasing the recording build
 
 PB Recorder and this host only work together, so they are released together, as one zip on a release of
-[PB-Recorder](https://github.com/winterkid09/PB-Recorder). `install.sh` downloads the latest one and checks it against
-the `.sha256` beside it.
+[ballest-PB-recorder](https://github.com/winterkid09/ballest-PB-recorder). `install.sh` downloads the latest one and
+checks it against the `.sha256` beside it.
 
 1. Merge both repositories' changes to their `main`, set `version` in PB Recorder's `info.toml` and add the version to both
    changelogs.
 2. With both checked out next to each other: `tools/tests/run.sh`, `./build.sh pyrowave`, then `tools/package.sh`. It
    writes `build/release/ballest-pb-recorder-<version>.zip` and its `.sha256`. Install that zip and record a run with it.
-3. Tag this repository `pb-recorder-v<version>` and PB-Recorder `v<version>`, and push both tags. FLAME's licence
+3. Tag this repository `pb-recorder-v<version>` and ballest-PB-recorder `v<version>`, and push both tags. FLAME's licence
    (LGPL) asks that the exact source of `version.dll` stays available to those who have the binary, which the tag does.
-4. Create the release for PB-Recorder's tag with the zip and the `.sha256`.
+4. Create the release for ballest-PB-recorder's tag with the zip and the `.sha256`.
 
 ### Releasing the stock host
 

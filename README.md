@@ -1,10 +1,10 @@
 # Ballest plugin manager, recording build
 
 This is [AnythingGoes' Ballest plugin manager](https://github.com/AnythingGoes-ballest/ballest-plugin-manager) with a
-recording API added, for the [PB Recorder](https://github.com/winterkid09/PB-Recorder) plugin: it records your runs and
-saves a video when you set a personal best. If you only want to record, start at PB Recorder's page. Everything else works
-as in the stock plugin manager, with the same plugins to install. The recorder needs Windows; it can't record under Proton
-yet.
+recording API added, for the [PB Recorder](https://github.com/winterkid09/ballest-PB-recorder) plugin: it records your
+runs and saves a video when you set a personal best. If you only want to record, start at PB Recorder's page. Everything
+else works as in the stock plugin manager, with the same plugins to install. The recorder needs Windows; it can't record
+under Proton yet.
 
 ## About
 
@@ -86,7 +86,7 @@ the extracted folder. The installer unpacks the release with `unzip`, `bsdtar` o
 
 **By hand:**
 
-1. Download `ballest-pb-recorder-X.Y.Z.zip` from the [latest release](https://github.com/winterkid09/PB-Recorder/releases/latest).
+1. Download `ballest-pb-recorder-X.Y.Z.zip` from the [latest release](https://github.com/winterkid09/ballest-PB-recorder/releases/latest).
 2. Extract it into the game's `Win64` folder, so that `version.dll` and the `plugins` folder sit next to
    `Ballest-Win64-Shipping.exe`. On a Steam Deck that folder is
    `/home/deck/.local/share/Steam/steamapps/common/Ballest of Them All/Ballest/Binaries/Win64/`. Wherever the game is

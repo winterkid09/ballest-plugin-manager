@@ -4,11 +4,11 @@
 #   tools/package.sh           build/release/ballest-pb-recorder-<version>.zip and its .sha256, for a GitHub release of
 #                              PB Recorder (install.sh downloads them)
 #   tools/package.sh folder    only the folder build/release/files (what ./install.sh --from-build installs)
-# Needs ./build.sh and ./build.sh pyrowave run first, and PB-Recorder checked out next to this repo (or its folder in
+# Needs ./build.sh and ./build.sh pyrowave run first, and ballest-PB-recorder checked out next to this repo (or its folder in
 # PB_RECORDER_DIR). The version is the one in PB Recorder's info.toml.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-RECORDER=${PB_RECORDER_DIR:-../PB-Recorder}
+RECORDER=${PB_RECORDER_DIR:-../ballest-PB-recorder}
 OUT=build/release FILES=build/release/files
 fail() { printf 'package: %s\n' "$*" >&2; exit 1; }
 

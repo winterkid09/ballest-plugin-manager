@@ -37,5 +37,5 @@ No `Co-Authored-By: Claude` or "Generated with Claude Code" lines in commits, pu
 ## Releases
 
 This repository's releases are PB Recorder's: `./build.sh && ./build.sh pyrowave && tools/package.sh` makes the zip and
-its `.sha256`, which go on a `vX.Y.Z` release of `winterkid09/PB-Recorder` (what `install.sh` downloads). The steps are in
+its `.sha256`, which go on a `vX.Y.Z` release of `winterkid09/ballest-PB-recorder` (what `install.sh` downloads). The steps are in
 `docs/host.md`, "Releasing the recording build". `kHostVersion` is the stock version merged here: never raise it by hand.
