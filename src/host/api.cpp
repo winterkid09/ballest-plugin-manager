@@ -159,6 +159,10 @@ void PluginShowManager(bool on) {
 }
 
 // --- Settings ------------------------------------------------------------------------------------------------------
+bool SettingsAsk(const std::string& title, const std::string& text, const std::string& yes, const std::string& no) {
+    return manager::Ask(plugins::CurrentId(), title, text, yes, no);
+}
+int SettingsAnswer() { return manager::TakeAnswer(plugins::CurrentId()); }
 settings::Setting SettingAt(unsigned i) {
     const auto& list = settings::List();
     return i < list.size() ? list[i] : settings::Setting{};
@@ -998,6 +1002,8 @@ void RegisterCore() {
     Global("bool IsDefault(uint)", asFUNCTION(SettingIsDefault));
     Global("bool Set(uint, const string &in)", asFUNCTION(SettingSet));
     Global("void Reset(uint)", asFUNCTION(SettingReset));
+    Global("bool Ask(const string &in title, const string &in text, const string &in yes, const string &in no)", asFUNCTION(SettingsAsk));
+    Global("int Answer()", asFUNCTION(SettingsAnswer));
 
     e->SetDefaultNamespace("Registry");
     Global("void Refresh()", asFUNCTION(registry::Refresh));
@@ -1557,6 +1563,9 @@ void RecordingShowHistoryFolder(unsigned id) {
     for (const auto& job : history::Jobs(id)) files.insert(files.end(), job.outputs.begin(), job.outputs.end());
     recording::ShowFolder(files);
 }
+void RecordingSetSingleFolder(bool on) { recording::SetSingleFolder(plugins::CurrentId(), on); }
+int RecordingFilesToMove(const std::string& directory, bool single) { return recording::FilesToMove(plugins::CurrentId(), directory, single); }
+bool RecordingMoveFiles(const std::string& directory, bool single) { return recording::MoveFiles(plugins::CurrentId(), directory, single); }
 void RecordingSetIntro(bool on) { recording::SetIntro(plugins::CurrentId(), on); }
 void RecordingSetReencodeFit(bool size, bool rate) { recording::SetReencodeFit(plugins::CurrentId(), size, rate); }
 void RegisterRecording() {
@@ -1578,6 +1587,9 @@ void RegisterRecording() {
     Global("bool SetStopRules(int pausedSeconds = -1, int freeCamSeconds = -1, const string &in timeLimit = \"never\", "
            "double customSeconds = 0, bool atDeath = false, int unfocusedSeconds = -1)", asFUNCTION(RecordingSetStopRules));
     Global("double StopTimeLimit(const string &in timeLimit, const string &in save = \"pb\")", asFUNCTION(recording::StopTimeLimit));
+    Global("void SetSingleFolder(bool on)", asFUNCTION(RecordingSetSingleFolder));
+    Global("int FilesToMove(const string &in directory, bool single)", asFUNCTION(RecordingFilesToMove));
+    Global("bool MoveFiles(const string &in directory, bool single)", asFUNCTION(RecordingMoveFiles));
     Global("void SetIntro(bool on)", asFUNCTION(RecordingSetIntro));
     Global("void SetReencodeFit(bool size, bool rate)", asFUNCTION(RecordingSetReencodeFit));
     Global("bool FitReencode(int width, int height, int fps, int audioKbps, const string &in codec, bool hardware, "

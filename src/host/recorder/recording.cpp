@@ -317,7 +317,7 @@ std::wstring Target(const Clip& clip, double time) {
     wchar_t duration[64];
     std::swprintf(duration, 64, L"%lld-%02lld-%02lld.%03lld",
                   ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000);
-    const std::wstring run = gAttempt.directory + L"\\" + history::FolderName(clip.track) + L"\\Ballest_" + track + L"_" +
+    const std::wstring run = history::FolderFor(gPlugin, gAttempt.directory, clip.track) + L"\\Ballest_" + track + L"_" +
                              duration + L"_" + player;
     return history::SourceName(history::FreeRunName(run), gAttempt) + (gAttempt.mp4 ? L".mp4" : L".mkv");
 }
@@ -1135,6 +1135,21 @@ int ResumeReencodes(const std::string& plugin, const std::string& duringRun) {
         if (StartJob(job)) ++started;
     if (started) hostlog::Write("info", "recorder", "Going on with " + std::to_string(started) + " re-encode(s) from the last session");
     return started;
+}
+void SetSingleFolder(const std::string& plugin, bool single) { history::SetSingleFolder(plugin, single); }
+int FilesToMove(const std::string& plugin, const std::string& directory, bool single) {
+    std::wstring folder;
+    return ResolveFolderW(directory, folder) ? static_cast<int>(history::FilesToMove(plugin, folder, single)) : 0;
+}
+bool MoveFiles(const std::string& plugin, const std::string& directory, bool single) {
+    std::wstring folder;
+    if (!ResolveFolderW(directory, folder)) return false;
+    try {
+        std::thread(history::MoveFiles, plugin, folder, single).detach();
+        return true;
+    } catch (const std::system_error&) {
+        return false;
+    }
 }
 bool SaveSource(const std::string& plugin, uint64_t id) {
     history::Source source;

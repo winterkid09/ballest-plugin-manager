@@ -472,6 +472,9 @@ void Folders() {
     Write(first, "1");
     const uint64_t job = history::AddJob(source, Settings());
     history::JobEnded(job, true, {first, second}, "");          // the second was deleted since
+    std::string file = Read(kDir + L"\\recordings.json");       // as that version wrote it
+    file.replace(file.find("],\"layouts\":[]"), 14, "]");
+    Write(kDir + L"\\recordings.json", file);
     history::ReloadForTest();
     const std::wstring folder = kDir + L"\\Two  Words\\";
     assert(SourceOf(source).path == folder + L"old.mkv" && Read(folder + L"old.mkv") == "source" && !Exists(clip.path));
@@ -487,6 +490,86 @@ void Folders() {
     std::string error;
     assert(history::SaveHeld(held, error) && Read(clip.target) == "held");
     history::Release(held);
+}
+
+// Single folder mode: new recordings go straight into the output folder, and the ones there move out of their maps' folders,
+// or back into them, when asked to.
+void SingleFolder() {
+    Clean();
+    const std::wstring root = kDir + L"\\Output", park = root + L"\\Park", other = kDir + L"\\Other", run = L"\\Ballest_Park_0-00-29.905_Player";
+    for (const std::wstring& folder : {root, other}) std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(park);
+    std::filesystem::create_directories(other + L"\\Park");
+    assert(history::FolderFor(kPlugin, root, "Park") == park);
+    const auto add = [](const std::string& track, const std::wstring& path) {
+        Clip clip;
+        clip.track = track;
+        clip.path = path;
+        const uint64_t id = history::AddSource(kPlugin, clip, Settings());
+        Write(path, "source");
+        history::SourceOnDisk(id, path, 6);
+        return id;
+    };
+    const auto ended = [](uint64_t of, const std::vector<std::wstring>& files) {
+        for (const std::wstring& file : files) Write(file, "made");
+        const uint64_t job = history::AddJob(of, Settings());
+        history::JobEnded(job, true, files, "");
+        return job;
+    };
+    const uint64_t done = add("Park", park + run + L"_Src00_SW_PYW.mkv");
+    const uint64_t made = ended(done, {park + run + L"_Enc01_HW_AV1_Part1.mp4", park + run + L"_Enc01_HW_AV1_Part2.mp4"});
+    const uint64_t busy = add("Park", park + L"\\Ballest_Park_0-00-31.000_Player_Src00_SW_PYW.mkv");
+    const uint64_t waiting = history::AddJob(busy, Settings());
+    const uint64_t elsewhere = add("Park", other + L"\\Park" + run + L"_Src00_SW_PYW.mkv");
+    const std::wstring forgotten = L"\\Ballest_Park_0-01-00.000_Player_2_Src00_HW_AV1.mkv";
+    Write(park + forgotten, "forgotten");
+    Write(park + L"\\my notes.txt", "mine");
+    assert(history::FilesToMove(kPlugin, root, true) == 4 && history::FilesToMove(kPlugin, root, false) == 0 && history::FilesToMove("other", root, true) == 0);
+    // The setting alone moves nothing.
+    history::SetSingleFolder(kPlugin, true);
+    assert(history::FolderFor(kPlugin, root, "Park") == root && Exists(SourceOf(done).path) && SourceOf(done).path.find(park) == 0);
+    history::MoveFiles(kPlugin, root, true);
+    assert(SourceOf(done).path == root + run + L"_Src00_SW_PYW.mkv" && SourceOf(done).state == SS::Disk && Read(SourceOf(done).path) == "source");
+    assert(JobOf(made).outputs[0] == root + run + L"_Enc01_HW_AV1_Part1.mp4" && Exists(JobOf(made).outputs[1]) && JobOf(made).there == JobOf(made).outputs[0]);
+    assert(Exists(root + forgotten) && Exists(park + L"\\my notes.txt"));
+    assert(SourceOf(elsewhere).path.find(other + L"\\Park") == 0);          // not in the output folder
+    // One a re-encode waits for follows when that is done, also in a later session.
+    assert(SourceOf(busy).path.find(park) == 0 && Exists(SourceOf(busy).path));
+    history::ReloadForTest();
+    history::SetSingleFolder(kPlugin, true);
+    assert(SourceOf(busy).path.find(park) == 0);
+    Write(park + L"\\Ballest_Park_0-00-31.000_Player_Enc01_SW_AV1.mp4", "made");
+    history::JobEnded(waiting, true, {park + L"\\Ballest_Park_0-00-31.000_Player_Enc01_SW_AV1.mp4"}, "");
+    assert(SourceOf(busy).path == root + L"\\Ballest_Park_0-00-31.000_Player_Src00_SW_PYW.mkv" && Exists(SourceOf(busy).path));
+    assert(JobOf(waiting).there == root + L"\\Ballest_Park_0-00-31.000_Player_Enc01_SW_AV1.mp4" && Exists(JobOf(waiting).there));
+    assert(history::FilesToMove(kPlugin, root, true) == 0);
+    // Back again. Another run of the same map and time is in the map's folder: this one gets a number, in all its names.
+    history::SetSingleFolder(kPlugin, false);
+    const uint64_t same = add("Park", park + run + L"_Src00_HW_H265.mkv");
+    history::MoveFiles(kPlugin, root, false);
+    assert(SourceOf(done).path == park + run + L" (2)_Src00_SW_PYW.mkv" && Exists(SourceOf(done).path) && Exists(SourceOf(same).path));
+    assert(JobOf(made).outputs[1] == park + run + L" (2)_Enc01_HW_AV1_Part2.mp4" && Exists(JobOf(made).there) && Exists(park + forgotten));
+    // Once more without the notes: the map's folder is empty, and goes. A file in use stays, and moves at the next start.
+    DeleteFileW((park + L"\\my notes.txt").c_str());
+    history::SetSingleFolder(kPlugin, true);
+    const HANDLE inUse = CreateFileW(SourceOf(same).path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    history::MoveFiles(kPlugin, root, true);
+    assert(SourceOf(same).path.find(park) == 0 && SourceOf(done).path.find(root + L"\\Ballest") == 0 && Exists(park));
+    CloseHandle(inUse);
+    history::ReloadForTest();
+    assert(SourceOf(same).path.find(root + L"\\Ballest") == 0 && Exists(SourceOf(same).path) && !Exists(park));
+    // An output folder named like the map is no map's folder.
+    const std::wstring named = root + L"\\Named";
+    std::filesystem::create_directories(named);
+    const uint64_t flat = add("Named", named + L"\\Ballest_Named_0-00-01.000_Player_Src00_SW_PYW.mkv");
+    assert(history::FilesToMove(kPlugin, named, true) == 0 && history::FilesToMove(kPlugin, named, false) == 1);
+    history::SetSingleFolder(kPlugin, false);
+    history::MoveFiles(kPlugin, named, false);
+    assert(SourceOf(flat).path == named + L"\\Named\\Ballest_Named_0-00-01.000_Player_Src00_SW_PYW.mkv" && Exists(SourceOf(flat).path));
+    // Without being asked nothing moves, also at the next start.
+    history::SetSingleFolder(kPlugin, true);
+    history::ReloadForTest();
+    assert(SourceOf(flat).path.find(named + L"\\Named\\") == 0);
 }
 
 // The files' names: a recording is Src00 of its run, its re-encodes Enc01 and on, and no name is ever given twice.
@@ -950,6 +1033,7 @@ int main() {
     Availability();
     Deleting();
     Folders();
+    SingleFolder();
     Names();
     Queue();
     Failing();

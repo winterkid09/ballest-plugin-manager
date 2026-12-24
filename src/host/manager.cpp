@@ -512,6 +512,13 @@ struct State {
 };
 State gS;
 
+// A plugin's question (Ask), shown while gS.popup is "ask", and the answers not taken yet, by plugin.
+struct Question {
+    std::string plugin, title, text, yes, no;
+};
+Question gQuestion;
+std::map<std::string, int> gAnswers;
+
 // --- the plugin manager's own update, and what waits for it (Lvcid, 2026-10-09) -----------------------------------------
 // Where its update is: none, out (available), downloading, installed (the game not restarted yet: the new one runs from
 // the next start), failed. DEBUG can pretend each (gTestHost; version 9.9.9: nothing is downloaded).
@@ -4840,6 +4847,7 @@ void ConsoleOverlay(Layer& wl, const Rect& area, double t) {
 
 // --- popups ---------------------------------------------------------------------------------------------------------------------
 void ClosePopup() {
+    if (gS.popup == "ask") gAnswers.emplace(gQuestion.plugin, -1);      // (dismissed, unless it was answered)
     gS.popup.clear();
     gPopupShown.clear();
     gAnim["popup"].value = 0;
@@ -4873,6 +4881,32 @@ void RestartPopup(Layer& wl, double W, double H) {
         ClosePopup();
 }
 
+void AskPopup(Layer& wl, double W, double H) {
+    pmui::PreferFocus("no");
+    pmui::Level(kPopupLevel);
+    const double t = PopupIn();
+    double ph = 52;
+    if (wl.groups.count("pop"))
+        if (const pmui::Entry* e = pmui::Find(*wl.groups["pop"], "text"); e && e->height > 0) ph = e->height;
+    const double y = 84 + ph + 26, bodyH = y + 48 + 24;
+    const Rect b{std::floor(W / 2 - 310), std::floor(H / 2 - bodyH / 2), 620, bodyH};
+    {
+        ux::RawColors raw;                      // (a dark veil in every theme)
+        pmui::Box(wl, "pop.dim", 900, {0, 0, W, H}, A(kBlack, kFocusDim * t), 24);
+    }
+    Glow(wl, "pop.shadow", 901, b, kBlack, 0.8 * t);
+    Layer& pop = pmui::Group(wl, "pop", 902, b, false, t);
+    pmui::Box(pop, "ring", 0, {-2, -2, b.w + 4, b.h + 4}, kPopupRing, 24);
+    pmui::Box(pop, "bg", 1, {0, 0, b.w, b.h}, kPopup, 22).Outline(2, kBlack);
+    pmui::Text(pop, "title", 2, gQuestion.title, 28, "Regular", kWhite, 28, 48);
+    pmui::Para(pop, "text", 2, gQuestion.text, 17, "Semilight", kPopupText, {28, 84, b.w - 56, 200});
+    const double yw = PillWidth(pop, "yes", gQuestion.yes, 18, nullptr, 24), nw = PillWidth(pop, "no", gQuestion.no, 18, nullptr, 24);
+    const bool yes = Pill(pop, "yes", 3, {b.w - 28 - yw, y, yw, 48}, gQuestion.yes, 18, nullptr, PillKind::Lime, false, 13);
+    const bool no = Pill(pop, "no", 3, {b.w - 28 - yw - 12 - nw, y, nw, 48}, gQuestion.no, 18, nullptr, PillKind::Ghost, false, 13);
+    if (yes) gAnswers[gQuestion.plugin] = 1;
+    if (yes || no || pmui::PressedOutside(pop, {0, 0, b.w, b.h})) ClosePopup();
+}
+
 void Popup(Layer& wl, double W, double H) {
     // (Frame draws popups only once the welcome is over)
     if (gS.popup.empty() && !gRestartNoticed && Host().stage == HostStage::Installed) {
@@ -4882,6 +4916,10 @@ void Popup(Layer& wl, double W, double H) {
     if (gS.popup.empty()) return;
     if (gS.popup == "restart.notice") {
         RestartPopup(wl, W, H);
+        return;
+    }
+    if (gS.popup == "ask") {
+        AskPopup(wl, W, H);
         return;
     }
     if (gS.popup == "reset.appearance") {
@@ -5337,6 +5375,17 @@ double HoverSoundLevel() {
 
 // (until Release, kReleaseDelay after closing: the modal widget takes the game's input until then, so plugins don't get
 // keys the game doesn't: AnythingGoes' review)
+bool Ask(const std::string& plugin, const std::string& title, const std::string& text, const std::string& yes, const std::string& no) {
+    if (!gS.open || !gS.popup.empty()) return false;
+    gAnswers.erase(plugin);
+    gQuestion = {plugin, title, text, yes, no};
+    gS.popup = "ask";
+    return true;
+}
+int TakeAnswer(const std::string& plugin) {
+    const auto answer = gAnswers.extract(plugin);
+    return answer ? answer.mapped() : 0;
+}
 bool TookInputThisFrame() { return gS.open || !gReleased || gClosedFrameNo == gFrameNo; }
 
 bool NewLook() {

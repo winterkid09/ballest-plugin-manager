@@ -773,7 +773,7 @@ void RegisterCore()
     Add("core", "Show the folder of a history entry", "Recording::ShowHistoryFolder", function() {
         return "SKIP: opens File Explorer; checked by hand";
     });
-    Add("core", "Recording paths and re-encode validation", "Recording::DefaultFolder,Recording::ResolveFolder,Recording::Enable,Recording::PlanReencode,Recording::SetStopRules,Recording::StopTimeLimit,Recording::SetIntro,Recording::SetReencodeFit,Recording::FitReencode,Recording::ExpectedSeconds,Recording::Disable,Recording::State,Recording::Error,Recording::Problem,Recording::LastSaved,Recording::LastReencoded,Recording::ShowInFolder,Recording::GameSize,Recording::Memory,Recording::LoweredSize,Recording::LoweredFps,Recording::DisplayRefreshRate,Recording::GameUserSettingsFps,Recording::GameUserSettingsResolution,Recording::HardwareEncoderSupported", function() {
+    Add("core", "Recording paths and re-encode validation", "Recording::DefaultFolder,Recording::ResolveFolder,Recording::Enable,Recording::PlanReencode,Recording::SetStopRules,Recording::StopTimeLimit,Recording::SetSingleFolder,Recording::FilesToMove,Recording::MoveFiles,Recording::SetIntro,Recording::SetReencodeFit,Recording::FitReencode,Recording::ExpectedSeconds,Recording::Disable,Recording::State,Recording::Error,Recording::Problem,Recording::LastSaved,Recording::LastReencoded,Recording::ShowInFolder,Recording::GameSize,Recording::Memory,Recording::LoweredSize,Recording::LoweredFps,Recording::DisplayRefreshRate,Recording::GameUserSettingsFps,Recording::GameUserSettingsResolution,Recording::HardwareEncoderSupported", function() {
         Recording::Disable();
         string base = Recording::DefaultFolder();
         if (base == "" || Recording::ResolveFolder("") != base
@@ -791,6 +791,11 @@ void RegisterCore()
         if (Recording::SetStopRules(-2) || Recording::SetStopRules(-1, 86401) || Recording::SetStopRules(-1, -1, "never", 0, false, -2) || Recording::SetStopRules(-1, -1, "platinum")
             || Recording::SetStopRules(-1, -1, "custom"))
             return "Recording::SetStopRules accepted invalid rules";
+        Recording::SetSingleFolder(true);
+        const string nowhere = "%TEMP%\\ballest-api-tests-no-such-folder";      // (it moves videos it finds: never a real one)
+        if (Recording::FilesToMove(nowhere, true) != 0 || !Recording::MoveFiles(nowhere, true))
+            return "Recording::FilesToMove found something, or Recording::MoveFiles did not start";
+        Recording::SetSingleFolder(false);
         Recording::SetIntro(true);
         Recording::SetIntro(false);
         Recording::SetReencodeFit(true, true);
@@ -1076,6 +1081,12 @@ void RegisterCore()
             if (Settings::Plugin(i) != ME && Settings::Plugin(i) != "")
                 return Is(!Settings::Set(i, Settings::Get(i)), "Settings::Set on another plugin's setting was allowed");
         return PASS;
+    });
+
+    Add("core", "Settings question", "Settings::Ask,Settings::Answer", function() {
+        if (Plugins::ManagerShown()) return "Settings::Ask: close the plugin manager for this test";
+        return Is(!Settings::Ask("a question?", "Asked while the window is closed.", "yes", "no") && Settings::Answer() == 0,
+                  "Settings::Ask with the window closed, or an answer to nothing");
     });
 
     Add("core", "Registry loads", "Registry::Refresh,Registry::State,Registry::Count,Registry::Id,Registry::Name,Registry::Description,Registry::Author,Registry::Version,Registry::Page,Registry::Icon,Registry::Listed,Registry::HostVersion", function() {

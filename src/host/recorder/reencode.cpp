@@ -1661,7 +1661,8 @@ void SavePb(const std::shared_ptr<CaptureState>& state, ComPtr<BufferedStream> b
     if (job) {
         const JobResult result = RunJobHere(job, background);
         if (!result.error.empty()) error += (error.empty() ? "PB re-encode: " : "; PB re-encode: ") + result.error;
-        const std::string reencoded = result.outputs.empty() ? std::string() : Utf8(result.outputs.front());
+        history::Job ended;                     // (its files may have been moved since: history::MoveFiles)
+        const std::string reencoded = history::FindJob(job, ended) && !ended.outputs.empty() ? Utf8(ended.outputs.front()) : std::string();
         // With no source file left there is only the re-encode to show, or, for a source that had a file, nothing.
         if (history::Find(clip.source, source)) {
             if (source.state == history::SourceState::Disk) showSaved(Utf8(source.path));

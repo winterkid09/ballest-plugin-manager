@@ -39,6 +39,16 @@ std::set<uint64_t> gBeingSaved;                 // sources SaveHeld is writing
 std::set<uint64_t> gBeingDeleted;               // sources and jobs marked as deleted, until their files are gone
 std::map<std::string, KeepSizes> gKeepSizes;    // by plugin
 std::map<std::string, RunPolicy> gRunPolicies;  // by plugin, once it has said (SetRunPolicy)
+std::set<std::string> gSingleFolder;            // the plugins whose recordings go straight into the output folder
+// Where a plugin's files in `folder` were last asked to be (MoveFiles). Kept in the history's file: what could not be moved
+// then is once its re-encodes are done, or at the next start.
+struct Layout {
+    std::wstring folder;                        // "": wherever they are (from before every map had a folder)
+    bool single = false;
+    bool operator==(const Layout&) const = default;
+};
+std::map<std::string, Layout> gLayouts;         // by plugin
+void PlaceAllLocked();
 std::atomic<unsigned> gVersion{1};
 std::atomic<bool> gChecking{false};
 ULONGLONG gNextCheck = 0;
@@ -210,6 +220,10 @@ void WriteFileLocked() {
                 std::to_string(j.parts) + ",\"partsDone\":" + List(j.partsDone) + ",\"tries\":" + Write(j.tries) +
                 ",\"sooner\":" + std::to_string(j.sooner) + ",\"crashes\":" +
                 std::to_string(j.crashes) + ",\"options\":" + Write(j.options) + "}";
+    text += "],\"layouts\":[";
+    for (const auto& [plugin, layout] : gLayouts)
+        text += std::string(text.back() == '[' ? "" : ",") + "{\"plugin\":" + Quote(plugin) + ",\"folder\":" + Quote(Utf8(layout.folder)) +
+                ",\"single\":" + (layout.single ? "true" : "false") + "}";
     text += "]}\n";
     const std::wstring path = FilePath(), next = path + L".new";
     const HANDLE file = CreateFileW(next.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -239,35 +253,6 @@ bool ReadWhole(const std::wstring& path, std::string& text) {
     }
     CloseHandle(file);
     return ok;
-}
-
-// Recordings from before every map had a folder: each is moved, with its re-encodes, into its map's folder, made where the
-// file is. One that can't be moved now stays and is tried again at the next start. Nothing uses the files yet.
-void MoveIntoFoldersLocked() {
-    unsigned moved = 0;
-    const auto move = [&](std::wstring& file, const std::wstring& folder) {
-        const size_t slash = file.find_last_of(L'\\'), dot = file.find_last_of(L'.');
-        if (folder.empty() || slash == std::wstring::npos || dot == std::wstring::npos || dot < slash) return;
-        const size_t above = slash ? file.find_last_of(L'\\', slash - 1) : std::wstring::npos;
-        if (above != std::wstring::npos && _wcsicmp(file.substr(above + 1, slash - above - 1).c_str(), folder.c_str()) == 0) return;
-        if (!FileExists(file)) return;
-        const std::wstring to = file.substr(0, slash + 1) + folder + file.substr(slash, dot - slash);
-        MakeFolderOf(to);
-        const std::wstring now = MoveUnique(file, to, file.substr(dot));
-        if (now.empty()) return;
-        file = now;
-        ++moved;
-    };
-    for (Source& s : gSources) {
-        const std::wstring folder = FolderName(s.track);
-        if (s.state == SourceState::Disk) move(s.path, folder);
-        for (Job& j : gJobs)
-            if (j.source == s.id && !j.outputs.empty()) {
-                for (std::wstring& file : j.outputs) move(file, folder);
-                j.there = j.outputs.front();
-            }
-    }
-    if (moved) hostlog::Write("info", "recorder", "Moved " + std::to_string(moved) + " recording(s) into their maps' folders");
 }
 
 // The history of earlier sessions. What was only in memory then is lost; what was waiting or under way waits again.
@@ -340,7 +325,15 @@ void LoadLocked() {
             }
             gJobs.push_back(std::move(j));
         }
-    MoveIntoFoldersLocked();
+    if (const json::Value* list = root.Get("layouts")) {
+        for (const auto& v : list->items) {
+            const json::Value* single = v.Get("single");
+            gLayouts[v.Str("plugin")] = {Wide(v.Str("folder")), single && single->type == json::Value::Bool && single->boolean};
+        }
+    } else {
+        for (const Source& s : gSources) gLayouts[s.plugin] = {};       // written before every map had a folder, or soon after
+    }
+    PlaceAllLocked();
     ChangedLocked();
 }
 
@@ -380,17 +373,17 @@ uint64_t FileSize(const std::wstring& path) {
 
 // Looks for the files of the sources and re-encodes (never on the game's thread: a sleeping disk takes seconds to answer).
 void CheckAvailability() {
-    std::vector<std::pair<uint64_t, std::wstring>> files;
+    std::map<uint64_t, std::wstring> looked;        // (a file can be moved meanwhile)
     std::vector<std::pair<uint64_t, std::vector<std::wstring>>> outputs;
     {
         std::lock_guard lock(gLock);
         for (const auto& s : gSources)
-            if (s.state == SourceState::Disk || s.state == SourceState::Removed) files.emplace_back(s.id, s.path);
+            if (s.state == SourceState::Disk || s.state == SourceState::Removed) looked.emplace(s.id, s.path);
         for (const auto& j : gJobs)
             if (!j.outputs.empty()) outputs.emplace_back(j.id, j.outputs);
     }
     std::vector<uint64_t> gone, there;
-    for (const auto& [id, path] : files) (FileExists(path) ? there : gone).push_back(id);
+    for (const auto& [id, path] : looked) (FileExists(path) ? there : gone).push_back(id);
     std::vector<std::wstring> firsts;
     for (const auto& [id, made] : outputs) {
         const auto first = std::find_if(made.begin(), made.end(), FileExists);
@@ -400,7 +393,7 @@ void CheckAvailability() {
     bool changed = false;
     const auto set = [&](const std::vector<uint64_t>& ids, SourceState from, SourceState to) {
         for (const uint64_t id : ids)
-            if (Source* s = SourceAt(id); s && s->state == from && !gBeingDeleted.count(id)) {
+            if (Source* s = SourceAt(id); s && s->state == from && s->path == looked.at(id) && !gBeingDeleted.count(id)) {
                 s->state = to;
                 changed = true;
             }
@@ -477,13 +470,16 @@ std::wstring MoveUnique(const std::wstring& from, const std::wstring& stem, cons
 namespace {
 constexpr wchar_t kSourceMark[] = L"_Src00_", kReencodeMark[] = L"_Enc";
 bool SamePath(const std::wstring& a, const std::wstring& b) { return _wcsicmp(a.c_str(), b.c_str()) == 0; }
-// The names of the files that match `pattern`, a path with wildcards.
-std::vector<std::wstring> FilesLike(const std::wstring& pattern) {
+// The names of the files, or of the folders, that match `pattern`, a path with wildcards.
+std::vector<std::wstring> FilesLike(const std::wstring& pattern, bool folders = false) {
     std::vector<std::wstring> names;
     WIN32_FIND_DATAW found;
     const HANDLE find = FindFirstFileW(pattern.c_str(), &found);
     if (find == INVALID_HANDLE_VALUE) return names;
-    do names.emplace_back(found.cFileName); while (FindNextFileW(find, &found));
+    do {
+        const std::wstring name = found.cFileName;
+        if (((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) == folders && name != L"." && name != L"..") names.push_back(name);
+    } while (FindNextFileW(find, &found));
     FindClose(find);
     return names;
 }
@@ -512,19 +508,155 @@ std::wstring RunName(const std::wstring& recording) {
     return mark == std::wstring::npos || mark < name ? stem : stem.substr(0, mark);
 }
 std::wstring SourceName(const std::wstring& run, const Options& options) { return run + kSourceMark + SourceTag(options); }
+namespace {
+std::wstring FolderIn(const std::wstring& file) {
+    const size_t slash = file.find_last_of(L'\\');
+    return slash == std::wstring::npos ? std::wstring() : file.substr(0, slash);
+}
+std::wstring NameIn(const std::wstring& file) { return file.substr(file.find_last_of(L'\\') + 1); }
+bool StartsWith(const std::wstring& text, const std::wstring& start) { return text.compare(0, start.size(), start) == 0; }
+// What follows a run's name in its files' names. (" (re-enc" is how re-encodes were named before they had numbers.)
+constexpr const wchar_t* kAfterRun[] = {L".", L"_Src", L"_Enc", L" (re-enc"};
+bool IsOfRun(const std::wstring& name, const std::wstring& run) {
+    return StartsWith(name, run) && std::any_of(std::begin(kAfterRun), std::end(kAfterRun), [&](const wchar_t* rest) { return StartsWith(name.substr(run.size()), rest); });
+}
+
+// Whether a run other than `mine` is called `name` (a path without what follows the player): in the history also when its
+// files are gone, or its recording is only in memory; on disk also when the history has forgotten it.
+bool RunTakenLocked(const std::wstring& name, const Source* mine = nullptr) {
+    std::vector<std::wstring> own;
+    for (const Source& s : gSources) {
+        if (&s == mine) own.push_back(s.path);
+        else if (SamePath(RunName(s.path), name)) return true;
+    }
+    if (mine)
+        for (const Job& j : gJobs)
+            if (j.source == mine->id) own.insert(own.end(), j.outputs.begin(), j.outputs.end());
+    for (const wchar_t* rest : kAfterRun)
+        for (const std::wstring& file : FilesLike(name + rest + L"*"))
+            if (std::none_of(own.begin(), own.end(), [&](const std::wstring& path) { return SamePath(path, FolderIn(name) + L"\\" + file); }))
+                return true;
+    return false;
+}
+
+// The folder `file`, of a run on `track`, belongs in: another than its own only when it is in the layout's folder, or
+// in its map's folder there.
+std::wstring PlaceOf(const std::wstring& file, const std::string& track, const Layout& layout) {
+    const std::wstring now = FolderIn(file), above = FolderIn(now), map = FolderName(track);
+    if (map.empty() || now.empty()) return now;
+    const auto in = [&](const std::wstring& folder) { return layout.folder.empty() || SamePath(folder, layout.folder); };
+    const bool own = !above.empty() && _wcsicmp(NameIn(now).c_str(), map.c_str()) == 0 && in(above) &&
+                     (layout.folder.empty() || !SamePath(now, layout.folder));
+    if (layout.single) return own ? above : now;
+    return own || !in(now) ? now : now + L"\\" + map;
+}
+bool Misplaced(const std::wstring& file, const std::string& track, const Layout& layout) {
+    return !SamePath(PlaceOf(file, track, layout), FolderIn(file));
+}
+
+struct Moves {
+    unsigned moved = 0, left = 0;       // files; `left`: in use, or not to be moved yet
+};
+// Moves the files of a source and of its re-encodes to where `layout` has them, all under one name. Not while a re-encode
+// of it is queued or running: its tries and parts go by the source's place. A file that isn't there (its drive may be
+// away) or can't be moved keeps its place.
+void PlaceLocked(Source& s, const Layout& layout, Moves& moves) {
+    std::vector<std::wstring*> files;
+    bool busy = s.state == SourceState::Saving || s.state == SourceState::Memory || gBeingSaved.count(s.id) || gBeingDeleted.count(s.id);
+    const auto look = [&](std::wstring& file) {
+        if (Misplaced(file, s.track, layout) && FileExists(file)) files.push_back(&file);
+    };
+    if (s.state == SourceState::Disk) look(s.path);
+    for (Job& j : gJobs) {
+        if (j.source != s.id) continue;
+        busy = busy || Unended(j) || gBeingDeleted.count(j.id);
+        for (std::wstring& file : j.outputs) look(file);
+    }
+    if (files.empty()) return;
+    if (busy) {
+        moves.left += static_cast<unsigned>(files.size());
+        return;
+    }
+    // Another run may have its name there: the same time twice, in both places.
+    const std::wstring run = NameIn(RunName(s.path)), folder = PlaceOf(*files.front(), s.track, layout);
+    std::wstring name = run;
+    for (unsigned number = 2; number < 10000 && RunTakenLocked(folder + L"\\" + name, &s); ++number) name = run + L" (" + std::to_wstring(number) + L")";
+    for (std::wstring* file : files) {
+        const std::wstring was = *file, old = NameIn(was);
+        const std::wstring to = PlaceOf(was, s.track, layout) + L"\\" + (StartsWith(old, run) ? name + old.substr(run.size()) : old);
+        const size_t dot = to.find_last_of(L'.');
+        MakeFolderOf(to);
+        const std::wstring now = MoveUnique(was, to.substr(0, dot), to.substr(dot));
+        if (now.empty()) {
+            ++moves.left;
+            continue;
+        }
+        ++moves.moved;
+        *file = now;
+        for (Job& j : gJobs)
+            if (j.source == s.id && j.there == was) j.there = now;
+        if (layout.single) RemoveDirectoryW(FolderIn(was).c_str());     // (only when it is empty)
+    }
+}
+void PlaceAllLocked() {
+    Moves moves;
+    for (Source& s : gSources)
+        if (const auto layout = gLayouts.find(s.plugin); layout != gLayouts.end()) PlaceLocked(s, layout->second, moves);
+    if (moves.moved) hostlog::Write("info", "recorder", "Moved " + std::to_string(moves.moved) + " file(s) of earlier recordings to their folders");
+}
+
+// The map in the name `Ballest_<map>_<h>-<mm>-<ss.mmm>_<player>...`; "" for a file that isn't named so.
+std::wstring MapIn(const std::wstring& name) {
+    const std::wstring start = L"Ballest_", time = L"-00-00.000_";
+    if (!StartsWith(name, start)) return {};
+    const auto digit = [](wchar_t c) { return c >= L'0' && c <= L'9'; };
+    for (size_t mark = name.find(L'_', start.size()); mark != std::wstring::npos; mark = name.find(L'_', mark + 1)) {
+        size_t at = mark + 1;
+        while (at < name.size() && digit(name[at])) ++at;
+        if (at == mark + 1 || name.size() - at < time.size()) continue;
+        bool matches = true;
+        for (size_t i = 0; i < time.size(); ++i) matches = matches && (time[i] == L'0' ? digit(name[at + i]) : name[at + i] == time[i]);
+        if (matches) return name.substr(start.size(), mark - start.size());
+    }
+    return {};
+}
+// The same for videos in the layout's folder that the history has forgotten. Those of a run it knows are PlaceLocked's.
+void PlaceForgotten(const Layout& layout, Moves& moves) {
+    std::vector<std::wstring> known;
+    {
+        std::lock_guard lock(gLock);
+        for (const Source& s : gSources) known.push_back(NameIn(RunName(s.path)));
+    }
+    const auto place = [&](const std::wstring& folder, const std::wstring& wanted) {
+        for (const std::wstring& name : FilesLike(folder + L"\\Ballest_*")) {
+            const size_t dot = name.find_last_of(L'.');
+            const std::wstring ext = dot == std::wstring::npos ? std::wstring() : name.substr(dot), stem = name.substr(0, dot);
+            const std::wstring map = FolderName(Utf8(MapIn(name)));
+            if ((ext != L".mkv" && ext != L".mp4") || map.empty() || (!wanted.empty() && _wcsicmp(map.c_str(), wanted.c_str()) != 0)) continue;
+            if (stem.rfind(L".fit") != std::wstring::npos) continue;        // a re-encode's unfinished work
+            if (std::any_of(known.begin(), known.end(), [&](const std::wstring& run) { return IsOfRun(name, run); })) continue;
+            const std::wstring to = (layout.single ? layout.folder : folder + L"\\" + map) + L"\\" + stem;
+            MakeFolderOf(to);
+            if (MoveUnique(folder + L"\\" + name, to, ext).empty()) ++moves.left;
+            else ++moves.moved;
+        }
+    };
+    if (!layout.single) {
+        place(layout.folder, L"");
+        return;
+    }
+    for (const std::wstring& map : FilesLike(layout.folder + L"\\*", true)) {
+        const unsigned before = moves.moved;
+        place(layout.folder + L"\\" + map, map);
+        if (moves.moved != before) RemoveDirectoryW((layout.folder + L"\\" + map).c_str());       // (only when it is empty)
+    }
+}
+}
 std::wstring FreeRunName(const std::wstring& run) {
     std::lock_guard lock(gLock);
     LoadLocked();
-    const auto taken = [&](const std::wstring& name) {
-        // In the history also when its files are gone, or its recording is only in memory; on disk also when the history
-        // has forgotten it. (" (re-enc" is how re-encodes were named before they had numbers.)
-        if (std::any_of(gSources.begin(), gSources.end(), [&](const Source& s) { return SamePath(RunName(s.path), name); })) return true;
-        for (const wchar_t* rest : {L".*", L"_Src*", L"_Enc*", L" (re-enc*"})
-            if (!FilesLike(name + rest).empty()) return true;
-        return false;
-    };
     std::wstring name = run;
-    for (unsigned number = 2; number < 10000 && taken(name); ++number) name = run + L" (" + std::to_wstring(number) + L")";
+    for (unsigned number = 2; number < 10000 && RunTakenLocked(name); ++number) name = run + L" (" + std::to_wstring(number) + L")";
     return name;
 }
 unsigned NextReencode(const std::wstring& recording) {
@@ -740,6 +872,12 @@ void JobEnded(uint64_t job, bool ok, const std::vector<std::wstring>& outputs, c
         j->partsDone.clear();
         j->tries.clear();
         gHeldTries.erase(job);
+        // Asked to move while this one still needed the source.
+        if (Source* s = SourceAt(j->source))
+            if (const auto layout = gLayouts.find(s->plugin); layout != gLayouts.end()) {
+                Moves moves;
+                PlaceLocked(*s, layout->second, moves);
+            }
         ChangedLocked();
     }
 }
@@ -815,6 +953,71 @@ unsigned Version() {
         }
     }
     return gVersion;
+}
+
+// --- where the files are ---------------------------------------------------------------------------------------------------
+void SetSingleFolder(const std::string& plugin, bool single) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    if (single) gSingleFolder.insert(plugin);
+    else gSingleFolder.erase(plugin);
+    const auto layout = gLayouts.find(plugin);
+    if (layout == gLayouts.end() || layout->second.single == single) return;
+    gLayouts.erase(layout);
+    ChangedLocked();
+}
+std::wstring FolderFor(const std::string& plugin, const std::wstring& folder, const std::string& track) {
+    std::lock_guard lock(gLock);
+    return gSingleFolder.count(plugin) ? folder : folder + L"\\" + FolderName(track);
+}
+unsigned FilesToMove(const std::string& plugin, const std::wstring& folder, bool single) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    const Layout layout{folder, single};
+    unsigned files = 0;
+    for (const Source& s : gSources) {
+        if (s.plugin != plugin) continue;
+        if (s.state == SourceState::Disk && Misplaced(s.path, s.track, layout)) ++files;
+        for (const Job& j : gJobs)
+            if (j.source == s.id && !j.there.empty())
+                for (const std::wstring& file : j.outputs) files += Misplaced(file, s.track, layout);
+    }
+    return files;
+}
+void MoveFiles(const std::string& plugin, const std::wstring& folder, bool single) {
+    static std::mutex one;                  // a second one waits, and the first stops for it
+    const Layout layout{folder, single};
+    {
+        std::lock_guard lock(gLock);
+        LoadLocked();
+        gLayouts[plugin] = layout;
+        ChangedLocked();
+    }
+    std::lock_guard turn(one);
+    Moves all;
+    // A file can be in use for a moment, by the history's pictures or an antivirus program.
+    for (int round = 0; round < 4; ++round) {
+        if (round) Sleep(1500);
+        all.left = 0;
+        std::vector<uint64_t> ids;
+        {
+            std::lock_guard lock(gLock);
+            for (const Source& s : gSources)
+                if (s.plugin == plugin) ids.push_back(s.id);
+        }
+        for (const uint64_t id : ids) {     // one at a time, so that nothing else waits long for the history
+            std::lock_guard lock(gLock);
+            const auto now = gLayouts.find(plugin);
+            if (now == gLayouts.end() || !(now->second == layout)) return;      // asked otherwise meanwhile
+            const unsigned before = all.moved;
+            if (Source* s = SourceAt(id)) PlaceLocked(*s, layout, all);
+            if (all.moved != before) ChangedLocked();
+        }
+        PlaceForgotten(layout, all);
+        if (!all.left) break;
+    }
+    hostlog::Write("info", "recorder", "Moved " + std::to_string(all.moved) + " file(s) " + (single ? "into the output folder" : "into their maps' folders") +
+                                           (all.left ? "; " + std::to_string(all.left) + " still needed or in use are moved later" : ""));
 }
 
 // --- which sources may be deleted ------------------------------------------------------------------------------------------
@@ -1243,6 +1446,8 @@ void ReloadForTest() {
     gBeingSaved.clear();
     gKeepSizes.clear();
     gRunPolicies.clear();
+    gSingleFolder.clear();
+    gLayouts.clear();
     gWaiting.clear();
     gBusy = false;
 }

@@ -253,6 +253,29 @@ moment after a map opens.
 --
 double limit = Recording::StopTimeLimit("save", "gold");
 
+== Recording::SetSingleFolder
+Whether the plugin's recordings and re-encodes go directly into `Enable`'s folder (true) or into a folder for each map there
+(false, also until called). For runs that end from now on; `MoveFiles` moves the existing ones. Requires a host newer than
+0.40.2.
+--
+Recording::SetSingleFolder(true);
+
+== Recording::FilesToMove
+How many of the plugin's files in `directory` `MoveFiles` would move with the same arguments, as far as the history knows.
+Requires a host newer than 0.40.2.
+--
+if (Recording::FilesToMove(folder, true) > 0) Log::Info("There are files in map folders");
+
+== Recording::MoveFiles
+Moves the plugin's recordings and re-encodes in `directory` out of their maps' folders (`single`) or into them, in the
+background, with videos there that the history has forgotten. Map folders that are empty then are removed. The files of a run
+that is still being re-encoded follow when that is done, and what is in use moves at the next start of the game. No file is
+written over. Call `SetSingleFolder` with the same choice first. `LastSaved` and `LastReencoded` keep the old place. Requires
+a host newer than 0.40.2.
+--
+Recording::SetSingleFolder(true);
+Recording::MoveFiles(folder, true);
+
 == Recording::SetIntro
 Whether the plugin's re-encodes open with an intro: a card with the map's blurred preview picture, its name and maker
 and the player's name and avatar, and what the run achieved with its time (only the time if the leaderboard could not be
@@ -939,6 +962,24 @@ Puts a setting back to its default: the plugin manager any plugin's, a plugin it
 --
 if (resetButton.Clicked())
     Settings::Reset(i);
+
+== Settings::Ask
+Asks the player a question over the plugin manager's open window, for when a setting that was just changed needs one: a
+title, a text and two buttons. Returns false, asking nothing, when the window is closed or already asks something. `Answer`
+then has the answer. Requires a host newer than 0.40.2.
+--
+void OnSettingsChanged()
+{
+    asking = Settings::Ask("delete the old times?", "They were made with the other timer.", "delete", "keep them");
+}
+
+== Settings::Answer
+What the player answered to this plugin's `Settings::Ask`: 1 for `yes`, -1 for `no` or when the question was dismissed, and 0
+while there is no answer. Each answer is given once. Requires a host newer than 0.40.2.
+--
+const int answer = asking ? Settings::Answer() : 0;
+if (answer != 0) asking = false;
+if (answer > 0) DeleteOldTimes();
 
 @@ Registry
 The plugin registry: the list of plugins the game can install, read from `registry.json` on GitHub. Index `i` runs

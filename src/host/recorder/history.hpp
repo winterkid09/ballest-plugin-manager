@@ -114,6 +114,17 @@ std::wstring PreviewFile(uint64_t source);
 std::wstring OldPreviewFile(uint64_t source);       // an earlier version's, always the first frame
 std::wstring FramesFolder(uint64_t source);
 
+// --- where the files are ---------------------------------------------------------------------------------------------------
+// Whether what `plugin` records from now on goes straight into its output folder, instead of a folder for each map there.
+void SetSingleFolder(const std::string& plugin, bool single);
+std::wstring FolderFor(const std::string& plugin, const std::wstring& folder, const std::string& track);    // for a new recording
+// How many files in `folder`, as far as the history knows, MoveFiles would move. Looks at no disk.
+unsigned FilesToMove(const std::string& plugin, const std::wstring& folder, bool single);
+// Moves `plugin`'s recordings and re-encodes in `folder` out of their maps' folders (`single`) or into them, with videos
+// there the history has forgotten, and removes the map folders that are empty then. What a re-encode still needs follows
+// when that is done; what can't be moved now, at the next start, unless SetSingleFolder said the opposite. Takes a while.
+void MoveFiles(const std::string& plugin, const std::wstring& folder, bool single);
+
 // --- which sources may be deleted ----------------------------------------------------------------------------------------
 // The largest source, in bytes, that is kept once a re-encode of it succeeded, for each Achievement up to WorldRecord.
 // A larger one is deleted. 0 keeps none.

@@ -108,6 +108,10 @@ uint64_t ReencodeAgain(const std::string& plugin, uint64_t source, const std::st
 uint64_t RetryReencode(const std::string& plugin, uint64_t job, std::string& error);
 // Starts the re-encodes an earlier session of the game left waiting or unfinished; how many.
 int ResumeReencodes(const std::string& plugin, const std::string& duringRun);
+// Where `plugin`'s files go in its output folder: straight into it, or into a folder for each map (history.hpp).
+void SetSingleFolder(const std::string& plugin, bool single);
+int FilesToMove(const std::string& plugin, const std::string& directory, bool single);
+bool MoveFiles(const std::string& plugin, const std::string& directory, bool single);       // in the background
 // Writes a source that is only in memory to disk, in the background. False when it is not in memory.
 bool SaveSource(const std::string& plugin, uint64_t source);
 // Deletes a source's file for good, in the background. False with the reason when it is not on disk or a re-encode needs it.

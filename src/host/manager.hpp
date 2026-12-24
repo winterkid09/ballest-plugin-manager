@@ -24,6 +24,10 @@ void Open(const std::string& page = "");
 void Close();
 bool IsOpen();
 bool TookInputThisFrame();                   // open now, or closed during this host frame (its closing key or click)
+// Asks the player a question over the open window, for `plugin`; false when it is closed or already asks something. The
+// answer: 1 for `yes`, -1 for `no` or dismissed, given once; 0 while there is none.
+bool Ask(const std::string& plugin, const std::string& title, const std::string& text, const std::string& yes, const std::string& no);
+int TakeAnswer(const std::string& plugin);
 double HoverSoundLevel();                    // its hover sounds' level as set in general (0 when off; 1 = the default)
 
 // Shared with the footer's plugins button, so it stays in step with the window:
