@@ -62,17 +62,20 @@ plugin's GitHub repo and lists the SHA-256 of every file the game downloads:
 
 ### Releasing the recording build
 
-PB Recorder and this host only work together, so they are released together, as one zip on a release of
-[ballest-PB-Recorder](https://github.com/winterkid09/ballest-PB-Recorder). `install.sh` downloads the latest one and
-checks it against the `.sha256` beside it.
+Players install this host with `install.sh`, which downloads this repository's latest release and checks it against the
+`.sha256` beside it. They get [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder) in the game, under
+**browse**. Until there is a normal release, `install.sh` takes the newest one marked as a pre-release.
 
-1. Merge both repositories' changes to their `main`, set `version` in PB Recorder's `info.toml` and add the version to both
-   changelogs.
-2. With both checked out next to each other: `tools/tests/run.sh`, `./build.sh pyrowave`, then `tools/package.sh`. It
-   writes `build/release/ballest-pb-recorder-<version>.zip` and its `.sha256`. Install that zip and record a run with it.
-3. Tag this repository `pb-recorder-v<version>` and ballest-PB-Recorder `v<version>`, and push both tags. FLAME's licence
-   (LGPL) asks that the exact source of `version.dll` stays available to those who have the binary, which the tag does.
-4. Create the release for ballest-PB-Recorder's tag with the zip and the `.sha256`.
+1. Add the version to `CHANGELOG.md`, and commit.
+2. With PB Recorder checked out next to this folder: `tools/tests/run.sh`, `./build.sh`, `./build.sh pyrowave`, then
+   `tools/package.sh`. It writes `build/release/ballest-plugin-manager.zip` and its `.sha256`. Install that zip, get
+   PB Recorder and record a run.
+3. Tag the commit it was built from `recording-v<version>` and push the tag. FLAME's licence (LGPL) asks that the exact
+   source of `version.dll` stays available to those who have the binary, which the tag does.
+4. Create the release for that tag with the zip and the `.sha256`.
+
+A new version of PB Recorder needs no host release unless it uses new API: set `version` in its `info.toml`, commit, tag
+it `v<version>`, push the tag, then list it as in "Publishing a plugin" with `--repo winterkid09/ballest-PB-Recorder`.
 
 ### Releasing the stock host
 

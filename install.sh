@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Installs the Ballest plugin manager with PB Recorder (Git Bash on Windows, or bash on Linux and the Steam Deck).
+# Installs the Ballest plugin manager's recording build (Git Bash on Windows, or bash on Linux and the Steam Deck).
 #
 #   ./install.sh                 finds the game, downloads the latest release, checks it, installs it
-#   ./install.sh --from-build    installs what ./build.sh made here instead, and ballest-PB-Recorder from the folder next to this
-#                                one (developers; see tools/package.sh)
+#   ./install.sh --from-build    installs what ./build.sh made here instead, and PB Recorder's scripts if its repository
+#                                is in ../ballest-PB-Recorder, or in PB_RECORDER_DIR (developers)
 #   ./install.sh --game "<dir>"  the game's Ballest\Binaries\Win64 folder, if it cannot be found
 #   ./install.sh --dry-run       shows what it would do, changes nothing
 #
@@ -12,7 +12,7 @@
 # plugins\DISABLED, are left alone. Nothing here needs administrator rights or sudo.
 set -euo pipefail
 
-REPO="winterkid09/ballest-PB-Recorder"  # its releases hold the plugin manager build PB Recorder needs
+REPO="winterkid09/ballest-plugin-manager"
 FROM_BUILD=0 DRY_RUN=0 GAME=""
 
 while [ $# -gt 0 ]; do
@@ -60,13 +60,26 @@ if [ $FROM_BUILD = 1 ]; then
   HERE=$(cd "$(dirname "$0")" && pwd)
   bash "$HERE/tools/package.sh" folder || fail "nothing to install; run ./build.sh first"
   RELEASE="$HERE/build/release/files"
+  RECORDER=${PB_RECORDER_DIR:-$HERE/../ballest-PB-Recorder}
+  if [ -f "$RECORDER/info.toml" ]; then
+    mkdir -p "$RELEASE/plugins/pb-recorder"
+    cp "$RECORDER/info.toml" "$RECORDER/LICENSE" "$RELEASE/plugins/pb-recorder/"
+    # the scripts info.toml lists, in their folders
+    sed -n 's/^files = \[\(.*\)\].*/\1/p' "$RECORDER/info.toml" | tr -d '\r" ' | tr ',' '\n' | while IFS= read -r file; do
+      mkdir -p "$RELEASE/plugins/pb-recorder/$(dirname "$file")"
+      cp "$RECORDER/$file" "$RELEASE/plugins/pb-recorder/$file"
+    done
+  fi
   say "installing this checkout's build"
 else
   say "looking up the latest release of $REPO"
-  api=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest") || fail "could not reach GitHub"
+  # the latest release; before there is one, the newest test release (GitHub's "latest" leaves those out)
+  releases="https://api.github.com/repos/$REPO/releases"
+  api=$(curl -fsSL "$releases/latest" 2>/dev/null) || api=$(curl -fsSL "$releases?per_page=1") || fail "could not reach GitHub"
   tag=$(printf '%s' "$api" | sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
   zip_url=$(printf '%s' "$api" | sed -n 's/^[[:space:]]*"browser_download_url":[[:space:]]*"\([^"]*\.zip\)".*/\1/p' | head -1)
-  [ -n "$tag" ] && [ -n "$zip_url" ] || fail "the latest release has no zip"
+  [ -n "$tag" ] || fail "there is no release yet"
+  [ -n "$zip_url" ] || fail "release $tag has no zip"
   say "latest release: $tag"
   curl -fsSL -o "$WORK/release.zip" "$zip_url" || fail "download failed: $zip_url"
   expected=$(curl -fsSL "$zip_url.sha256" | cut -d' ' -f1) || fail "download failed: $zip_url.sha256"
@@ -100,4 +113,4 @@ if [ $ON_WINDOWS = 0 ]; then
   say ""
   say "without it the game starts without the plugin manager"
 fi
-say "done: start Ballest and look for 'plugins' and 'PB recorder' in the footer"
+say "done: start Ballest and click 'plugins' in the footer; PB Recorder is under browse"

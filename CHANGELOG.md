@@ -1,7 +1,7 @@
 # Changelog
 
 What the recording build adds to the stock [Ballest plugin manager](https://github.com/AnythingGoes-ballest/ballest-plugin-manager).
-Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s, which this build is released with; the format is
+Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s, which this build is made for; the format is
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [1.0.0] - unreleased
@@ -28,7 +28,7 @@ Based on the stock plugin manager 0.40.2.
 
 ### Changed
 
-- `install.sh` installs this build together with PB Recorder.
+- `install.sh` installs this build. PB Recorder is installed in the game, under browse.
 
 ### Fixed
 

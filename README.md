@@ -30,8 +30,7 @@ The plugin manager is free. If you'd like to support its author anyway, you can
 
 ## Install
 
-> **The recording build is not released yet**, so the installer has nothing to download. Until then,
-> [build it yourself](docs/host.md).
+> **1.0.0 is not released yet.** Until it is, the installer takes the newest test release.
 
 You need [Git for Windows](https://git-scm.com/download/win), which comes with Git Bash. Close the game first.
 
@@ -51,10 +50,10 @@ cd ballest-plugin-manager
 ./install.sh
 ```
 
-Finds the game through Steam, downloads the latest release (the plugin manager with PB Recorder), checks it, and installs
-it.
+Finds the game through Steam, downloads the latest release, checks it, and installs it.
 
-Then start the game and click **plugins** in the footer at the bottom of the screen.
+Then start the game and click **plugins** in the footer at the bottom of the screen. To record, open **browse** there and
+get **PB Recorder**.
 
 If the installer can't find the game, give it the folder:
 
@@ -86,7 +85,7 @@ the extracted folder. The installer unpacks the release with `unzip`, `bsdtar` o
 
 **By hand:**
 
-1. Download `ballest-pb-recorder-X.Y.Z.zip` from the [latest release](https://github.com/winterkid09/ballest-PB-Recorder/releases/latest).
+1. Download `ballest-plugin-manager.zip` from the newest [release](https://github.com/winterkid09/ballest-plugin-manager/releases).
 2. Extract it into the game's `Win64` folder, so that `version.dll` and the `plugins` folder sit next to
    `Ballest-Win64-Shipping.exe`. On a Steam Deck that folder is
    `/home/deck/.local/share/Steam/steamapps/common/Ballest of Them All/Ballest/Binaries/Win64/`. Wherever the game is
