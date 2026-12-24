@@ -211,7 +211,7 @@ DWORD WINAPI InitThread(LPVOID) {
     const std::wstring exe = ExePath();
     gGameDir = exe.substr(0, exe.find_last_of(L'\\'));
     hostlog::Open();
-    hostlog::Info(std::string("Ballest plugin host ") + plugins::HostLabel() + " starting");
+    hostlog::Info(std::string("Ballest plugin host ") + plugins::kHostVersion + " starting");
     // A sandboxed test copy with a plugins folder of its own (in its data folder) runs those plugins, so copies
     // being worked on side by side don't share one set; and it leaves the shared install (version.dll) alone.
     gPluginsDir = gGameDir + L"\\plugins";

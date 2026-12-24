@@ -600,7 +600,7 @@ void Tip(Layer& pane, const std::string& key, const Rect& hit, const std::string
 std::string LockReason(const std::string& need) {
     const HostNow h = Host();
     const std::string pm = "needs plugin manager " + need;
-    if (h.stage == HostStage::None || plugins::CompareVersions(h.version, need) < 0) return pm + " (this custom build doesn't have it yet)";
+    if (h.stage == HostStage::None || plugins::CompareVersions(h.version, need) < 0) return pm + " (not out yet)";
     switch (h.stage) {
         case HostStage::Available: return pm + ": update the plugin manager first";
         case HostStage::Downloading: return pm + ": the plugin manager is updating";
@@ -2706,7 +2706,7 @@ void SubBar(Layer& wl, double W, double top) {
     }
     x += 16;
     // on the right (Lvcid): this version, muted, and "what's new" (the plugin manager's GitHub page), a dark, muted button
-    const std::string ver = "v" + plugins::HostLabel();
+    const std::string ver = std::string("v") + plugins::kHostVersion;
     const double ww = PillWidth(wl, "whatsnew", "what's new", 16, nullptr, 18);
     const Rect wr{W - 22 - ww, cy - 20, ww, 40};
     {
@@ -2806,7 +2806,7 @@ void UpdateAll(Layer& wl, double right, double cy) {
     } else if (!ready.empty()) {
         mode = All::Go;
     } else if (notOut) {
-        mode = All::Grey, tip = "These need a newer plugin manager than this custom build.";
+        mode = All::Grey, tip = "These need a plugin manager that isn't out yet.";
     }
     if (total == 0 && mode != All::Restart && mode != All::Busy) mode = All::None;
     const double pillRest = pmui::Width(mode == All::None ? "update all" : label, 14.5 * kPillK, "Bold") + 22 * kPillK;
@@ -4286,7 +4286,7 @@ double Advanced(Layer& pane, Layer& overlay, double w) {
         ux::ScreenSize(&sw, &sh);
         const std::string rs = registry::State();
         y = Stat(pane, "st.game", y, w, "game", GameBuild());
-        y = Stat(pane, "st.pm", y, w, "plugin manager", plugins::HostLabel());
+        y = Stat(pane, "st.pm", y, w, "plugin manager", plugins::kHostVersion);
         y = Stat(pane, "st.plugins", y, w, "plugins", std::to_string(gInstalled.size()) + " installed  \xC2\xB7  " + std::to_string(running) + " running");
         y = Stat(pane, "st.cos", y, w, "cosmetics", std::to_string(cosmetics));
         y = Stat(pane, "st.reg", y, w, "registry", (rs.empty() ? "not loaded" : rs) + "  \xC2\xB7  " + std::to_string(registry::Entries().size()) + " plugins listed");

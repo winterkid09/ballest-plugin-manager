@@ -6,7 +6,7 @@ Versions are [PB Recorder](https://github.com/winterkid09/PB-Recorder)'s, which 
 
 ## [1.0.0] - unreleased
 
-Based on the stock plugin manager 0.40.2, which the game shows as `0.40.2-recording`.
+Based on the stock plugin manager 0.40.2.
 
 ### Added
 
@@ -28,7 +28,6 @@ Based on the stock plugin manager 0.40.2, which the game shows as `0.40.2-record
 
 ### Changed
 
-- The game offers no stock update, as it would remove recording.
 - `install.sh` installs this build together with PB Recorder.
 
 ### Fixed

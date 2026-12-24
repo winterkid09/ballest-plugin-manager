@@ -74,8 +74,7 @@ bool IsCosmetic(const std::string& id, const std::vector<std::string>& dependenc
 // version.dll.old-<n>, puts the new one in its place, replaces the bundled plugin files, and asks for a restart.
 // The old copies are deleted at the next start. The DLL is only taken from the repo's GitHub releases (or a
 // file:/// URL when the registry itself is a local test copy), and only with the registry's SHA-256.
-// A release from any repo but plugins::kHostRepo is ignored: it would replace this custom build with the stock one.
-std::string HostVersion();          // the newest host in the registry for this build, or ""
+std::string HostVersion();          // the newest host in the registry, or ""
 void UpdateHost();                  // plugin manager only (checked in the API)
 std::string HostUpdateState();      // "", "downloading", "restart", or "error: ..."
 void CleanUpOldHost(const std::wstring& gameDir);  // at startup: deletes what an update left behind

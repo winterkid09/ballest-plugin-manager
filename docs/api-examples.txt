@@ -1007,8 +1007,7 @@ for (uint i = 0; i < Registry::Count(); i++)
     if (Registry::Listed(i)) AddCard(i);
 
 == Registry::HostVersion
-The newest plugin host version the registry lists for this build, or `""`. The recording build ignores the stock
-plugin manager's releases, so this is `""` there.
+The newest plugin host version the registry lists.
 --
 if (Registry::HostVersion() != "" && Registry::HostVersion() != Host::Version())
     statusText.text = "plugin manager " + Registry::HostVersion() + " is available";
@@ -1890,7 +1889,7 @@ slider.step = 1.0f / 239; // a 1 to 240 slider moves by 1
 
 == UI::Slider.SetColor
 Colours the slider: the handle in this colour and the bar in a darker one (the game's lime green and grey by default).
-Red, green, blue, alpha, each 0 to 1. Requires host 0.40.0.
+Red, green, blue, alpha, each 0 to 1. Requires a host newer than 0.40.2.
 --
 // Red under 70, yellow under 90, green above
 qualitySlider.SetColor(0.9f, 0.2f, 0.2f, 1);

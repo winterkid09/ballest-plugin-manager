@@ -60,17 +60,6 @@ plugin's GitHub repo and lists the SHA-256 of every file the game downloads:
 - To test a registry before publishing, put a `file:///` URL in
   `%LOCALAPPDATA%\Ballest\Saved\PluginManager\registry_url.txt` (see `tools/registry.py mirror`).
 
-### The recording build and stock updates
-
-This branch is a custom build: it adds the recording API, which the stock host doesn't have. It ignores a `host` entry
-whose `repo` isn't `kHostRepo` (`src/host/plugins.hpp`), so the game never offers a stock release that would remove
-recording. The log says so ("host 0.41.0 from ... not offered"). A local test registry's own DLL
-(`tools/registry.py mirror`) is still offered.
-
-`kHostVersion` stays the stock version this branch has merged, because plugins' `min_host` is compared with it. Take a
-newer stock version by merging it here; the merge brings its `kHostVersion`. Don't raise the number by hand. The game
-shows the build as `0.40.2-recording`.
-
 ### Releasing the recording build
 
 PB Recorder and this host only work together, so they are released together, as one zip on a release of
@@ -84,8 +73,6 @@ the `.sha256` beside it.
 3. Tag this repository `pb-recorder-v<version>` and PB-Recorder `v<version>`, and push both tags. FLAME's licence
    (LGPL) asks that the exact source of `version.dll` stays available to those who have the binary, which the tag does.
 4. Create the release for PB-Recorder's tag with the zip and the `.sha256`.
-
-The game offers no update to it: players run `./install.sh` again or unpack the new zip.
 
 ### Releasing the stock host
 
