@@ -2,7 +2,7 @@
 # Installs the Ballest plugin manager with PB Recorder (Git Bash on Windows, or bash on Linux and the Steam Deck).
 #
 #   ./install.sh                 finds the game, downloads the latest release, checks it, installs it
-#   ./install.sh --from-build    installs what ./build.sh made here instead, and ballest-PB-recorder from the folder next to this
+#   ./install.sh --from-build    installs what ./build.sh made here instead, and ballest-PB-Recorder from the folder next to this
 #                                one (developers; see tools/package.sh)
 #   ./install.sh --game "<dir>"  the game's Ballest\Binaries\Win64 folder, if it cannot be found
 #   ./install.sh --dry-run       shows what it would do, changes nothing
@@ -12,7 +12,7 @@
 # plugins\DISABLED, are left alone. Nothing here needs administrator rights or sudo.
 set -euo pipefail
 
-REPO="winterkid09/ballest-PB-recorder"  # its releases hold the plugin manager build PB Recorder needs
+REPO="winterkid09/ballest-PB-Recorder"  # its releases hold the plugin manager build PB Recorder needs
 FROM_BUILD=0 DRY_RUN=0 GAME=""
 
 while [ $# -gt 0 ]; do

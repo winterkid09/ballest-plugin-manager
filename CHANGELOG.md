@@ -1,7 +1,7 @@
 # Changelog
 
 What the recording build adds to the stock [Ballest plugin manager](https://github.com/AnythingGoes-ballest/ballest-plugin-manager).
-Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-recorder)'s, which this build is released with; the format is
+Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s, which this build is released with; the format is
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [1.0.0] - unreleased

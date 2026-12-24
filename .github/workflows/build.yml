@@ -28,8 +28,8 @@ jobs:
       - uses: actions/checkout@v4
         continue-on-error: true
         with:
-          repository: winterkid09/ballest-PB-recorder
-          path: ballest-PB-recorder
+          repository: winterkid09/ballest-PB-Recorder
+          path: ballest-PB-Recorder
 
       - name: Install NASM and Wine
         run: sudo apt-get update -q && sudo apt-get install -qy nasm wine64
@@ -46,5 +46,5 @@ jobs:
       - name: Build and test
         working-directory: host
         run: |
-          [ -f ../ballest-PB-recorder/info.toml ] || { rm -rf ../ballest-PB-recorder; echo "::notice::PB Recorder could not be read, so its script is not tested"; }
+          [ -f ../ballest-PB-Recorder/info.toml ] || { rm -rf ../ballest-PB-Recorder; echo "::notice::PB Recorder could not be read, so its script is not tested"; }
           tools/tests/run.sh
