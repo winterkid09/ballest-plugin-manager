@@ -171,9 +171,12 @@ bool Cancelled(uint64_t job);
 // Makes a queued re-encode the next one, before all others, and asks the one whose turn it is to stop and wait right
 // behind it (Progress::stop). False, with the reason, when `job` isn't queued.
 bool SwitchTo(uint64_t job, std::string& error);
-// Queued re-encodes left by an earlier session that nothing runs yet, oldest first; each is given out once. `policy`
-// becomes theirs. Those whose source is gone are marked as failed instead.
-std::vector<uint64_t> TakeUnfinished(const std::string& plugin, RunPolicy policy);
+// Queued re-encodes left by an earlier session that nothing runs yet, oldest first; each is given out once. Those whose
+// source is gone are marked as failed instead.
+std::vector<uint64_t> TakeUnfinished(const std::string& plugin);
+// What the plugin's re-encodes do while a race is on, from now on: the one running, those queued and those added later.
+void SetRunPolicy(const std::string& plugin, RunPolicy policy);
+void FollowRunPolicy(uint64_t job);     // Progress::policy is this job's from now on (its turn has come)
 
 // What the running re-encode is doing (there is one at a time).
 struct Progress {
@@ -181,6 +184,7 @@ struct Progress {
     std::atomic<uint64_t> stop{0};      // the job that is to stop: cancelled, or another was switched to
     std::atomic<unsigned> part{0}, parts{0}, attempt{0}, permille{0};
     std::atomic<bool> paused{false};    // waiting for a race to end
+    std::atomic<RunPolicy> policy{RunPolicy::Pause};    // see SetRunPolicy: it may change while the job runs
 };
 Progress& Current();
 // A race is on (the game thread keeps this current): re-encodes pause or slow down while it is. It belongs to no recorder:

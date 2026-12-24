@@ -78,6 +78,7 @@ is one of the `audioKbps` values. The size predictions (`PlanReencode`) use thes
 a run is on: `pause` waits for the run to end (the re-encode is queued, one at a time, and resumes afterwards) and
 `throttle` carries on during the run at a low priority: a software AV1 re-encode moves onto a few whole cores of its own (a
 quarter of the processor's cores, at the lowest priority) and gets every core back when the run is over; any other encoder runs at about half speed. A software AV1 re-encode also uses at most half of the cores whenever it runs, so the game and the capture keep the rest.
+Unlike the other settings, `reencodeDuringRun` also reaches this plugin's re-encodes that are already queued or running, at once.
 `codec` is `h264` (default; High profile, CABAC, four reference frames, 8-bit limited range BT.709), `h265` or `av1`
 (10-bit full range BT.709 where the encoder takes it, else 8-bit and/or limited range on the same encoder). Re-encodes
 use the independently selected standard codec; PyroWave can be decoded as a source but is not an output codec.
@@ -446,7 +447,8 @@ if (retry.Clicked()) Recording::RetryReencode(reencode, error);
 == Recording::ResumeReencodes
 Goes on with this plugin's re-encodes that were waiting or under way when the game last closed, and returns how many. Call it once
 at the start; until then they wait. Parts already finished are kept, but a file that was being made is started over. One during which the
-game crashed three times is marked as failed instead. `duringRun` is `Enable`'s `reencodeDuringRun`.
+game crashed three times is marked as failed instead. `duringRun` is `Enable`'s `reencodeDuringRun`. Calling it
+again changes that for the re-encodes queued or running, with the recorder off too.
 --
 void Main()
 {

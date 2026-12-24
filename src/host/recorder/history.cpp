@@ -38,6 +38,7 @@ std::map<uint64_t, HeldTry> gHeldTries;         // by job
 std::set<uint64_t> gBeingSaved;                 // sources SaveHeld is writing
 std::set<uint64_t> gBeingDeleted;               // sources and jobs marked as deleted, until their files are gone
 std::map<std::string, KeepSizes> gKeepSizes;    // by plugin
+std::map<std::string, RunPolicy> gRunPolicies;  // by plugin, once it has said (SetRunPolicy)
 std::atomic<unsigned> gVersion{1};
 std::atomic<bool> gChecking{false};
 ULONGLONG gNextCheck = 0;
@@ -561,6 +562,10 @@ uint64_t AddJob(uint64_t source, const Options& options) {
         j.id = id = ++gLastId;
         j.source = source;
         j.options = options;
+        // The options are as old as the recording (or, for a retry, the failed re-encode): what was said since counts.
+        if (const Source* s = SourceAt(source))
+            if (const auto said = gRunPolicies.find(s->plugin); said != gRunPolicies.end())
+                j.options.reencodeDuringRun = said->second;
         gJobs.push_back(std::move(j));
         ChangedLocked();
     }
@@ -1029,7 +1034,7 @@ bool SwitchTo(uint64_t job, std::string& error) {
     gQueueMoved.notify_all();
     return true;
 }
-std::vector<uint64_t> TakeUnfinished(const std::string& plugin, RunPolicy policy) {
+std::vector<uint64_t> TakeUnfinished(const std::string& plugin) {
     std::vector<uint64_t> ids;
     std::map<uint64_t, uint64_t> places;
     {
@@ -1043,7 +1048,6 @@ std::vector<uint64_t> TakeUnfinished(const std::string& plugin, RunPolicy policy
                 continue;
             }
             if (s) {
-                j->options.reencodeDuringRun = policy;
                 ids.push_back(j->id);
                 places.emplace(j->id, j->sooner);
             }
@@ -1054,6 +1058,25 @@ std::vector<uint64_t> TakeUnfinished(const std::string& plugin, RunPolicy policy
     std::lock_guard lock(gQueueLock);
     gWaiting.insert(places.begin(), places.end());
     return ids;
+}
+void SetRunPolicy(const std::string& plugin, RunPolicy policy) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    gRunPolicies[plugin] = policy;
+    bool changed = false;
+    for (Job& j : gJobs) {
+        if (!Unended(j) || j.options.reencodeDuringRun == policy) continue;
+        const Source* s = SourceAt(j.source);
+        if (!s || s->plugin != plugin) continue;
+        j.options.reencodeDuringRun = policy;
+        if (Current().job == j.id) Current().policy = policy;
+        changed = true;
+    }
+    if (changed) ChangedLocked();
+}
+void FollowRunPolicy(uint64_t job) {
+    std::lock_guard lock(gLock);
+    if (const Job* j = JobAt(job)) Current().policy = j->options.reencodeDuringRun;
 }
 Progress& Current() {
     static Progress progress;
@@ -1148,6 +1171,7 @@ void ReloadForTest() {
     gHeldTries.clear();
     gBeingSaved.clear();
     gKeepSizes.clear();
+    gRunPolicies.clear();
     gWaiting.clear();
     gBusy = false;
 }

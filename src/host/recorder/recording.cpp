@@ -709,6 +709,8 @@ bool Enable(int owner, const std::string& plugin, int width, int height, int fps
     options.reencode = reencode;
     options.deleteOriginal = reencode && deleteOriginal;
     options.reencodeMemory = reencodeMemory;
+    // Re-encodes already queued or running follow at once; only what is recorded waits for the next attempt.
+    history::SetRunPolicy(plugin, options.reencodeDuringRun);
     if (gCapture && !gCapture->finished) {
         // The plugin changed a setting while recording is on: it applies from the next attempt, never to one under way.
         std::lock_guard lock(gCapture->mutex);
@@ -1096,6 +1098,7 @@ uint64_t ReencodeAgain(const std::string& plugin, uint64_t id, const std::string
     options.maxBytes = MegabytesToBytes(static_cast<unsigned>(maxFileMb));
     options.minVmaf = static_cast<unsigned>(minVmaf);
     options.reencodeDuringRun = duringRun == "throttle" ? RunPolicy::Throttle : RunPolicy::Pause;
+    history::SetRunPolicy(plugin, options.reencodeDuringRun);
     const uint64_t job = history::AddJob(id, options);
     if (StartJob(job)) return job;
     error = "Could not start the re-encode";
@@ -1114,8 +1117,9 @@ uint64_t RetryReencode(const std::string& plugin, uint64_t id, std::string& erro
     return 0;
 }
 int ResumeReencodes(const std::string& plugin, const std::string& duringRun) {
+    history::SetRunPolicy(plugin, duringRun == "throttle" ? RunPolicy::Throttle : RunPolicy::Pause);
     int started = 0;
-    for (const uint64_t job : history::TakeUnfinished(plugin, duringRun == "throttle" ? RunPolicy::Throttle : RunPolicy::Pause))
+    for (const uint64_t job : history::TakeUnfinished(plugin))
         if (StartJob(job)) ++started;
     if (started) hostlog::Write("info", "recorder", "Going on with " + std::to_string(started) + " re-encode(s) from the last session");
     return started;

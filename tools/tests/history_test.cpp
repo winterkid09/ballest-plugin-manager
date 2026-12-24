@@ -148,10 +148,9 @@ void Restart() {
     assert(again.tries[0].setting == 38 && again.tries[0].size == 27372501 && again.tries[0].bytes == 27372445);
     assert(again.tries[1].codec == Codec::H265 && again.tries[1].hardware && again.tries[1].setting == 5971234.5);
     // Each is given out once, to the plugin that made it only, oldest first.
-    assert(history::TakeUnfinished("other", RunPolicy::Pause).empty());
-    assert((history::TakeUnfinished(kPlugin, RunPolicy::Throttle) == std::vector<uint64_t>{running, queued}));
-    assert(JobOf(running).options.reencodeDuringRun == RunPolicy::Throttle);
-    assert(history::TakeUnfinished(kPlugin, RunPolicy::Pause).empty());
+    assert(history::TakeUnfinished("other").empty());
+    assert((history::TakeUnfinished(kPlugin) == std::vector<uint64_t>{running, queued}));
+    assert(history::TakeUnfinished(kPlugin).empty());
     // Ids are not used twice.
     assert(Add(L"next") > lost);
 }
@@ -172,7 +171,7 @@ void Crashes() {
         assert(JobOf(job).crashes == i);
     }
     assert(JobOf(job).state == JS::Failed && !JobOf(job).error.empty());
-    assert(history::TakeUnfinished(kPlugin, RunPolicy::Pause).empty());
+    assert(history::TakeUnfinished(kPlugin).empty());
 }
 
 void Damaged() {
@@ -584,12 +583,39 @@ void Switching() {
     history::JobPartDone(late, part);
     assert(history::SwitchTo(late, error));
     history::ReloadForTest();
-    assert((history::TakeUnfinished(kPlugin, RunPolicy::Pause) == std::vector<uint64_t>{early, late}));
+    assert((history::TakeUnfinished(kPlugin) == std::vector<uint64_t>{early, late}));
     {
         history::Turn turn(late);           // (would wait for ever if `early` came first)
         assert(Exists(part) && JobOf(late).partsDone.size() == 1);
     }
     assert(history::Cancel(late, error) && !Exists(part) && history::Cancel(early, error));
+}
+
+// "Slow down" chosen while a race holds a re-encode: that one goes on during the race, and so do those queued or added
+// later, though their recordings were made under "pause".
+void ChangedDuringRun() {
+    Clean();
+    Options options = Settings();
+    options.reencodeDuringRun = RunPolicy::Pause;
+    const uint64_t disk = AddOnDisk(L"held");
+    Write(kDir + L"\\held.mkv", "not a video");
+    history::RunActive() = true;
+    const uint64_t running = history::AddJob(disk, options), queued = history::AddJob(disk, options);
+    std::thread first(RunJob, running), second(RunJob, queued);
+    for (int i = 0; i < 500 && !history::Current().paused; ++i) Sleep(10);
+    assert(history::Current().paused && history::Current().job == running);
+    history::SetRunPolicy("other", RunPolicy::Throttle);
+    Sleep(600);
+    assert(history::Current().paused && history::Current().job == running);
+    history::SetRunPolicy(kPlugin, RunPolicy::Throttle);
+    first.join();
+    second.join();
+    assert(history::RunActive() && !history::Current().paused);
+    for (const uint64_t job : {running, queued}) assert(JobOf(job).state == JS::Failed);      // (it is not a video)
+    assert(JobOf(history::AddJob(disk, options)).options.reencodeDuringRun == RunPolicy::Throttle);
+    history::SetRunPolicy(kPlugin, RunPolicy::Pause);
+    assert(JobOf(running).options.reencodeDuringRun == RunPolicy::Throttle);                  // ended: left as it was
+    history::RunActive() = false;
 }
 
 // Which sources a successful re-encode may delete.
@@ -788,7 +814,7 @@ void GoingOn() {
         Write(kDir + L"\\going.job" + own + L".fit3.mp4", "half a try");
         history::JobTries(job, {{0, Codec::AV1, false, 30, 1500000, 1500000}, {0, Codec::AV1, false, 36, 965000, whole ? 965000u : 965001u}});
         history::ReloadForTest();
-        assert(history::TakeUnfinished(kPlugin, RunPolicy::Pause).size() == 1);
+        assert(history::TakeUnfinished(kPlugin).size() == 1);
         RunJob(job);
         const history::Job after = JobOf(job);
         if (!whole) std::printf("history_test: (a damaged try: %s)\n", after.error.c_str());
@@ -828,7 +854,7 @@ void GoingOn() {
             assert(history::SaveEverything(error) && Exists(path) && Read(fit) == best);
             assert(JobOf(job).tries[1].bytes == 965000 && !JobOf(job).tries[0].bytes && history::Pending().unsaved == 0);
             history::ReloadForTest();
-            assert(history::TakeUnfinished(kPlugin, RunPolicy::Pause).size() == 1);
+            assert(history::TakeUnfinished(kPlugin).size() == 1);
         }
         const uint64_t before = gBytesToDisk;
         RunJob(job);
@@ -875,6 +901,7 @@ int main() {
     Queue();
     Failing();
     Switching();
+    ChangedDuringRun();
     KeepSizes();
     Intro();
     SaveKept();

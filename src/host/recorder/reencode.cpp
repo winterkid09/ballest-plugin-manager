@@ -603,7 +603,6 @@ namespace {
 // Re-encodes run one at a time (each is a thread of its own; history::Turn is the queue). A background one also yields to a
 // race that is on (see YieldToRun), and stops when the player cancels it or switches to another.
 struct RunGate {
-    RunPolicy policy;
     uint64_t job = 0;       // in the history, which keeps its tries
 };
 thread_local const RunGate* tRunGate = nullptr;
@@ -723,11 +722,11 @@ public:
 
 // Waits while a race is on, under the pause policy, whether or not the recorder is still on (the game thread keeps
 // history::RunActive current, and clears it when the host shuts down), unless the game is only waiting for the re-encodes
-// to close. Said once in the log.
+// to close, or the player chooses to slow down instead. Said once in the log.
 void WaitForQuietRun() {
-    if (!tRunGate || tRunGate->policy != RunPolicy::Pause) return;
+    if (!tRunGate || history::Current().policy != RunPolicy::Pause) return;
     bool said = false;
-    while (history::MakeWay()) {
+    while (history::Current().policy == RunPolicy::Pause && history::MakeWay()) {
         ThrowIfStopped();
         history::Current().paused = true;
         if (!said) hostlog::Write("info", "recorder", "Re-encode paused until the run ends");
@@ -742,24 +741,22 @@ void WaitForQuietRun() {
 // Called for each frame a re-encode writes. Under the pause policy it waits out a race. Under the throttle policy a
 // software AV1 encoder is moved out of the game's way while a race is on (its workers go onto a few cores of their own
 // at the lowest priority) and given everything back when it is over; any other encoder sleeps about as long as the
-// frame took (at most 100 ms) while a race is on, so the re-encode takes about half of what it would. Nothing for a
+// frame took (at most 100 ms) while a race is on, so the re-encode takes about half of what it would. The policy may
+// change between two frames, during a race too: an encoder moved out of the way always gets everything back. Nothing for a
 // re-encode with no gate (the lab, the tests, a save the capture thread itself runs).
 void YieldToRun(Encoder& encoder) {
     if (!tRunGate) return;
     ThrowIfStopped();
     using namespace std::chrono;
     const auto now = steady_clock::now();
-    if (tRunGate->policy == RunPolicy::Pause) {
-        WaitForQuietRun();
-    } else {
-        const bool racing = history::MakeWay();
-        if (racing != tBackground) {
-            tBackground = racing;
-            tGoverned = encoder.Background(racing);
-        }
-        if (racing && !tGoverned && tLastFrame != steady_clock::time_point{})
-            std::this_thread::sleep_for(std::min<steady_clock::duration>(now - tLastFrame, milliseconds(100)));
+    WaitForQuietRun();
+    const bool slow = history::Current().policy == RunPolicy::Throttle && history::MakeWay();
+    if (slow != tBackground) {
+        tBackground = slow;
+        tGoverned = encoder.Background(slow);
     }
+    if (slow && !tGoverned && tLastFrame != steady_clock::time_point{})
+        std::this_thread::sleep_for(std::min<steady_clock::duration>(now - tLastFrame, milliseconds(100)));
     tLastFrame = steady_clock::now();
 }
 
@@ -1492,7 +1489,7 @@ JobResult RunJobHere(uint64_t id, bool background) {
         if (!history::Needed(sourceId)) result.error = KeepSource(sourceId, saved);
         return result;
     };
-    const RunGate gate{job.options.reencodeDuringRun, id};
+    const RunGate gate{id};
     history::Source source;
     for (;;) {
         std::optional<history::Turn> turn;
@@ -1500,6 +1497,7 @@ JobResult RunJobHere(uint64_t id, bool background) {
         if (background) {
             turn.emplace(id);
             if (history::Cancelled(id)) return cancelled();
+            history::FollowRunPolicy(id);
             gated.emplace(gate);
         } else history::SkipQueue(id);
         ComPtr<IStream> memory;
