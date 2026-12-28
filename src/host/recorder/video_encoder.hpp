@@ -43,8 +43,8 @@ struct IVideoEncoder {
 
 // Each factory opens the encoder and throws Failure when it cannot.
 std::unique_ptr<IVideoEncoder> MakeRawNv12Encoder(const Options& options, IStream* stream, int64_t start);
-// PyroWave open on the graphics card. Opening and closing it makes and destroys a Vulkan device inside the game's process,
-// which holds the game up, so a recorder that makes one recording after another keeps it between them.
+// PyroWave open on the graphics card. Closing and opening it destroys and makes a Vulkan device (70 ms measured on an
+// RX 7900 XTX, about 100 ms with the game running), so a recorder that makes one recording after another keeps it.
 class PyrowaveSession;
 std::unique_ptr<IVideoEncoder> MakePyrowaveEncoder(const Options& options, IStream* stream, int64_t start,
                                                    std::shared_ptr<PyrowaveSession>* kept = nullptr);

@@ -35,6 +35,7 @@
 #include "packages.hpp"
 #include "plugins.hpp"
 #include "race.hpp"
+#include "recorder/hitch_watch.hpp"
 #include "recorder/recording.hpp"
 #include "recorder/recorder_status.hpp"
 #include "splitref.hpp"
@@ -116,6 +117,9 @@ void HostFrame(float dt) {
         plugins::LoadAll(gPluginsDir);
         registry::Refresh();
     }
+    if (const std::string hitch = recording::gHitchWatch.FrameBegins(game::Seconds()); !hitch.empty())
+        hostlog::Write("info", "recorder", hitch);
+    const auto part = [](const char* name) { recording::gHitchWatch.PartEnds(name, game::Seconds()); };
     input::Frame();
     game::Frame();
     editor::Frame();
@@ -123,10 +127,14 @@ void HostFrame(float dt) {
     lobby::Frame();
     createpage::Frame();
     race::Frame();
+    part("the game's state");
     recording::Frame();
+    part("the recorder");
     closeguard::Frame();            // asks before the game closes with a recording unsaved
     recstatus::Frame();             // the recorder's status icon (its own window; a status change shows at once)
+    part("the recorder's icon");
     runs::Frame();                  // the player's own recent runs (after race: it reads the run)
+    part("the kept runs");
     localrecords::Frame();          // the game's records cleared for a plugin, once their map is raced
     splitref::Frame();              // a plugin's split reference in the timer's delta box (after runs: the finish)
     steam::Frame();
@@ -147,9 +155,12 @@ void HostFrame(float dt) {
     ui::Frame();
     manager::Frame();               // the plugin manager window (after ui: it sets the typing widget over windows')
     registry::Frame();              // installs and removals land between frames of plugin code
+    part("the rest of the plugin manager");
     plugins::Frame(dt);
+    part("the plugins");
     editor::AfterPlugins();         // a plugin's undo step still open is closed before the game's next tick
     testchannel::Frame();
+    part("the rest of the plugin manager");
 }
 
 void HookedTick(void* self, float deltaSeconds) {

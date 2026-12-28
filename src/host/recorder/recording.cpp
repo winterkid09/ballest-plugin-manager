@@ -1,4 +1,5 @@
 #include "recording.hpp"
+#include "hitch_watch.hpp"
 #include "native_capture.hpp"
 #include "reencode_plan.hpp"
 
@@ -336,6 +337,7 @@ std::string SavedPath(int owner, std::string SavedPaths::* path) {
 void End(bool pb, double time = 0, const std::string& why = "") {     // why: the log's line, if not the save criterion
     if (!gActive.id) return;
     const int64_t at = CaptureClock();
+    gHitchWatch.RecordingEnds(game::Seconds());
     gActive.time = time;
     hostlog::Write("info", gPlugin.empty() ? "recording" : gPlugin,
                    pb ? "PB attempt kept for saving" : why.empty() ? "attempt discarded (not kept by the save criterion)" : why);

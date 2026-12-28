@@ -154,8 +154,8 @@ public:
 }
 
 namespace {
-// Gives a recording's memory back in small steps. PyroWave holds gigabytes, in thousands of blocks, and while Windows takes
-// them out of the game's address space the game's own threads can wait for new memory.
+// Gives a recording's memory back in small steps. PyroWave holds gigabytes, in thousands of blocks: freeing 3 GB took the
+// recording thread 146 ms (measured on Windows), and under Wine other threads waited up to 16 ms for new memory meanwhile.
 constexpr size_t kFreeStep = size_t{8} * 1048576;
 template <class Operations> void FreeSlowly(Operations& operations) {
     size_t freed = 0;

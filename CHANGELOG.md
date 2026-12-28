@@ -11,8 +11,8 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 - A recording at a frame rate the computer can't manage nearly stood still: every missed frame was encoded again as a copy of
   the one before, which put the recorder further behind. Missed frames are now left out.
 - A recorder that can't keep up goes straight down to a frame rate it managed, instead of one step a run.
-- The game stuttered when a recording was discarded: PyroWave was closed and opened again on the graphics card for every
-  attempt, and the video's memory was freed all at once.
+- PyroWave was closed and opened again on the graphics card after every attempt, and a discarded video's memory was freed all
+  at once. Both kept the recorder busy when a run was restarted.
 - The recorder's status icon delayed the whole game by one to two frames, because Windows no longer sent the game straight to the
   monitor with that window on top of it. The icon now shows only while the cursor does.
 
