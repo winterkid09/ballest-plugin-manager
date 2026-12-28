@@ -17,6 +17,7 @@ std::atomic<uint64_t> gSavedClip{0};
 int64_t gBegun = 0, gSavedCountdown = 0;     // when the attempt was begun, and the saved clip's countdown
 std::atomic<int> gEveryFrameMs{0};            // the same, for every one
 std::atomic<int> gPictures{0}, gFrames{0}, gRepeated{0};   // read back from the window, encoded, and encoded once more
+std::atomic<bool> gHang{false};               // the stand-in encoder does not return while this is set
 std::atomic<int> gFrameMs{0};                 // how long the stand-in encoder takes for every fourth frame
 int gFailed = 0;
 void Expect(bool ok, const char* what) {
@@ -33,6 +34,7 @@ struct FakeEncoder final : recording::IVideoEncoder {
         ++gFrames;
         if (picture == shown) ++gRepeated;
         shown = picture;
+        while (gHang) Sleep(1);
         if (gEveryFrameMs) Sleep(gEveryFrameMs);
         if (gFrameMs && ++frames % 4 == 0) Sleep(gFrameMs);
     }
@@ -209,6 +211,47 @@ void NeverStandsStill() {
 }
 }
 
+// An encoder that never returns: the loop's count stands still and says where. When the call returns after all, a kept PB
+// queued meanwhile is saved.
+void Hangs(const recording::Command& keep) {
+    using namespace recording;
+    gSaved = 0;
+    auto state = std::make_shared<CaptureState>();
+    state->plugin = "test";
+    state->options.width = 256;
+    state->options.height = 144;
+    state->options.reencodeMemory = true;
+    std::thread worker([state] { CaptureLoop(state).Run(); });
+    const auto locked = [&](auto read) {
+        return WaitFor([&] { std::lock_guard lock(state->mutex); return read(); });
+    };
+    Expect(locked([&] { return state->ready; }), "the recorder gets ready before it hangs");
+    const uint64_t idle = state->beats;
+    Expect(WaitFor([&] { return state->beats > idle + 10; }), "an idle recorder shows that it is alive");
+    {
+        std::lock_guard lock(state->mutex);
+        state->commands.push_back({Command::Begin, Clip{1, L"unused.mkv", "map", 0, {}}, false, CaptureClock()});
+    }
+    Expect(locked([&] { return state->recording; }), "the attempt is recorded before the hang");
+    Sleep(50);
+    gHang = true;
+    Sleep(200);
+    const uint64_t beats = state->beats;
+    Sleep(200);
+    Expect(state->beats == beats, "a hung recorder shows no sign of life");
+    Expect(std::string(state->doing.load()) == "handing a frame to the video encoder", "and says what hangs");
+    {
+        std::lock_guard lock(state->mutex);
+        state->commands.push_back(keep);
+        ++state->finishing;
+        state->stop = true;
+    }
+    gHang = false;
+    worker.join();
+    Expect(WaitFor([&] { return state->saves == 0; }), "every save ends after a hang");
+    Expect(gSaved == 1, "a hang that ends after all still saves the kept PB");
+}
+
 int main() {
     CreateDirectoryW(L"build\\capture-stop-test", nullptr);
     DeleteFileW(L"build\\capture-stop-test\\recordings.json");
@@ -232,6 +275,7 @@ int main() {
     Expect(StopWith({}) == 0, "an unfinished attempt is not saved");
     const auto nothing = [](recording::CaptureState&) {};
     NeverStandsStill();
+    Hangs(keep);
     Expect(KeepSlow(256, 144, 600, nothing).fps <= 360, "falling behind for long lowers the next attempt's frame rate to one it manages");
     const recording::Options smaller = KeepSlow(1280, 720, 60, nothing);
     Expect(smaller.fps == 60 && smaller.width == 960 && smaller.height == 540, "at the lowest rate it lowers the resolution");

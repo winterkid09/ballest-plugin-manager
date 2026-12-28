@@ -50,6 +50,11 @@ CaptureLoop::CaptureLoop(const std::shared_ptr<CaptureState>& state) : state(sta
     if (!timer) timer = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
 }
 
+void CaptureLoop::doing(const char* what) {
+    state->doing = what;
+    ++state->beats;
+}
+
 void CaptureLoop::setReady(bool ready) {
     std::lock_guard lock(state->mutex);
     state->ready = ready;
@@ -70,6 +75,7 @@ void CaptureLoop::prepare() {
                                              : legacyRaw ? 0 : MemoryBufferLimit(state->options.bitrate, state->options.spillSeconds),
                                          memoryOnly));
         if (state->options.rawOutput) buffer->Accelerate();
+        doing("opening the video encoder");
         if (!state->options.pyrowave) pyrowave.reset();
         encoder = std::make_unique<Encoder>(state->options, buffer.Get(), 0, SvtAv1Mode::Realtime, 44, false, &pyrowave);
     };
@@ -81,6 +87,7 @@ void CaptureLoop::prepare() {
         // command). Never put pre-roll pictures or their timestamps in a real attempt; inter-frame codecs need a
         // fresh stream afterward.
         const int64_t before = CaptureClock();
+        doing("copying a frame from the graphics card");
         window->Pixels(encoder->FullRange(), encoder->TenBit(), held);
         if (encoder->TenBit() && held.size() == static_cast<size_t>(state->options.width) * state->options.height * 3 / 2)
             held = WidenTo10Bit(held, encoder->FullRange());
@@ -88,6 +95,7 @@ void CaptureLoop::prepare() {
         for (unsigned i = 0; i < warmFrames; ++i)
             Require(writeFrame(held, static_cast<int64_t>(i) * 10000000 / state->options.fps,
                                10000000 / state->options.fps, true), "warm up the capture encoder");
+        doing("finishing a video");
         encoder->Finish();
         dropRecording();
         create();
@@ -99,8 +107,10 @@ void CaptureLoop::prepare() {
 }
 
 void CaptureLoop::dropRecording() {
+    doing("closing the video encoder");
     encoder.reset();
     if (buffer) {
+        doing("deleting a discarded video");
         Check(buffer->Discard(), "discard temporary recording");
         buffer.Reset();
     }
@@ -238,6 +248,7 @@ bool CaptureLoop::writeFrame(const Bytes& pixels, int64_t time, int64_t duration
         noteDrop();
         return false;
     }
+    doing("handing a frame to the video encoder");
     if (active.id && state->rawFrameSink)
         Require(state->rawFrameSink(pixels.data(), pixels.size()), "write raw reference video frame");
     encoder->Frame(pixels, time, duration);
@@ -248,6 +259,7 @@ bool CaptureLoop::writeFrame(const Bytes& pixels, int64_t time, int64_t duration
 
 // The GPU-to-CPU readback, done once per slot that has a new frame rather than for every frame Windows sends.
 void CaptureLoop::readBack() {
+    doing("copying a frame from the graphics card");
     try {
         window->Pixels(encoder->FullRange(), encoder->TenBit(), held);
     } catch (const Failure& failure) {
@@ -283,7 +295,9 @@ bool CaptureLoop::applyPending() {
 // A game resolution change or a failed rebuild leaves no window capture; it is retried every 10 seconds.
 void CaptureLoop::rebuildWindow() {
     setReady(false);
+    doing("closing the capture of the game window");
     window.reset();
+    doing("opening the capture of the game window");
     warmed = false;  // a new window capture's readback is not primed yet
     newFrame = gotFrame = false;
     lastBuildAt = lastFrameAt = CaptureClock();
@@ -315,6 +329,7 @@ void CaptureLoop::captureFailed(const std::string& why, bool encoderBehind) {
         }
         state->error = why + (lost ? "; the current run is not being recorded" : " (retrying)");
     }
+    doing("closing the capture of the game window");
     window.reset();
     newFrame = gotFrame = false;
     retryAt = std::max(CaptureClock(), lastBuildAt + kRetryInterval);
@@ -454,6 +469,7 @@ void CaptureLoop::Run() {
         Require(timer != nullptr, "create recording timer");
         runtime = std::make_unique<Runtime>();
         rebuildWindow();
+        doing("opening the game's sound");
         GameAudio audio;
         MEMORYSTATUSEX memory{};       // as last read (nextMemoryCheckAt)
         if (window) prepare();
@@ -462,6 +478,7 @@ void CaptureLoop::Run() {
             // the player leaves the map) is still carried out below.
             const bool stopping = state->stop;
             const int64_t loopStart = CaptureClock();
+            doing("between two frames");
             endStep("waiting for its turn on the processor");   // (it asks for 5 ms at most)
             std::deque<Command> commands;
             {
@@ -550,6 +567,7 @@ void CaptureLoop::Run() {
                                 ++grid.slot;
                             } while (grid.Time() < end);
                             buffer->Accelerate();
+                            doing("finishing a video");
                             encoder->Finish();
                         } catch (const Failure&) {
                             std::string error;
@@ -577,7 +595,9 @@ void CaptureLoop::Run() {
                                 std::lock_guard lock(state->mutex);
                                 state->error = "Could not start background PB save; recording may pause while it saves";
                             }
+                            state->watched = false;     // a whole re-encode, on this thread
                             SavePb(state, buffer, kept, saveOptions, false);
+                            state->watched = true;
                         }
                         buffer.Reset();
                     }
@@ -605,6 +625,7 @@ void CaptureLoop::Run() {
             }
             if (window) {
                 try {
+                    doing("taking the game's newest frame");
                     if (window->Poll()) {
                         newFrame = true;
                         onFrame();
@@ -622,6 +643,7 @@ void CaptureLoop::Run() {
                 if (watching && now - lastFrameAt >= kStallTime) captureFailed("Game-window capture produced no frames");
             }
             endStep("taking the game's newest frame");
+            doing("taking the game's sound");
             for (auto& chunk : audio.Poll()) if (active.id) encoder->Audio(std::move(chunk));
             endStep("taking the game's sound");
             if (active.id && window) {

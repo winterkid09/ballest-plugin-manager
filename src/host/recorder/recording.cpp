@@ -2,6 +2,7 @@
 #include "hitch_watch.hpp"
 #include "native_capture.hpp"
 #include "reencode_plan.hpp"
+#include "stall_watch.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -35,6 +36,11 @@ namespace recording {
 namespace {
 std::shared_ptr<CaptureState> gCapture;
 std::vector<std::shared_ptr<CaptureState>> gRetiring;
+StallWatch gStallWatch;
+// Workers replaced because they hung. Each one's thread stays, with its encoder and the video it holds in memory, so after
+// this many the recorder stops instead.
+int gReplaced = 0;
+constexpr int kMostReplaced = 3;
 int gOwner = -1, gRun = -1, gGeneration = -1;
 // Each plugin's last recording and re-encode: they outlast its captures (see SavedPaths).
 std::map<int, std::shared_ptr<SavedPaths>> gPaths;
@@ -556,6 +562,15 @@ std::wstring DefaultFolderW() {
     else base = L"C:\\Users\\Public\\Videos";
     return base + L"\\Ballest";
 }
+// A recorder that has not begun: its worker is started by the caller.
+void NewCapture(int owner, const std::string& plugin, const Options& options) {
+    gCapture = std::make_shared<CaptureState>();
+    gCapture->plugin = plugin;
+    gCapture->options = options;
+    gCapture->paths = gPaths.try_emplace(owner, gCapture->paths).first->second;
+    gOwner = owner;
+    gStallWatch.Reset();
+}
 // The folder as one canonical absolute path: environment variables expanded, an empty one the default recordings folder,
 // a relative one under it, and "..", "." and doubled or forward slashes resolved.
 bool ResolveFolderW(const std::string& directory, std::wstring& out) {
@@ -731,11 +746,7 @@ bool Enable(int owner, const std::string& plugin, int width, int height, int fps
         return true;
     }
     if (gCapture) RemoveOwner(owner);
-    gCapture = std::make_shared<CaptureState>();
-    gCapture->plugin = plugin;
-    gCapture->options = options;
-    gCapture->paths = gPaths.try_emplace(owner, gCapture->paths).first->second;
-    gOwner = owner;
+    NewCapture(owner, plugin, options);
     gRun = race::RunId();
     gGeneration = game::Generation();
     gLoggedError.clear();
@@ -852,6 +863,50 @@ void Shutdown() {
     history::RunActive() = false;
 }
 
+namespace {
+// The worker hangs, in a call that may never return: it is left behind and a new one takes over, with the settings chosen
+// last. Should the call return after all, the old one still saves a run that was to be kept, and ends.
+void ReplaceHungWorker() {
+    const bool kept = gHoldUntil >= 0 || gUndecided > 0, recording = gActive.id != 0;
+    if (kept) EndPending();
+    else End(false, 0, "The attempt in progress is lost: the recorder hangs");
+    const auto hung = gCapture;
+    std::optional<CaptureState::LoweredSize> lowered;
+    std::optional<CaptureState::LoweredFps> loweredFps;
+    Options options;
+    {
+        std::lock_guard lock(hung->mutex);
+        options = hung->pending ? *hung->pending : hung->options;
+        lowered = hung->lowered;
+        loweredFps = hung->loweredFps;
+    }
+    hung->abandoned = true;
+    hung->stop = true;
+    gRetiring.push_back(hung);
+    const bool again = gReplaced < kMostReplaced;
+    std::string error = "The recorder hung (" + std::string(hung->doing.load()) + ") and was ";
+    error += again ? "started again" : "stopped; restart the game to record again";
+    if (kept) error += ". The run that was to be saved is probably lost";
+    else if (recording) error += "; the current run is not being recorded";
+    hostlog::Write("warn", hung->plugin, error);
+
+    NewCapture(gOwner, hung->plugin, options);
+    gCapture->lowered = lowered;            // the plugin may not have taken these yet
+    gCapture->loweredFps = loweredFps;
+    gCapture->error = gLoggedError = error;
+    gCapture->attemptLost = recording;
+    gStoppedByRule = false;
+    // An attempt that still counts down is begun once the new worker is ready; one under way is not begun halfway.
+    gRun = race::Countdown() ? -1 : race::RunId();
+    if (!again) {
+        gCapture->finished = true;
+        return;
+    }
+    ++gReplaced;
+    std::thread(CaptureWorker, gCapture).detach();
+}
+}
+
 void Frame() {
     // Re-encodes (their own threads) pause or slow down while a race is on; this is the one place that knows. Counting
     // down counts too: the recorder starts capturing at the 3-2-1, so a re-encode must not compete with it for frames
@@ -865,6 +920,8 @@ void Frame() {
         it = gRetiring.erase(it);
     }
     if (!gCapture) return;
+    if (gCapture->finished || !gCapture->watched) gStallWatch.Reset();
+    else if (gStallWatch.Stalled(gCapture->beats, CaptureClock())) ReplaceHungWorker();
     introparts::Frame();
     {
         std::lock_guard lock(gCapture->mutex);
@@ -877,7 +934,7 @@ void Frame() {
             // for the code below to begin once the recorder is: a quick restart after a dropped attempt gets here while
             // the encoder is being made again (about 0.2 s), and only loses that much of the 3-2-1.
             const int run = race::RunId();
-            if (run >= 0 && run != gRun && race::Active()) {
+            if (run >= 0 && run != gRun && race::Active() && !gCapture->finished) {     // (that one's error stays)
                 gCapture->error = "Recorder is still preparing; the current run is not being recorded";
                 gCapture->attemptLost = true;
                 gStoppedByRule = false;
@@ -1213,7 +1270,8 @@ bool ClipUnfinished() {
 bool ClipHandover() {
     // A Finish the capture thread has not carried out yet; its source is in the history once it has.
     const auto pending = [](const std::shared_ptr<CaptureState>& capture) {
-        if (!capture || capture->finished) return false;
+        // (a hung worker may never get to it, and is not waited for)
+        if (!capture || capture->finished || capture->abandoned) return false;
         std::lock_guard lock(capture->mutex);
         return capture->finishing > 0;
     };

@@ -127,6 +127,11 @@ struct CaptureState {
     std::atomic<bool> stop{false};
     std::atomic<bool> finished{false};
     std::atomic<unsigned> saves{0};
+    // Counts up as the worker works, and what it is doing: the game thread replaces a worker that hangs (StallWatch).
+    std::atomic<uint64_t> beats{0};
+    std::atomic<const char*> doing{"starting"};
+    std::atomic<bool> watched{true};    // false while the worker does something that may take any length of time
+    bool abandoned = false;             // it hung and was replaced (game thread only)
     std::mutex mutex;
     bool ready = false, recording = false;
     // What the status icon shows: the loop is running (idle or between frames), frames are being captured, or the

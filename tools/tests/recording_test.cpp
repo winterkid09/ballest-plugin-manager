@@ -559,9 +559,76 @@ void TestStopRules() {
     std::puts("recording_test: runs dropped on pause, free camera, timer and death: ok");
 }
 }
+// A worker that hangs is replaced, with the settings chosen last; after a few of them the recorder stops.
+void TestHungWorker() {
+    recording::StallWatch watch;
+    int64_t now = 1;
+    const auto still = [&](int64_t step, int frames) {
+        bool stalled = false;
+        for (int i = 0; i < frames; ++i) stalled = watch.Stalled(7, now += step);
+        return stalled;
+    };
+    assert(!still(100000, 1400));                   // 14 s without a sign of life
+    assert(!watch.Stalled(8, now += 100000));       // one: starts over
+    assert(!still(100000, 1400) && still(100000, 200));
+    watch.Reset();
+    assert(!still(36000000000, 10));                // the computer slept: a frame counts for a quarter second at most
+
+    const auto playing = [] {
+        Start();
+        fixture::active = true;
+        fixture::complete = false;
+        recording::gRetiring.clear();
+    };
+    playing();
+    auto hung = recording::gCapture;
+    hung->plugin = "test";
+    hung->doing = "handing a frame to the video encoder";
+    hung->pending = hung->options;
+    hung->pending->fps = 77;
+    recording::ReplaceHungWorker();
+    assert(recording::gCapture != hung && hung->stop && hung->abandoned && recording::gRetiring.size() == 1);
+    assert(recording::gCapture->options.fps == 77 && recording::gCapture->attemptLost && !recording::gCapture->finished);
+    assert(recording::gCapture->error.find("handing a frame") != std::string::npos && recording::Problem(1) == "error");
+    recording::gCapture->ready = true;
+    recording::Frame();
+    assert(recording::gCapture->commands.empty());  // the run under way is not begun halfway
+    fixture::run = 2;
+    recording::Frame();
+    assert(recording::gCapture->commands.size() == 1 && !recording::gCapture->attemptLost);
+
+    // A finished run already judged a keeper is still handed to the old worker, which nothing waits for.
+    Start();
+    recording::Frame();
+    hung = recording::gCapture;
+    recording::ReplaceHungWorker();
+    assert(hung->commands.size() == 1 && hung->commands.front().pb && hung->finishing == 1 && !recording::ClipHandover());
+
+    // Counting down: begun once the new worker is ready.
+    playing();
+    fixture::active = false;
+    fixture::countdown = true;
+    recording::ReplaceHungWorker();
+    recording::gCapture->ready = true;
+    recording::Frame();
+    assert(recording::gCapture->commands.size() == 1);
+    fixture::countdown = false;
+
+    playing();
+    recording::ReplaceHungWorker();
+    const std::string error = recording::Error(1);
+    assert(recording::State(1) == "error" && error.find("restart the game") != std::string::npos);
+    fixture::run = 2;
+    recording::Frame();
+    assert(recording::Error(1) == error);           // not hidden behind "still preparing"
+    recording::gRetiring.clear();
+    recording::gReplaced = 0;
+}
+
 int main() {
     TestProblem();
     TestStopRules();
+    TestHungWorker();
     assert(recording::PyrowaveApiVersionSupported(1, 0, 0));
     assert(!recording::PyrowaveApiVersionSupported(1, 0, 1) &&
            !recording::PyrowaveApiVersionSupported(1, 1, 0) &&

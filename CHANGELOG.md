@@ -17,6 +17,8 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 - A recording at a frame rate the computer can't manage nearly stood still: every missed frame was encoded again as a copy of
   the one before, which put the recorder further behind. Missed frames are now left out.
 - A recorder that can't keep up goes straight down to a frame rate it managed, instead of one step a run.
+- A recorder that hung, in the graphics driver for example, stayed on "Starting" until it was turned off and on, and lost
+  every run until then. It is now noticed after 15 seconds and replaced, up to three times, and the log says what hung.
 - PyroWave was closed and opened again on the graphics card after every attempt, and a discarded video's memory was freed all
   at once. Both kept the recorder busy when a run was restarted.
 
