@@ -61,7 +61,7 @@ Runtime::~Runtime() {}
 GameAudio::GameAudio() {}
 GameAudio::~GameAudio() {}
 std::vector<AudioChunk> GameAudio::Poll() { return {}; }
-Encoder::Encoder(const Options&, IStream*, int64_t, SvtAv1Mode, unsigned, bool) : impl_(new FakeEncoder) {}
+Encoder::Encoder(const Options&, IStream*, int64_t, SvtAv1Mode, unsigned, bool, std::shared_ptr<PyrowaveSession>*) : impl_(new FakeEncoder) {}
 WindowCapture::WindowCapture(const Options& settings) : options(settings) {
     arrived.Attach(new detail::FrameSignal);
     // The loop only asks whether there is a frame; any COM object stands in for the texture.

@@ -53,6 +53,45 @@ static void PickFrames() {
     std::puts("pyrowave_capability_test: frames picked from a recording: ok");
 }
 
+// Two recordings in a row with PyroWave kept open between them: the second starts at once and holds its own pictures.
+static void KeepOpen() {
+    using namespace recording;
+    std::shared_ptr<PyrowaveSession> kept, last;
+    for (const unsigned width : {640u, 640u, 320u}) {
+        Options options;
+        options.width = width;
+        options.height = 360;
+        options.fps = 100;
+        options.bitrate = 50000000;
+        options.mp4 = false;
+        options.pyrowave = true;
+        Microsoft::WRL::ComPtr<IStream> stream;
+        Check(CreateStreamOnHGlobal(nullptr, TRUE, &stream), "create a stream");
+        const auto began = std::chrono::steady_clock::now();
+        std::unique_ptr<Encoder> encoder;
+        try {
+            encoder = std::make_unique<Encoder>(options, stream.Get(), 0, SvtAv1Mode::Realtime, 44, false, &kept);
+        } catch (const Failure& failure) {
+            std::printf("pyrowave_capability_test: keeping PyroWave open skipped, no encoder here: %s\n", failure.message.c_str());
+            return;
+        }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+        const bool again = last && kept == last;
+        Require(kept != nullptr && again == (last != nullptr && width == 640), "PyroWave is kept open for the same size only");
+        last = kept;
+        const uint8_t luma = again ? 200 : 60;
+        Bytes pixels(static_cast<size_t>(width) * options.height * 3 / 2, 128);
+        std::fill_n(pixels.begin(), static_cast<size_t>(width) * options.height, luma);
+        for (int i = 0; i < 10; ++i) encoder->Frame(pixels, i * 100000, 100000);
+        encoder->Finish();
+        FrameReader reader(L"", stream.Get(), options);
+        VideoFrame frame;
+        Require(reader.At(0, frame) && std::abs(frame.nv12[static_cast<size_t>(width) * options.height / 2] - luma) <= 1,
+                "a recording made with PyroWave kept open has the wrong picture");
+        std::printf("pyrowave_capability_test: %ux%u started in %.1f ms%s\n", width, options.height, ms, again ? ", kept open" : "");
+    }
+}
+
 int main(int argc, char** argv) {
     const bool detailed = argc == 2 && std::string(argv[1]) == "--benchmark-detailed";
     if (detailed || (argc == 2 && std::string(argv[1]) == "--benchmark")) {
@@ -149,6 +188,7 @@ int main(int argc, char** argv) {
         try {
             const recording::Runtime runtime;
             PickFrames();
+            KeepOpen();
         } catch (const recording::Failure& failure) {
             std::fprintf(stderr, "Picking PyroWave frames failed: %s\n", failure.message.c_str());
             return 1;

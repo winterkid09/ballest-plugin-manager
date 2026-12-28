@@ -32,6 +32,8 @@ public:
     void Accelerate();
     HRESULT Finish();
     HRESULT Status();
+    // Throws the recording away. Its memory is given back a little at a time by a thread of its own, so this
+    // doesn't wait for it.
     HRESULT Discard();
     // Freezes an unspilled recording and opens a seekable, read-only view without copying its payload.
     HRESULT OpenMemory(IStream** stream);
@@ -64,6 +66,7 @@ private:
         size_t cursor = 0;
     };
     void Run();
+    void FreeInBackground();
     HRESULT SpillLocked(const std::wstring& path);
     HRESULT MakeRoom(std::unique_lock<std::mutex>& lock, uint64_t size);
     std::atomic<ULONG> references_{1};

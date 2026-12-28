@@ -1,4 +1,5 @@
 #include "buffered_stream.hpp"
+#include "native_capture.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -152,9 +153,31 @@ public:
 };
 }
 
+namespace {
+// Gives a recording's memory back in small steps. PyroWave holds gigabytes, in thousands of blocks, and while Windows takes
+// them out of the game's address space the game's own threads can wait for new memory.
+constexpr size_t kFreeStep = size_t{8} * 1048576;
+template <class Operations> void FreeSlowly(Operations& operations) {
+    size_t freed = 0;
+    while (!operations.empty()) {
+        freed += operations.front().data.capacity();
+        operations.pop_front();
+        if (freed < kFreeStep) continue;
+        freed = 0;
+        MEMORYSTATUSEX memory{};
+        memory.dwLength = sizeof memory;
+        // With the computer short of memory, having it back soon matters more.
+        if (!GlobalMemoryStatusEx(&memory) || !MemoryLow(memory.ullAvailPhys, memory.dwMemoryLoad)) Sleep(1);
+    }
+}
+}
+
 BufferedStream::BufferedStream(uint64_t bytesPerSecond, uint64_t maxQueuedBytes, uint64_t maxMemoryBytes, bool memoryOnly)
     : rate_(bytesPerSecond), maxQueuedBytes_(maxQueuedBytes), maxMemoryBytes_(maxMemoryBytes), memoryOnly_(memoryOnly) {}
-BufferedStream::~BufferedStream() { Discard(); }
+BufferedStream::~BufferedStream() {
+    Discard();
+    if (queuedBytes_ > kFreeStep) FreeInBackground();       // one that OpenMemory's readers had been reading
+}
 
 HRESULT BufferedStream::QueryInterface(REFIID iid, void** object) {
     if (!object) return E_POINTER;
@@ -443,7 +466,21 @@ HRESULT BufferedStream::Discard() {
     if (!path_.empty() && !DeleteFileW(path_.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND)
         result = HRESULT_FROM_WIN32(GetLastError());
     path_.clear();
+    // (OpenMemory's readers read these bytes until they are gone, and the stream with them)
+    if (queuedBytes_ > kFreeStep && !sealed_) FreeInBackground();
     return result;
+}
+void BufferedStream::FreeInBackground() {
+    queuedBytes_ = 0;
+    try {
+        auto operations = std::make_shared<std::deque<Operation>>(std::move(operations_));
+        std::thread([operations] {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            FreeSlowly(*operations);
+        }).detach();
+    } catch (const std::exception&) {
+        operations_.clear();        // no thread or no memory for one: freed here and now
+    }
 }
 
 }

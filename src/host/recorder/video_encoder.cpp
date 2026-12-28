@@ -790,29 +790,53 @@ public:
     }
 };
 
+}
+
+// PyroWave open on the graphics card for one picture size: the library, its Vulkan device and the encoder. Each frame is
+// coded by itself, with its own byte budget, so nothing of one recording is left for the next.
+class PyrowaveSession {
+public:
+    PyrowaveSession(unsigned width, unsigned height) : width_(width), height_(height) {
+        api_.Load();
+        PyrowaveApi::Check(api_.createDevice(&api_.device), "create a Vulkan device (check the GPU and Vulkan runtime)");
+        const PyrowaveEncoderCreateInfo create{api_.device, static_cast<int>(width), static_cast<int>(height), kPyrowave420};
+        PyrowaveApi::Check(api_.createEncoder(&create, &api_.encoder), "create the GPU encoder");
+    }
+    bool Fits(unsigned width, unsigned height) const { return width == width_ && height == height_; }
+    const PyrowaveApi& Api() const { return api_; }
+
+private:
+    PyrowaveApi api_;
+    unsigned width_, height_;
+};
+
+namespace {
+
 // PyroWave's current C API accepts CPU NV12 input and submits the actual encode to Vulkan. Its packets use a
 // private per-frame length table inside a Matroska V_PYROWAVE track; the game audio is an ordinary track.
 class PyrowaveEncoder final : public VideoEncoderBase {
 public:
     PyrowaveEncoder(const Options& options, IStream* stream, int64_t start) : VideoEncoderBase(options, stream, start) {}
 
-    void Open() {
+    // `kept`, if given: a session to use when it has this picture size, and where a new one is left for the next recording.
+    void Open(std::shared_ptr<PyrowaveSession>* kept = nullptr) {
         Require(!options_.mp4 && options_.pyrowave && !options_.rawOutput,
                 "PyroWave requires its capture-only Matroska output");
         budget_ = PyrowaveFrameBudget(options_.bitrate, options_.fps);
         Require(budget_ > 0, "PyroWave frame byte budget is zero");
-        api_ = std::make_unique<PyrowaveApi>();
-        api_->Load();
-        PyrowaveApi::Check(api_->createDevice(&api_->device), "create a Vulkan device (check the GPU and Vulkan runtime)");
-        const PyrowaveEncoderCreateInfo create{api_->device, static_cast<int>(options_.width),
-                                               static_cast<int>(options_.height), kPyrowave420};
-        PyrowaveApi::Check(api_->createEncoder(&create, &api_->encoder), "create the GPU encoder");
         tenBit_ = false;
         colour_ = Colour::Full;
-        // Upload images and Vulkan pipelines are allocated lazily on the first encode.
-        Bytes black(Nv12Bytes(), 128);
-        std::fill_n(black.begin(), Nv12Bytes() * 2 / 3, uint8_t{0});
-        Encode(black);
+        if (kept && *kept && (*kept)->Fits(options_.width, options_.height)) {
+            session_ = *kept;
+        } else {
+            if (kept) kept->reset();        // one at a time on the graphics card
+            session_ = std::make_shared<PyrowaveSession>(options_.width, options_.height);
+            // Upload images and Vulkan pipelines are allocated lazily on the first encode.
+            Bytes black(Nv12Bytes(), 128);
+            std::fill_n(black.begin(), Nv12Bytes() * 2 / 3, uint8_t{0});
+            Encode(black);
+            if (kept) *kept = session_;
+        }
         config_ = {'P', 'W', 'V', '1'};
         AppendLe32(config_, options_.width);
         AppendLe32(config_, options_.height);
@@ -834,7 +858,7 @@ public:
     void Finish() override {
         FlushAudio();
         Require(opened_ && mkv_.Close(), "finalize PyroWave Matroska recording");
-        api_.reset();
+        session_.reset();
     }
 
 private:
@@ -852,17 +876,18 @@ private:
         input.height = static_cast<int>(options_.height);
         input.format = kPyrowaveNv12;
         const PyrowaveRateControl rate{budget_};
-        PyrowaveApi::Check(api_->encodeCpu(api_->encoder, &input, &rate), "encode a frame");
+        const PyrowaveApi& api = session_->Api();
+        PyrowaveApi::Check(api.encodeCpu(api.encoder, &input, &rate), "encode a frame");
 
         size_t packetCount = 0;
-        PyrowaveApi::Check(api_->computePackets(api_->encoder, budget_, &packetCount), "size frame packets");
+        PyrowaveApi::Check(api.computePackets(api.encoder, budget_, &packetCount), "size frame packets");
         Require(packetCount > 0 && packetCount <= 4096, "PyroWave returned an invalid packet count");
         packets_.resize(packetCount);
         const size_t capacity = budget_ + packetCount * 64;
         encoded_.resize(capacity);
         size_t writtenPackets = packetCount;
-        PyrowaveApi::Check(api_->packetize(api_->encoder, packets_.data(), budget_, &writtenPackets, encoded_.data(),
-                                           encoded_.size()), "packetize a frame");
+        PyrowaveApi::Check(api.packetize(api.encoder, packets_.data(), budget_, &writtenPackets, encoded_.data(),
+                                         encoded_.size()), "packetize a frame");
         Require(writtenPackets > 0 && writtenPackets <= packetCount, "PyroWave returned an invalid packet count");
         frame_.clear();
         frame_.reserve(capacity + 4 + packetCount * 4);
@@ -879,7 +904,7 @@ private:
         return frame_;
     }
 
-    std::unique_ptr<PyrowaveApi> api_;
+    std::shared_ptr<PyrowaveSession> session_;
     size_t budget_ = 0;
     std::vector<PyrowavePacket> packets_;
     Bytes encoded_, frame_;
@@ -1479,9 +1504,10 @@ std::unique_ptr<IVideoEncoder> MakeRawNv12Encoder(const Options& options, IStrea
     return encoder;
 }
 
-std::unique_ptr<IVideoEncoder> MakePyrowaveEncoder(const Options& options, IStream* stream, int64_t start) {
+std::unique_ptr<IVideoEncoder> MakePyrowaveEncoder(const Options& options, IStream* stream, int64_t start,
+                                                   std::shared_ptr<PyrowaveSession>* kept) {
     auto encoder = std::make_unique<PyrowaveEncoder>(options, stream, start);
-    encoder->Open();
+    encoder->Open(kept);
     hostlog::Write("info", "recorder", "Encoding PyroWave on Vulkan (NV12 4:2:0, up to " +
                                              std::to_string(encoder->FrameBytes() / 1024) + " KB per frame)");
     return encoder;
@@ -1562,11 +1588,11 @@ std::unique_ptr<IVideoEncoder> MakeMfMp4Encoder(const Options& options, IStream*
 }
 
 Encoder::Encoder(const Options& options, IStream* stream, int64_t start, SvtAv1Mode svtMode, unsigned crf,
-                 bool offlineReencode) {
+                 bool offlineReencode, std::shared_ptr<PyrowaveSession>* kept) {
     Require(!offlineReencode || !options.pyrowave,
             "PyroWave cannot be used as a re-encode output codec");
     if (options.pyrowave) {
-        impl_ = MakePyrowaveEncoder(options, stream, start);
+        impl_ = MakePyrowaveEncoder(options, stream, start, kept);
         return;
     }
     if (options.rawOutput) {

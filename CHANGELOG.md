@@ -11,6 +11,8 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 - A recording at a frame rate the computer can't manage nearly stood still: every missed frame was encoded again as a copy of
   the one before, which put the recorder further behind. Missed frames are now left out.
 - A recorder that can't keep up goes straight down to a frame rate it managed, instead of one step a run.
+- The game stuttered when a recording was discarded: PyroWave was closed and opened again on the graphics card for every
+  attempt, and the video's memory was freed all at once.
 
 ## [1.0.0-beta.2] - 2026-12-24
 

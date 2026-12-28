@@ -43,7 +43,11 @@ struct IVideoEncoder {
 
 // Each factory opens the encoder and throws Failure when it cannot.
 std::unique_ptr<IVideoEncoder> MakeRawNv12Encoder(const Options& options, IStream* stream, int64_t start);
-std::unique_ptr<IVideoEncoder> MakePyrowaveEncoder(const Options& options, IStream* stream, int64_t start);
+// PyroWave open on the graphics card. Opening and closing it makes and destroys a Vulkan device inside the game's process,
+// which holds the game up, so a recorder that makes one recording after another keeps it between them.
+class PyrowaveSession;
+std::unique_ptr<IVideoEncoder> MakePyrowaveEncoder(const Options& options, IStream* stream, int64_t start,
+                                                   std::shared_ptr<PyrowaveSession>* kept = nullptr);
 class PyrowaveDecoder {
     struct Impl;
     std::unique_ptr<Impl> impl_;
@@ -111,8 +115,9 @@ struct Runtime {
 class Encoder {
     std::unique_ptr<IVideoEncoder> impl_;
 public:
+    // `kept`: where PyroWave stays open for the next recording (used again if the picture size is still the same).
     Encoder(const Options& options, IStream* stream, int64_t start, SvtAv1Mode svtMode = SvtAv1Mode::Realtime,
-            unsigned crf = 44, bool offlineReencode = false);
+            unsigned crf = 44, bool offlineReencode = false, std::shared_ptr<PyrowaveSession>* kept = nullptr);
     Encoder(const Encoder&) = delete;
     Encoder& operator=(const Encoder&) = delete;
     bool FullRange() const { return impl_->FullRange(); }

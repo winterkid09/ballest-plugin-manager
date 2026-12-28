@@ -70,7 +70,8 @@ void CaptureLoop::prepare() {
                                              : legacyRaw ? 0 : MemoryBufferLimit(state->options.bitrate, state->options.spillSeconds),
                                          memoryOnly));
         if (state->options.rawOutput) buffer->Accelerate();
-        encoder = std::make_unique<Encoder>(state->options, buffer.Get(), 0);
+        if (!state->options.pyrowave) pyrowave.reset();
+        encoder = std::make_unique<Encoder>(state->options, buffer.Get(), 0, SvtAv1Mode::Realtime, 44, false, &pyrowave);
     };
     create();
     if (!warmed) {
@@ -740,6 +741,7 @@ void CaptureLoop::Run() {
         state->error = "Recording ran out of memory";
     }
     encoder.reset();
+    pyrowave.reset();
     if (timer) CloseHandle(timer);
     // Cleanup is also run on plugin errors/unload, not just its OnDisabled callback.
     {

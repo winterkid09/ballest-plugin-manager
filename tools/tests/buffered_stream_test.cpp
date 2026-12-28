@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <vector>
 #include <wrl/client.h>
+#include <psapi.h>
 
 int main() {
     using namespace recording;
@@ -83,6 +84,24 @@ int main() {
     assert(stuck->Write(chunk.data(), 60, &written) == STG_E_MEDIUMFULL && stuck->MemoryLimitExceeded());
     assert(stuck->Write(chunk.data(), 1, &written) == STG_E_MEDIUMFULL);
     assert(SUCCEEDED(stuck->Discard()));
+
+    // A recording's memory goes back by itself after it is thrown away, without the caller waiting for it.
+    const auto committed = [] {
+        PROCESS_MEMORY_COUNTERS counters{};
+        assert(GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof counters));
+        return static_cast<uint64_t>(counters.PagefileUsage);
+    };
+    const uint64_t committedBefore = committed();
+    Microsoft::WRL::ComPtr<BufferedStream> large;
+    large.Attach(new BufferedStream(0));
+    const std::vector<uint8_t> picture(300000, 0x44);
+    for (int i = 0; i < 1000; ++i) assert(SUCCEEDED(large->Write(picture.data(), static_cast<ULONG>(picture.size()), &written)));
+    assert(committed() > committedBefore + 250000000 && large->MemoryBytes() == 300000000);
+    assert(SUCCEEDED(large->Discard()) && large->MemoryBytes() == 0);
+    large.Reset();
+    int waited = 0;
+    while (committed() > committedBefore + 30000000 && ++waited < 500) Sleep(10);
+    assert(waited < 500);
 
     Microsoft::WRL::ComPtr<BufferedStream> memory;
     memory.Attach(new BufferedStream(0, 0, 1024));

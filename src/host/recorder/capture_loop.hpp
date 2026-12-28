@@ -70,6 +70,7 @@ private:
     const std::shared_ptr<CaptureState>& state;
     Clip active;
     std::unique_ptr<Runtime> runtime;
+    std::shared_ptr<PyrowaveSession> pyrowave;      // open for as long as PyroWave is what records
     std::unique_ptr<Encoder> encoder;
     std::unique_ptr<WindowCapture> window;
     Microsoft::WRL::ComPtr<BufferedStream> buffer;
