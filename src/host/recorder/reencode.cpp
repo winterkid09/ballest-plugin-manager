@@ -225,7 +225,7 @@ uint64_t InputBytes(const std::wstring& path, IStream* memory) {
 
 void LogRange(int64_t start, int64_t end, int64_t duration) {
     if (!start && (!end || end >= duration)) return;        // the whole recording
-    hostlog::Write("info", "recorder", "Re-encoding " + LengthText(start) + " to " + LengthText(end ? end : duration) + " of the " +
+    hostlog::Write("info", "re-encoder", "Re-encoding " + LengthText(start) + " to " + LengthText(end ? end : duration) + " of the " +
                                            LengthText(duration) + " long recording");
 }
 
@@ -359,7 +359,7 @@ public:
             // The reader is new, so it still stands at the beginning: Next drops everything before `start`, slower but
             // the same frames.
             if (FAILED(result))
-                hostlog::Write("warn", "recorder", "Could not jump to " + LengthText(start) + " in the recording (" + Hex(result) +
+                hostlog::Write("warn", "re-encoder", "Could not jump to " + LengthText(start) + " in the recording (" + Hex(result) +
                                                        "); reading from the beginning instead, which takes longer");
         }
     }
@@ -636,7 +636,7 @@ struct ReencodeSearch {
                 const std::wstring work = stem + L".fit" + std::to_wstring(attempt + 1) + L".mp4";
                 tries.push_back(work);
                 const auto log = [&](const char* level, const std::string& result) {
-                    hostlog::Write(level, "recorder", "Re-encode try " + std::to_string(attempt + 1) + ": " + describe() + result);
+                    hostlog::Write(level, "re-encoder", "Re-encode try " + std::to_string(attempt + 1) + ": " + describe() + result);
                 };
                 const auto failed = [&](const std::string& why) { log("warn", "failed: " + why); };
                 uint64_t size = 0;
@@ -695,17 +695,17 @@ HRESULT WaitForMemory(uint64_t needed, uint64_t held = 0) {
         memory.dwLength = sizeof memory;
         if (!GlobalMemoryStatusEx(&memory)) {
             const DWORD error = GetLastError();
-            hostlog::Write("warn", "recorder", "The re-encode could not read how much memory is free");
+            hostlog::Write("warn", "re-encoder", "The re-encode could not read how much memory is free");
             return error ? HRESULT_FROM_WIN32(error) : E_FAIL;
         }
         const MemoryFit fit = ReencodeMemoryFit(memory.ullTotalPhys, memory.ullAvailPhys, needed, held);
         if (fit == MemoryFit::Impossible) return E_OUTOFMEMORY;
         if (fit == MemoryFit::Ready) {
-            if (waiting) hostlog::Write("info", "recorder", "Enough memory is free again: the re-encode goes on");
+            if (waiting) hostlog::Write("info", "re-encoder", "Enough memory is free again: the re-encode goes on");
             return S_OK;
         }
         if (!waiting) {
-            hostlog::Write("warn", "recorder", "The re-encode is waiting for free memory (it needs " + SizeText(needed) + ")");
+            hostlog::Write("warn", "re-encoder", "The re-encode is waiting for free memory (it needs " + SizeText(needed) + ")");
             waiting = true;
         }
         Sleep(500);
@@ -729,11 +729,11 @@ void WaitForQuietRun() {
     while (history::Current().policy == RunPolicy::Pause && history::MakeWay()) {
         ThrowIfStopped();
         history::Current().paused = true;
-        if (!said) hostlog::Write("info", "recorder", "Re-encode paused until the run ends");
+        if (!said) hostlog::Write("info", "re-encoder", "Re-encode paused until the run ends");
         said = true;
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
     }
-    if (said) hostlog::Write("info", "recorder", "Re-encode resumed");
+    if (said) hostlog::Write("info", "re-encoder", "Re-encode resumed");
     history::Current().paused = false;
     tLastFrame = {};
 }
@@ -1025,7 +1025,7 @@ public:
         earlier_ = tries_.size();
         if (tries_.size() != saved.tries.size()) history::JobTries(job_, tries_);
         if (earlier_)
-            hostlog::Write("info", "recorder", "Going on after " + std::to_string(earlier_) + " finished tries of this re-encode");
+            hostlog::Write("info", "re-encoder", "Going on after " + std::to_string(earlier_) + " finished tries of this re-encode");
     }
     // Of a source in memory, a try only has a file if the game was about to close (see history::SaveHeldTries).
     ~TryLog() {
@@ -1233,7 +1233,7 @@ bool ReencodeToMp4RangeOnce(const std::wstring& path, const Options& settings, i
     FixMp4Headers(made, options, bestFullRange);
     const uint64_t finalBytes = FileBytes(made);
     if (!UnderCap(finalBytes, options.maxBytes)) {
-        hostlog::Write("warn", "recorder", "The re-encode is over the maximum file size once finished (" +
+        hostlog::Write("warn", "re-encoder", "The re-encode is over the maximum file size once finished (" +
                                                SizeText(finalBytes) + ")");
         if (!DeleteFileW(made.c_str()))
             throw Failure{"could not remove oversized re-encode at " + Utf8(made)};
@@ -1255,7 +1255,7 @@ bool ReencodeToMp4Range(const std::wstring& path, const Options& settings, int64
             return ReencodeToMp4RangeOnce(path, settings, start, end, made, encoder, memory, excluded);
         } catch (const ReencoderNotStarted& failure) {
             ThrowIfStopped();
-            hostlog::Write("warn", "recorder",
+            hostlog::Write("warn", "re-encoder",
                            "The encoder stopped working after it started (" + failure.message + "); trying another");
             excluded.push_back({failure.codec, failure.hardware});
         }
@@ -1300,7 +1300,7 @@ bool ReencodeSegments(const std::wstring& path, int64_t duration, uint64_t count
         if (start < 0 || start >= duration || (!last && end <= start)) continue;
         const size_t number = temps.size() + 1;
         if (log && number <= log->done.size() && FileExists(log->done[number - 1])) {
-            hostlog::Write("info", "recorder", "Re-encode part " + std::to_string(number) + " was already made");
+            hostlog::Write("info", "re-encoder", "Re-encode part " + std::to_string(number) + " was already made");
             temps.push_back(log->done[number - 1]);
             continue;
         }
@@ -1314,9 +1314,9 @@ bool ReencodeSegments(const std::wstring& path, int64_t duration, uint64_t count
             fits = encode(start, end, made, encoder);
         } catch (const Failure& failure) {
             ThrowIfStopped();
-            hostlog::Write("warn", "recorder", "Re-encode part " + std::to_string(number) + " failed: " + failure.message);
+            hostlog::Write("warn", "re-encoder", "Re-encode part " + std::to_string(number) + " failed: " + failure.message);
         } catch (const std::bad_alloc&) {
-            hostlog::Write("warn", "recorder", "Re-encode part " + std::to_string(number) + " ran out of memory");
+            hostlog::Write("warn", "re-encoder", "Re-encode part " + std::to_string(number) + " ran out of memory");
         }
         const std::wstring temp = PartFile(stem + (log ? log->tag : std::wstring()), number, encoder);
         if (!fits || !MoveFileExW(made.c_str(), temp.c_str(), MOVEFILE_REPLACE_EXISTING)) {
@@ -1374,7 +1374,7 @@ bool ReencodeToMp4Segmented(const std::wstring& path, const Options& asked, std:
         settings.reencodeFps = fit.fps;
         if (log && log->fitted) log->fitted(fit.size.width, fit.size.height, fit.fps);
         if (NeedsScale(wanted.size.width, wanted.size.height, fit.size) || fit.fps != wanted.fps) {
-            hostlog::Write("info", "recorder", "Re-encode lowered from " + std::to_string(wanted.size.height) + "p" +
+            hostlog::Write("info", "re-encoder", "Re-encode lowered from " + std::to_string(wanted.size.height) + "p" +
                                                    std::to_string(wanted.fps) + " to " + std::to_string(fit.size.height) + "p" +
                                                    std::to_string(fit.fps) + " to fit " + std::to_string(static_cast<unsigned>(seconds)) +
                                                    " s in the maximum file size");
@@ -1387,11 +1387,11 @@ bool ReencodeToMp4Segmented(const std::wstring& path, const Options& asked, std:
                                 settings.maxBytes, settings.minVmaf, ceiling);
     // One taken up again keeps the cut it had, or its finished parts would not match the rest.
     const uint64_t count = log && log->count ? log->count : chosen.files;
-    hostlog::Write("info", "recorder", "Re-encode plan: " + std::to_string(count) + " file(s), VMAF " +
+    hostlog::Write("info", "re-encoder", "Re-encode plan: " + std::to_string(count) + " file(s), VMAF " +
                                            std::to_string(chosen.vmaf) + " predicted, about " +
                                            SizeText(chosen.bytesPerFile) + " each" +
                                            (chosen.feasible ? "" : " (the maximum file size is too small for the lowest quality allowed)"));
-    hostlog::Write("info", "recorder", "Re-encode bit rates: " + DescribeBreakdown(chosen.rates));
+    hostlog::Write("info", "re-encoder", "Re-encode bit rates: " + DescribeBreakdown(chosen.rates));
     if (count <= 1) {
         std::wstring made, encoder;
         const bool fits = ReencodeToMp4Range(path, settings, 0, 0, made, encoder, memory);
@@ -1404,7 +1404,7 @@ bool ReencodeToMp4Segmented(const std::wstring& path, const Options& asked, std:
     if (segmented) *segmented = true;
     if (log && log->planned) log->planned(count);
     if (tRunGate) history::Current().parts = static_cast<unsigned>(count);
-    hostlog::Write("info", "recorder", "Re-encode in " + std::to_string(count) + " parts: the maximum file size cannot hold " +
+    hostlog::Write("info", "re-encoder", "Re-encode in " + std::to_string(count) + " parts: the maximum file size cannot hold " +
                                            std::to_string(static_cast<unsigned>(seconds)) + " s at VMAF " +
                                            std::to_string(settings.minVmaf) + " or better in fewer");
     return ReencodeSegments(path, duration, count,
@@ -1426,7 +1426,7 @@ struct JobResult {
 bool AllOnDisk(const std::vector<std::wstring>& files) {
     for (const std::wstring& path : files) {
         if (OnDisk(path)) continue;
-        hostlog::Write("warn", "recorder", "The source recording is kept: could not make sure that its re-encode is on disk (" + Utf8(path) + ")");
+        hostlog::Write("warn", "re-encoder", "The source recording is kept: could not make sure that its re-encode is on disk (" + Utf8(path) + ")");
         return false;
     }
     return !files.empty();
@@ -1439,7 +1439,7 @@ void EncodeJob(const history::Job& job, const history::Source& source, IStream* 
         options.introCountdown = source.countdown;
         auto card = std::make_shared<intro::Image>();
         if (intro::Load(history::IntroFile(source.id), *card)) options.introCard = std::move(card);
-        else hostlog::Write("info", "recorder", "Re-encoding without an intro: none was made for this recording");
+        else hostlog::Write("info", "re-encoder", "Re-encoding without an intro: none was made for this recording");
     }
     const std::wstring stem = source.path.substr(0, source.path.find_last_of(L'.'));
     history::MakeFolderOf(source.path);         // (nothing may be in it yet, or the player removed it)
@@ -1493,6 +1493,7 @@ std::string KeepSource(uint64_t id, bool& saved) {
 // Runs a job of the history on this thread, `background` when its turn comes, and says in the history how it ended. One that
 // has to give way to another waits for its next turn here, and goes on then. One that is cancelled ends with no result.
 JobResult RunJobHere(uint64_t id, bool background) {
+    const ReencoderLogScope scope;
     JobResult result;
     history::Job job;
     if (!history::FindJob(id, job)) {
@@ -1503,12 +1504,15 @@ JobResult RunJobHere(uint64_t id, bool background) {
     bool saved = false;
     const uint64_t sourceId = job.source;
     const auto cancelled = [&] {
-        hostlog::Write("info", "recorder", "Re-encode cancelled");
+        hostlog::Write("info", "re-encoder", "Re-encode cancelled");
         if (!history::Needed(sourceId)) result.error = KeepSource(sourceId, saved);
         return result;
     };
     const RunGate gate{id};
     history::Source source;
+    const std::string of = history::Find(sourceId, source) ? " of " + Utf8(source.path) : std::string();
+    hostlog::Write("info", "re-encoder", "Re-encode queued" + of + ": " + DescribeReencode(job.options));
+    ULONGLONG began = 0;
     for (;;) {
         std::optional<history::Turn> turn;
         std::optional<RunGateScope> gated;
@@ -1525,6 +1529,8 @@ JobResult RunJobHere(uint64_t id, bool background) {
             WaitForQuietRun();
             // Again, now that it is its turn: the source may have been saved to disk, or its deletion passed on to this one.
             if (!history::JobStarted(id) || !history::FindJob(id, job)) return cancelled();
+            began = GetTickCount64();
+            hostlog::Write("info", "re-encoder", "Re-encode started" + of);
             // The memory first: if it is let go of between the two, the source's file is there by then.
             memory = history::Held(job.source);
             history::Find(job.source, source);
@@ -1562,7 +1568,7 @@ JobResult RunJobHere(uint64_t id, bool background) {
         if (stopped) {
             result = {};
             if (history::Cancelled(id)) return cancelled();
-            hostlog::Write("info", "recorder", "Re-encode put back in the queue: another was switched to");
+            hostlog::Write("info", "re-encoder", "Re-encode put back in the queue: another was switched to");
             history::JobStopped(id);
             turn->StayQueued();
             continue;
@@ -1571,6 +1577,10 @@ JobResult RunJobHere(uint64_t id, bool background) {
         if (saved && !result.error.empty()) result.error += "; the source recording was saved to disk";
         if (!problem.empty()) result.error += (result.error.empty() ? "" : "; ") + problem;
         history::JobEnded(id, result.error.empty(), result.outputs, result.error);
+        for (const std::wstring& file : result.outputs)
+            if (result.error.empty())
+                hostlog::Write("info", "re-encoder", "Re-encode finished in " + LengthText(static_cast<int64_t>(GetTickCount64() - began) * 10000) +
+                                                         ": " + Utf8(file) + " (" + SizeText(FileBytes(file)) + ")");
         if (!history::Needed(job.source)) KeepSource(job.source, saved);     // (the last one waiting was cancelled meanwhile)
         return result;
     }
@@ -1585,15 +1595,16 @@ bool MakeIntro(const intro::Parts& parts, const Options& options, const std::wst
         made = intro::Save(intro::Compose(parts, options.width, options.height), path);
     } catch (const std::bad_alloc&) {
     }
-    if (!made) hostlog::Write("warn", "recorder", "The re-encode's intro could not be made");
+    if (!made) hostlog::Write("warn", "re-encoder", "The re-encode's intro could not be made");
     return made;
 }
 }
 
 void RunJob(uint64_t job) {
+    const ReencoderLogScope scope;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     const JobResult result = RunJobHere(job, true);
-    if (!result.error.empty()) hostlog::Write("warn", "recorder", "Re-encode failed: " + result.error);
+    if (!result.error.empty()) hostlog::Write("error", "re-encoder", "Re-encode failed: " + result.error);
 }
 
 void SavePb(const std::shared_ptr<CaptureState>& state, ComPtr<BufferedStream> buffer, Clip clip, Options options,
@@ -1618,6 +1629,7 @@ void SavePb(const std::shared_ptr<CaptureState>& state, ComPtr<BufferedStream> b
             buffer.Reset();
             Require(!clip.target.empty(), "could not name the re-encoded recording");
             history::Hold(clip.source, memory.Get());
+            hostlog::Write("info", "recorder", "Recording finished; it stays in memory for its re-encode");
             memory.Reset();                     // the history holds it now, so it can be let go of early
             preview.Make();
             // One to be deleted stays in memory only, to spare the disk: a PyroWave source is gigabytes. It is written if its
@@ -1643,11 +1655,15 @@ void SavePb(const std::shared_ptr<CaptureState>& state, ComPtr<BufferedStream> b
                 showSaved(Utf8(original));
                 if (options.mp4) FixMp4Headers(original, options, false);
                 history::SourceOnDisk(clip.source, original, FileBytes(original));
+                hostlog::Write("info", "recorder", "Recording saved: " + Utf8(original) + " (" + SizeText(FileBytes(original)) + ")");
                 preview.Make();
                 // A recording already an MP4 that is within the cap needs no second file.
                 options.deleteOriginal = options.deleteOriginal && history::MayDelete(clip.source);
                 if (options.reencode && (!options.mp4 || !FitsAsIs(FileBytes(original), options.maxBytes)))
                     job = history::AddJob(clip.source, options);
+                else
+                    hostlog::Write("info", "re-encoder", options.reencode ? "No re-encode: the recording is already an MP4 within the maximum file size"
+                                                                          : "No re-encode: re-encoding after a run is off");
             }
         }
     } catch (const Failure& failure) {
@@ -1658,8 +1674,10 @@ void SavePb(const std::shared_ptr<CaptureState>& state, ComPtr<BufferedStream> b
     history::Source source;
     if (!job && history::Find(clip.source, source) && source.state == history::SourceState::Saving)
         history::SourceLost(clip.source, error.empty() ? "The recording was not saved" : error);
+    if (!error.empty()) hostlog::Write("error", "recorder", error);
     if (job) {
         const JobResult result = RunJobHere(job, background);
+        if (!result.error.empty()) hostlog::Write("error", "re-encoder", "Re-encode failed: " + result.error);
         if (!result.error.empty()) error += (error.empty() ? "PB re-encode: " : "; PB re-encode: ") + result.error;
         history::Job ended;                     // (its files may have been moved since: history::MoveFiles)
         const std::string reencoded = history::FindJob(job, ended) && !ended.outputs.empty() ? Utf8(ended.outputs.front()) : std::string();
@@ -1675,9 +1693,8 @@ void SavePb(const std::shared_ptr<CaptureState>& state, ComPtr<BufferedStream> b
         }
     }
     if (!error.empty()) {
-        hostlog::Write("warn", "recorder", error);
         std::lock_guard lock(state->mutex);
-        state->error = error;
+        state->error = state->loggedError = error;
     }
     --state->saves;
 }

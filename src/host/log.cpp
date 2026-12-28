@@ -12,7 +12,7 @@ namespace hostlog {
 namespace {
 std::mutex gLock;
 HANDLE gFile = INVALID_HANDLE_VALUE;
-constexpr size_t kLinesKept = 1000;
+constexpr size_t kLinesKept = 5000;
 std::deque<std::string> gRecent;
 size_t gDropped = 0;             // lines no longer in gRecent
 }

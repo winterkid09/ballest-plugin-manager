@@ -1718,9 +1718,12 @@ void RegisterUi()
         clearWin.visible = false;
         return Is(!cleared, "TextInput.Cleared true without a click");
     }, 5);
-    Add("ui", "UI text area and image", "TextArea.text,TextArea.visible,Image.path,Image.visible,Image.SetTooltip,Image.SetHeightOf", function() {
+    Add("ui", "UI text area and image", "TextArea.text,TextArea.SetLineColor,TextArea.ScrollToLine,TextArea.visible,Image.path,Image.visible,Image.SetTooltip,Image.SetHeightOf", function() {
         if (win is null)
             return "no window";
+        uArea.text = "api area one\napi area two";
+        uArea.SetLineColor(1, 1, 0.8, 0.1);
+        uArea.ScrollToLine(1);
         uArea.text = "api area two";
         uImage.path = Plugins::Folder() + "test.png";
         uImage.SetTooltip("api tooltip");

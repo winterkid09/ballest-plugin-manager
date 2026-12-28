@@ -12,6 +12,10 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
   cursor.
 - `Recording::FrozenEncoder`: tells a plugin that a video encoder hung again, so that it can choose another.
 - The log says after every recording how long the game's longest frame was.
+- `TextArea.SetLineColor` and `TextArea.ScrollToLine`: a scrolling text box can show lines in other colours and go to one.
+- The re-encoder's log lines have a source of their own, `re-encoder`, and what costs a run or a re-encode is an `error`, no
+  longer a `warn`. The log also has each attempt's settings and stop rules, how each recording and re-encode ended, and why a
+  finished run was not recorded. The last 5000 lines are kept for the game, up from 1000.
 
 ### Fixed
 

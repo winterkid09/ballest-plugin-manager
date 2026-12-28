@@ -493,6 +493,21 @@ ui::Widget* WinTextArea(ui::Window* w, float width, float height, float size) {
     area->size = size;
     return area;
 }
+void AreaSetText(ui::Widget* w, const std::string& text) {
+    w->text = text;
+    w->scrollLine = -1;
+    if (w->lineColors.empty()) return;
+    w->lineColors.clear();
+    w->linesDirty = true;
+}
+void AreaLineColor(ui::Widget* w, unsigned line, float r, float g, float b, float a) {
+    w->lineColors[static_cast<int>(line)] = {r, g, b, a};
+    w->linesDirty = true;
+}
+void AreaScrollToLine(ui::Widget* w, unsigned line) {
+    w->scrollLine = static_cast<int>(line);
+    ++w->scrollAsked;
+}
 int WinStartView(ui::Window* w) { return ui::StartView(w); }
 void WinSetZOrder(ui::Window* w, int z) {
     if (w->zOrder == z) return;
@@ -1170,7 +1185,9 @@ void RegisterUi() {
     Method("Image", "string get_path() property", asFUNCTION(GetWidgetText));
     Method("Image", "void SetTooltip(const string &in)", asFUNCTION(WidgetTooltip));
     Method("Image", "void SetHeightOf(Dropdown@ dropdown)", asFUNCTION(ImageHeightOf));
-    Method("TextArea", "void set_text(const string &in) property", asFUNCTION(SetWidgetText));
+    Method("TextArea", "void set_text(const string &in) property", asFUNCTION(AreaSetText));
+    Method("TextArea", "void SetLineColor(uint line, float r, float g, float b, float a = 1)", asFUNCTION(AreaLineColor));
+    Method("TextArea", "void ScrollToLine(uint line)", asFUNCTION(AreaScrollToLine));
     Method("TextArea", "string get_text() property", asFUNCTION(GetWidgetText));
     Method("TextInput", "bool Submitted()", asFUNCTION(InputSubmitted));
     Method("TextInput", "string get_text() property", asFUNCTION(InputText));
@@ -1406,7 +1423,7 @@ bool OwnSource(unsigned id, history::Source& source) {
     return history::Find(id, source) && source.plugin == plugins::CurrentId();
 }
 void LogRefusal(const std::string& error) {
-    if (!error.empty()) hostlog::Write("warn", plugins::CurrentId(), "re-encode: " + error);
+    if (!error.empty()) hostlog::Write("warn", "re-encoder", error);
 }
 double Megabytes(uint64_t bytes) { return static_cast<double>(bytes) / 1048576.0; }
 unsigned RecordingHistoryVersion() { return history::Version(); }

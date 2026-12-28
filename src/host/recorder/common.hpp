@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 namespace recording {
 
@@ -23,8 +24,6 @@ inline bool ParseCodec(const std::string& key, Codec& codec) {
     return false;
 }
 
-inline bool FileExists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
-
 // "850 MB", "12.3 MB" or "1.4 GB".
 inline std::string SizeText(double bytes) {
     char text[32];
@@ -34,6 +33,36 @@ inline std::string SizeText(double bytes) {
     return text;
 }
 inline std::string SizeText(uint64_t bytes) { return SizeText(static_cast<double>(bytes)); }
+
+// Whose line it is in the log: the recorder's, or the re-encoder's on a thread that re-encodes (they share the encoders).
+// PB Recorder's Debug tab tells the two apart by it.
+inline thread_local const char* tLogSource = "recorder";
+inline const char* LogSource() { return tLogSource; }
+struct ReencoderLogScope {
+    const char* const before = std::exchange(tLogSource, "re-encoder");
+    ~ReencoderLogScope() { tLogSource = before; }
+};
+
+// "PyroWave", "H.264", "H.265" or "AV1", as the player reads them.
+inline const char* CodecTitle(Codec codec) { return codec == Codec::H265 ? "H.265" : codec == Codec::AV1 ? "AV1" : "H.264"; }
+// A recording's settings: "1920x1080 at 120 fps, PyroWave at up to 400 Mbps, sound at 192 kb/s".
+inline std::string DescribeRecording(const Options& o) {
+    const std::string mbps = std::to_string((o.bitrate + 500000) / 1000000) + " Mbps";
+    return std::to_string(o.width) + "x" + std::to_string(o.height) + " at " + std::to_string(o.fps) + " fps, " +
+           (o.rawOutput ? std::string("uncompressed") : o.pyrowave ? "PyroWave at up to " + mbps : std::string(CodecTitle(o.codec)) + " at " + mbps) +
+           ", sound at " + std::to_string(o.audioBitrate / 1000) + " kb/s";
+}
+// A re-encode's: "1920x1080 at 60 fps, (CPU) AV1, sound at 128 kb/s, VMAF 90 or better, at most 10.0 MB a file".
+inline std::string DescribeReencode(const Options& o) {
+    const unsigned width = o.reencodeWidth ? o.reencodeWidth : o.width, height = o.reencodeHeight ? o.reencodeHeight : o.height;
+    return std::to_string(width) + "x" + std::to_string(height) + " at " + std::to_string(o.reencodeFps ? o.reencodeFps : o.fps) + " fps, " +
+           (o.reencodeHardware ? "(GPU) " : "(CPU) ") + CodecTitle(o.reencodeCodec) + ", sound at " +
+           std::to_string((o.reencodeAudioBitrate ? o.reencodeAudioBitrate : o.audioBitrate) / 1000) + " kb/s, VMAF " +
+           std::to_string(o.minVmaf) + " or better, " +
+           (o.maxBytes ? "at most " + SizeText(o.maxBytes) + " a file" : std::string("any file size"));
+}
+
+inline bool FileExists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
 // A length in 100 ns units as "0:57.7" or "1:02:03.4".
 inline std::string LengthText(int64_t length) {

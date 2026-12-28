@@ -218,6 +218,7 @@ std::string ScreenJson() {
             if (it.circle) j += ",\"circle\":true";
             if (it.heightOf) j += ",\"heightOf\":\"" + Id(it.heightOf) + "\"";
             if (it.strike) j += ",\"strike\":true";
+            if (it.wrap) j += ",\"wrap\":true";
             if (it.iconW > 0) j += ",\"icon\":[" + Num(it.iconW) + "," + Num(it.iconH) + "]";
             if (it.iconFill) j += ",\"iconFill\":true";
             if (it.placed) j += ",\"placed\":[" + Num(it.px) + "," + Num(it.py) + "," + Num(it.pw) + "," + Num(it.ph) + "]";
@@ -235,6 +236,16 @@ std::string ScreenJson() {
                          ",\"clear\":" + (it.clearButton ? "true" : "false") + ",\"readOnly\":" + (it.readOnly ? "true" : "false") +
                          ",\"focus\":" + (it.focusRequested ? "true" : "false");
                     break;
+                case ui::Kind::TextArea: {
+                    j += ",\"scrollLine\":" + std::to_string(it.scrollLine) + ",\"scrollAsked\":" + std::to_string(it.scrollAsked) + ",\"lineColors\":{";
+                    bool firstLine = true;
+                    for (const auto& [line, color] : it.lineColors) {
+                        j += std::string(firstLine ? "" : ",") + "\"" + std::to_string(line) + "\":" + Color(color);
+                        firstLine = false;
+                    }
+                    j += "}";
+                    break;
+                }
                 default: break;
             }
             j += "}";
@@ -620,7 +631,8 @@ int KeyCode(const std::string& name) {
 }
 
 // Steps, one a line (# comments): wait <seconds> | click <label> | type [@hint|]<text> | submit [@hint|]<text> |
-// select <first option> <index> | slider <0..1> | press <key> | setting <plugin> <variable> <value> | dump
+// select <first option> <index> | slider <0..1> | press <key> | setting <plugin> <variable> <value> |
+// log <level> <source> <message> | dump
 // Each step is followed by a few frames, so what it changed has been drawn before the next one.
 void RunSteps(const fs::path& file) {
     std::ifstream f(file);
@@ -642,7 +654,13 @@ void RunSteps(const fs::path& file) {
         else if (verb == "type") ok = ui::SimulateType(arg);
         else if (verb == "submit") ok = ui::SimulateSubmit(arg);
         else if (verb == "slider") ui::SimulateSlider(static_cast<float>(std::atof(arg.c_str())));
-        else if (verb == "press") input::Simulate(KeyCode(arg));
+        else if (verb == "log") {
+            std::istringstream in(arg);
+            std::string level, source, message;
+            in >> level >> source;
+            std::getline(in >> std::ws, message);
+            hostlog::Write(level.c_str(), source, message);
+        } else if (verb == "press") input::Simulate(KeyCode(arg));
         else if (verb == "select") {
             const size_t cut = arg.rfind(' ');
             ok = cut != std::string::npos && ui::SimulateSelect(arg.substr(0, cut), std::atoi(arg.c_str() + cut + 1));

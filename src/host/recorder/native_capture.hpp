@@ -162,6 +162,7 @@ struct CaptureState {
     // The attempt under way kept falling behind: once it has ended, the loop lowers the rate or resolution before the next.
     bool lowerNext = false;
     std::string error;
+    std::string loggedError;    // an `error` the thread that set it has already written to the log, with more to it
     std::shared_ptr<SavedPaths> paths = std::make_shared<SavedPaths>();
     std::deque<Command> commands;
     unsigned finishing = 0;     // Finish commands of kept runs not carried out yet

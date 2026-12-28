@@ -384,7 +384,7 @@ ComPtr<IMFActivate> FindEncoder(const GUID& subtype, bool hardware, std::string&
         CoTaskMemFree(found);
         if (!chosen) continue;
         if (flags != first && !quiet)
-            hostlog::Write("warn", "recorder", hardware ? "No graphics card encoder for this codec; using a software one"
+            hostlog::Write("warn", LogSource(), hardware ? "No graphics card encoder for this codec; using a software one"
                                                           : "No software encoder for this codec; using the graphics card's");
         wchar_t friendly[128]{};
         if (SUCCEEDED(chosen->GetString(MFT_FRIENDLY_NAME_Attribute, friendly, 128, nullptr))) {
@@ -490,13 +490,13 @@ protected:
         const unsigned asked = options_.bitrate;
         options_ = ForFormat(options_, format);
         if (options_.codec == Codec::H264) return;
-        if (!format.tenBit) hostlog::Write("warn", "recorder", std::string("The ") + CodecName(options_.codec) +
+        if (!format.tenBit) hostlog::Write("warn", LogSource(), std::string("The ") + CodecName(options_.codec) +
                                                                   " encoder refused 10-bit video; recording 8-bit");
         if (options_.bitrate != asked)
-            hostlog::Write("info", "recorder", "Auto video bitrate for 8-bit: " + std::to_string(options_.bitrate / 1000000) +
+            hostlog::Write("info", LogSource(), "Auto video bitrate for 8-bit: " + std::to_string(options_.bitrate / 1000000) +
                                                    " Mbps (" + std::to_string(asked / 1000000) + " for 10-bit)");
         if (format.colour != Colour::Full)
-            hostlog::Write("warn", "recorder", std::string("The ") + CodecName(options_.codec) +
+            hostlog::Write("warn", LogSource(), std::string("The ") + CodecName(options_.codec) +
                                                    " encoder refused full range; recording limited range");
     }
 
@@ -538,7 +538,7 @@ protected:
             char sizes[120];
             std::snprintf(sizes, sizeof sizes, "Encoder output %ux%u (recording %ux%u)", codedWidth, codedHeight,
                           options_.width, options_.height);
-            hostlog::Write(codedWidth == options_.width && codedHeight == options_.height ? "info" : "warn", "recorder", sizes);
+            hostlog::Write(codedWidth == options_.width && codedHeight == options_.height ? "info" : "warn", LogSource(), sizes);
         }
         OpenMkv(id, colour, "create buffered MKV");
     }
@@ -606,7 +606,7 @@ protected:
             char message[120];
             std::snprintf(message, sizeof message, "Windows does not write %s into MP4 (0x%08lx); using AAC",
                           AudioCodecName(AudioKind()), static_cast<unsigned long>(added));
-            hostlog::Write("warn", "recorder", message);
+            hostlog::Write("warn", LogSource(), message);
             audioEncoder_.reset();
             options_.audioCodec = AudioCodec::Aac;
         }
@@ -669,7 +669,7 @@ private:
     void StartAudioEncoder() {
         audioEncoder_ = MakeAudioEncoder(AudioKind(), options_.audioBitrate);
         Require(audioEncoder_ != nullptr, "start the audio encoder");
-        hostlog::Write("info", "recorder", std::string("Audio: ") + AudioCodecName(AudioKind()) + ", " +
+        hostlog::Write("info", LogSource(), std::string("Audio: ") + AudioCodecName(AudioKind()) + ", " +
                                                std::to_string(options_.audioBitrate / 1000) + " kb/s");
     }
     void FinishAudioEncoder() {
@@ -777,7 +777,7 @@ public:
         colour_ = Colour::Limited;
         OpenMkv("V_UNCOMPRESSED", VideoColour{8u, false}, "create raw NV12 MKV", "NV12");
         StartAudio();
-        hostlog::Write("info", "recorder", "Recording uncompressed NV12 video in MKV");
+        hostlog::Write("info", LogSource(), "Recording uncompressed NV12 video in MKV");
     }
     void Frame(const Bytes& given, int64_t time, int64_t) override {
         Require(given.size() == Nv12Bytes(), "raw video frame is not NV12");
@@ -947,7 +947,7 @@ public:
             StartAudio();
         }
         svt_ = std::move(svt);
-        hostlog::Write("info", "recorder", "Encoding AV1 with SVT-AV1 (preset " + std::to_string(svt_->Preset()) + ", " +
+        hostlog::Write("info", LogSource(), "Encoding AV1 with SVT-AV1 (preset " + std::to_string(svt_->Preset()) + ", " +
                                                std::to_string(options_.width) + "x" + std::to_string(options_.height) +
                                                " 10-bit full range)");
         return true;
@@ -1077,10 +1077,10 @@ public:
         std::snprintf(sizes, sizeof sizes, "Encoder input %ux%u %s %s range", options.width, options.height,
                       tenBit_ ? "P010 (10-bit)" : "NV12 (8-bit)",
                       colour_ == Colour::Full ? "full" : colour_ == Colour::Limited ? "limited" : "default");
-        hostlog::Write("info", "recorder", sizes);
+        hostlog::Write("info", LogSource(), sizes);
         Check(transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0), "initialize video encoding");
         Check(transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0), "start video encoding");
-        hostlog::Write("info", "recorder", std::string("Encoding ") + CodecName(options.codec) + " with " + name);
+        hostlog::Write("info", LogSource(), std::string("Encoding ") + CodecName(options.codec) + " with " + name);
         StartAudio();
     }
     void Frame(const Bytes& given, int64_t time, int64_t duration) override {
@@ -1256,7 +1256,7 @@ public:
         if (FAILED(video) && options.codec == Codec::H264 && !offlineReencode_) {
             video = configureAny(!hardware);
             if (SUCCEEDED(video))
-                hostlog::Write("warn", "recorder", hardware ? "The graphics card could not encode this; using software"
+                hostlog::Write("warn", LogSource(), hardware ? "The graphics card could not encode this; using software"
                                                               : "Software could not encode this; using the graphics card");
         }
         char message[160];
@@ -1390,7 +1390,7 @@ static bool HardwareEncoderStarts(Options options) {
     }
     const std::string name = options.pyrowave ? "PyroWave (Vulkan)"
                                               : std::string("The graphics card's ") + CodecName(options.codec) + " encoder";
-    hostlog::Write("info", "recorder", name + " " + (starts ? "works at " : "does not work at ") + std::to_string(options.width) +
+    hostlog::Write("info", LogSource(), name + " " + (starts ? "works at " : "does not work at ") + std::to_string(options.width) +
                                            "x" + std::to_string(options.height) + ", " + std::to_string(options.fps) +
                                            " fps" + problem);
     return starts;
@@ -1488,7 +1488,7 @@ Options ResolveReencoder(const Options& options, std::vector<std::pair<Codec, bo
             Options resolved = options;
             resolved.codec = choice.codec;
             resolved.hardware = choice.hardware;
-            hostlog::Write("warn", "recorder",
+            hostlog::Write("warn", LogSource(),
                            "No re-encoder could start at this size or frame rate (tried " + tried + "); using " +
                                choice.key);
             return resolved;
@@ -1508,7 +1508,7 @@ std::unique_ptr<IVideoEncoder> MakePyrowaveEncoder(const Options& options, IStre
                                                    std::shared_ptr<PyrowaveSession>* kept) {
     auto encoder = std::make_unique<PyrowaveEncoder>(options, stream, start);
     encoder->Open(kept);
-    hostlog::Write("info", "recorder", "Encoding PyroWave on Vulkan (NV12 4:2:0, up to " +
+    hostlog::Write("info", LogSource(), "Encoding PyroWave on Vulkan (NV12 4:2:0, up to " +
                                              std::to_string(encoder->FrameBytes() / 1024) + " KB per frame)");
     return encoder;
 }
@@ -1628,17 +1628,17 @@ Encoder::Encoder(const Options& options, IStream* stream, int64_t start, SvtAv1M
     if (av1 && options.mp4 && !EncoderStarts(options, CodecSubtype(Codec::AV1), true))
         throw Failure{notStarted};
     if (options.codec == Codec::H265 && options.mp4 && options.hardware && !EncoderStarts(options, CodecSubtype(Codec::H265), true)) {
-        hostlog::Write("warn", "recorder", std::string("The graphics card could not encode ") + CodecName(options.codec) +
+        hostlog::Write("warn", LogSource(), std::string("The graphics card could not encode ") + CodecName(options.codec) +
                                                " (" + notStarted + ")");
         throw Failure{"no graphics card H.265 encoder found (pick H.264 or AV1)"};
     }
     if (options.codec == Codec::H264 && options.mp4 && options.hardware && !EncoderStarts(options, CodecSubtype(Codec::H264), true)) {
-        hostlog::Write("warn", "recorder", std::string("The graphics card could not encode ") + CodecName(options.codec) +
+        hostlog::Write("warn", LogSource(), std::string("The graphics card could not encode ") + CodecName(options.codec) +
                                                " (" + notStarted + "); using software");
         use.hardware = false;
     }
     if (options.codec == Codec::H264 && options.mp4 && !options.hardware && !EncoderStarts(options, CodecSubtype(Codec::H264), false)) {
-        hostlog::Write("warn", "recorder", std::string("Software could not encode ") + CodecName(options.codec) + " (" +
+        hostlog::Write("warn", LogSource(), std::string("Software could not encode ") + CodecName(options.codec) + " (" +
                                                notStarted + "); using the graphics card");
         use.hardware = true;
     }

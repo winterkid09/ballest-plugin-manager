@@ -187,6 +187,63 @@ void FontOf(Obj text, const Widget& item) {
 // A slider given a colour (Slider.SetColor) shows it on the handle and, darker, on the bar.
 Color SliderBar(const Color& c) { return {c.r * 0.5f, c.g * 0.5f, c.b * 0.5f, 1}; }
 
+// A text area's lines, as text blocks in its scroll box. Blocks are used again, and hidden when there are too many. Returns
+// the block that begins with the line to scroll to, or null.
+Obj ShowLines(Obj outer, Obj scroll, Widget& item) {
+    struct Run {
+        std::string text;
+        Color color;
+    };
+    std::vector<Run> runs;
+    int line = 0, target = -1;
+    bool joins = false;                 // the last run may take another line in the box's colour
+    for (size_t at = 0; at <= item.text.size(); ++line) {
+        size_t end = item.text.find('\n', at);
+        if (end == std::string::npos) end = item.text.size();
+        const std::string text = item.text.substr(at, end - at);
+        const auto own = item.lineColors.find(line);
+        const bool plain = own == item.lineColors.end();
+        if (line == item.scrollLine) target = static_cast<int>(runs.size());
+        if (plain && joins && line != item.scrollLine) runs.back().text += "\n" + text;
+        else runs.push_back({text, plain ? item.color : own->second});
+        joins = plain;
+        at = end + 1;
+    }
+    const auto same = [](const Color& a, const Color& b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; };
+    for (size_t i = 0; i < std::max(runs.size(), item.lineBlocks.size()); ++i) {
+        if (i >= item.lineBlocks.size()) {
+            Obj text = w::Spawn("TextBlock", outer);
+            if (!text) return nullptr;
+            w::SetFontSize(text, item.size);
+            eng::Call(text, "SetAutoWrapText", uint8_t{1});
+            w::SetText(text, runs[i].text);
+            w::SetTextColor(text, runs[i].color);
+            w::AddChild(scroll, text);
+            item.lineBlocks.push_back({eng::MakeWeak(text), runs[i].text, runs[i].color});
+            continue;
+        }
+        Widget::LineBlock& block = item.lineBlocks[i];
+        Obj text = eng::Get(block.text);
+        const bool visible = i < runs.size();
+        if (visible != block.visible) {
+            w::SetVisibility(text, visible ? w::kHitTestInvisible : w::kCollapsed);
+            block.visible = visible;
+        }
+        if (!visible) continue;
+        if (block.shown != runs[i].text) {
+            w::SetText(text, runs[i].text);
+            block.shown = runs[i].text;
+        }
+        if (!same(block.color, runs[i].color)) {
+            w::SetTextColor(text, runs[i].color);
+            block.color = runs[i].color;
+        }
+    }
+    item.shownText = item.text;
+    item.linesDirty = false;
+    return target >= 0 ? eng::Get(item.lineBlocks[static_cast<size_t>(target)].text) : nullptr;
+}
+
 Obj BuildWidget(Obj tree, Widget& item) {
     switch (item.kind) {
         case Kind::Text: {
@@ -314,19 +371,14 @@ Obj BuildWidget(Obj tree, Widget& item) {
             return box;
         }
         case Kind::TextArea: {
-            Obj box = w::Spawn("SizeBox", tree), scroll = w::Spawn("ScrollBox", tree), text = w::Spawn("TextBlock", tree);
-            if (!box || !scroll || !text) return nullptr;
+            Obj box = w::Spawn("SizeBox", tree), scroll = w::Spawn("ScrollBox", tree);
+            if (!box || !scroll) return nullptr;
             if (item.width > 0) eng::Call(box, "SetWidthOverride", item.width);
             if (item.height > 0) eng::Call(box, "SetHeightOverride", item.height);
-            w::SetFontSize(text, item.size);
-            eng::Call(text, "SetAutoWrapText", uint8_t{1});
-            w::SetTextColor(text, item.color);
-            w::SetText(text, item.text);
-            w::AddChild(scroll, text);
             w::AddChild(box, scroll);
             item.main = eng::MakeWeak(scroll);
-            item.label = eng::MakeWeak(text);
-            item.shownText = item.text;
+            item.lineBlocks.clear();
+            ShowLines(tree, scroll, item);
             item.scrollToEnd = true;
             return box;
         }
@@ -1125,10 +1177,20 @@ void Sync(Widget& item) {
             // Follow new text only when already scrolled to the end, so reading further up is not interrupted.
             const float offset = eng::Call(main, "GetScrollOffset").ReturnAs<float>(0);
             const float end = eng::Call(main, "GetScrollOffsetOfEnd").ReturnAs<float>(0);
-            if (item.text != item.shownText) {
-                w::SetText(eng::Get(item.label), item.text);
-                item.shownText = item.text;
-                if (offset >= end - 2) item.scrollToEnd = true;
+            const bool asked = item.scrollAsked != item.scrollDone;
+            Obj target = nullptr;
+            if (asked || item.linesDirty || item.text != item.shownText) {
+                if (item.text != item.shownText && offset >= end - 2) item.scrollToEnd = true;
+                target = ShowLines(eng::OuterOf(main), main, item);
+            }
+            if (asked) {
+                // The line in the middle of the box. The scroll box does it once it has laid the lines out.
+                item.scrollDone = item.scrollAsked;
+                item.scrollToEnd = false;
+                if (target && !eng::Call(main, "ScrollWidgetIntoView", target, uint8_t{0}, uint8_t{2}, 0.0f).Invoked()) {
+                    const auto lines = static_cast<float>(1 + std::count(item.text.begin(), item.text.end(), '\n'));
+                    eng::Call(main, "SetScrollOffset", end * static_cast<float>(item.scrollLine) / lines);
+                }
             }
             if (item.scrollToEnd) {
                 eng::Call(main, "ScrollToEnd");

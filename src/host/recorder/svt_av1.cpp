@@ -18,6 +18,7 @@
 #include <thread>
 
 #include "../log.hpp"
+#include "common.hpp"
 
 namespace recording {
 
@@ -122,7 +123,7 @@ void Log(void*, SvtAv1LogLevel level, const char* tag, const char* format, va_li
     vsnprintf(text, sizeof text, format, args);
     std::string line = text;
     while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
-    hostlog::Write(level == SVT_AV1_LOG_WARN ? "info" : "error", "recorder",
+    hostlog::Write(level == SVT_AV1_LOG_WARN ? "info" : "error", "re-encoder",
                    std::string("SVT-AV1") + (tag && *tag ? std::string(" ") + tag : "") + ": " + line);
 }
 
@@ -349,7 +350,7 @@ bool SvtAv1::SetBackground(bool on)
         }
         CloseHandle(thread);
     }
-    hostlog::Write("info", "recorder",
+    hostlog::Write("info", LogSource(),
                    !on ? std::string("The run is over: the re-encode has every processor again")
                    : cpuSets_.empty() ? std::string("A run is on: the re-encode is at the lowest priority (Windows would not name processors for it)")
                                       : "A run is on: the re-encode is on " + std::to_string(cpuSets_.size()) +

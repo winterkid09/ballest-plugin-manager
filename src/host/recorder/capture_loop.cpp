@@ -176,7 +176,7 @@ void CaptureLoop::checkKeepingUp(int64_t now) {
                              "Lower the recording resolution, frame rate or video bitrate";
     hostlog::Write("warn", "recorder", note + ". " + cause);
     std::lock_guard lock(state->mutex);
-    state->error = note;
+    state->error = state->loggedError = note;
     state->recordingNote = note;
 }
 
@@ -197,7 +197,7 @@ void CaptureLoop::checkDisk(int64_t now) {
                              std::to_string(static_cast<unsigned>(length)) + " s)";
     hostlog::Write("warn", "recorder", note);
     std::lock_guard lock(state->mutex);
-    state->error = note;
+    state->error = state->loggedError = note;
     state->recordingNote = note;
 }
 
@@ -288,6 +288,7 @@ bool CaptureLoop::applyPending() {
         state->ready = false;
         state->options = *next;
     }
+    hostlog::Write("info", "recorder", "New settings from the next attempt on: " + DescribeRecording(*next));
     dropRecording();
     warmed = false;  // new settings (codec, hardware, bitrate, ...) may need their own driver/codec priming
     return rebuild;
@@ -531,6 +532,7 @@ void CaptureLoop::Run() {
                     // automatic spill (and the memory-pressure fallback below) write to if it comes to that.
                     buffer->SetSpillPath(active.path);
                     encoder->Start(start);
+                    hostlog::Write("info", "recorder", "Recording started, " + std::to_string((CaptureClock() - command.at) / 10000) + " ms after the attempt began");
                     if (state->options.rawOutput && !state->options.bufferBytes && !state->options.reencodeMemory) {
                         Check(buffer->Spill(active.path), "create raw recording");
                         spilling = true;
@@ -549,6 +551,12 @@ void CaptureLoop::Run() {
                         }
                     } const finished{*state, command.pb};
                     if (!encoder || active.id != command.clip.id) continue;
+                    // (every slot of the grid up to now has a frame or was left out)
+                    hostlog::Write("info", "recorder", "Recording ended: " + LengthText(std::max<int64_t>(0, command.at - start)) + ", " +
+                                                           std::to_string(static_cast<uint64_t>(grid.slot) - std::min<uint64_t>(grid.slot, dropped)) +
+                                                           " frames, " + std::to_string(dropped) + " left out, " +
+                                                           SizeText(uint64_t{buffer->MemoryBytes() + buffer->FlushedBytes()}) +
+                                                           (command.pb ? "; saving it" : "; discarding it"));
                     if (command.pb && !haveHeld) {
                         std::lock_guard lock(state->mutex);
                         state->error = "The game drew no frames during the attempt; the PB was not saved";

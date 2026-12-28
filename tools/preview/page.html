@@ -144,6 +144,7 @@ function widget(it) {
       el.style.fontFamily = family(it.font);
       el.style.color = css(it.color);
       if (it.textWidth > 0) { el.style.width = it.textWidth + "px"; el.style.display = "inline-block"; }
+      if (it.wrap) Object.assign(el.style, {whiteSpace: "normal", overflowWrap: "anywhere"});
       if (it.strike) el.style.textDecoration = "line-through 2px";
       if (it.justify) el.style.textAlign = ["left", "center", "right"][it.justify];
       break;
@@ -200,7 +201,14 @@ function widget(it) {
       el = document.createElement("div");
       el.className = "ta";
       el.dataset.id = it.id;
-      el.textContent = it.text;
+      el.replaceChildren(...it.text.split("\n").map((text, line) => {     // a line each, so that one can be scrolled to
+        const row = document.createElement("div");
+        row.textContent = text || "\u200b";
+        if (it.lineColors[line]) row.style.color = css(it.lineColors[line]);
+        return row;
+      }));
+      el.dataset.scrollLine = it.scrollLine;
+      el.dataset.scrollAsked = it.scrollAsked;
       el.style.fontSize = px(it.size);
       if (it.width > 0) el.style.width = it.width + "px";
       if (it.height > 0) el.style.height = it.height + "px";
@@ -411,6 +419,8 @@ function windowEl(w) {
   return el;
 }
 
+const scrolled = new Map();     // by text area: the last ScrollToLine carried out
+
 function render(screen) {
   // Keep what the browser owns across a redraw: scroll positions, the text box being typed in (the element itself,
   // so the caret stays), and text areas scrolled to their end.
@@ -434,6 +444,11 @@ function render(screen) {
   stage.querySelectorAll(".ta").forEach(a => {
     const was = areas.get(a.dataset.id);
     a.scrollTop = !was || was.atEnd ? a.scrollHeight : was.top;
+    const row = a.children[a.dataset.scrollLine];
+    if (row && a.dataset.scrollAsked !== scrolled.get(a.dataset.id)) {
+      scrolled.set(a.dataset.id, a.dataset.scrollAsked);
+      a.scrollTop += row.getBoundingClientRect().top - a.getBoundingClientRect().top - (a.clientHeight - row.offsetHeight) / 2;
+    }
   });
   if (active) {
     const fresh = stage.querySelector(`input.in[data-id="${active.dataset.id}"]`);

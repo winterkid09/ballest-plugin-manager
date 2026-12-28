@@ -304,7 +304,7 @@ bool Fresh(const registry::Entry& e) {
     return today - std::atol(seen.c_str()) < 7;
 }
 
-// The plugins that logged a warning this session (read from the log as it grows).
+// The plugins that logged a warning or an error this session (read from the log as it grows).
 std::set<std::string> gWarned;
 std::map<std::string, std::string> gWarnText;  // the last warning each logged
 size_t gWarnedRead = 0;
@@ -312,12 +312,13 @@ void ReadWarnings() {
     const size_t count = hostlog::LineCount();
     for (size_t i = gWarnedRead; i < count; ++i) {
         const std::string line = hostlog::Line(i);
-        // "[time] [warn] [source] message"
-        const size_t a = line.find("] [warn] [");
-        if (a == std::string::npos) continue;
-        const size_t b = line.find(']', a + 10);
+        // "[time] [warn] [source] message", or "[error]"
+        const size_t level = std::min(line.find("] [warn] ["), line.find("] [error] ["));
+        if (level == std::string::npos) continue;
+        const size_t a = line.find("] [", level + 1) + 3;
+        const size_t b = line.find(']', a);
         if (b == std::string::npos) continue;
-        const std::string source = line.substr(a + 10, b - a - 10);
+        const std::string source = line.substr(a, b - a);
         gWarned.insert(source);
         gWarnText[source] = b + 2 <= line.size() ? line.substr(b + 2) : "";
     }

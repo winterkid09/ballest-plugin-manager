@@ -160,7 +160,21 @@ struct Widget {
     bool clearButton = false, clearedPending = false;                       // text input: an x that empties it
     int focusAttempts = 0;
     bool scrollToEnd = false;                                               // text area
-    // live widgets and what they last showed (a text area's main is its ScrollBox, label its TextBlock)
+    // text area: the lines of `text` in a colour of their own (SetLineColor; new text has none), and the line to scroll to
+    // (ScrollToLine, -1: none) with a count of how often that was asked. It is drawn as one text block for each run of
+    // lines in the box's colour and one for each other line, as a block has only one colour.
+    std::map<int, Color> lineColors;
+    int scrollLine = -1;
+    unsigned scrollAsked = 0, scrollDone = 0;
+    struct LineBlock {
+        eng::Weak text;
+        std::string shown;
+        Color color;
+        bool visible = true;
+    };
+    std::vector<LineBlock> lineBlocks;
+    bool linesDirty = false;
+    // live widgets and what they last showed (a text area's main is its ScrollBox)
     eng::Weak main, label, iconA, iconB, iconC, iconD, iconE;    // icon buttons: play, pause, down, up, cog (or a picture)
     eng::Weak iconPicture;                                       // icon buttons: the Image inside iconE
     eng::Weak outer;                    // what sits in the row (a SizeBox around sliders, images, ...)

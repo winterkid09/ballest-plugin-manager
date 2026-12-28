@@ -56,6 +56,8 @@ Clip gActive;
 // The settings the attempt in progress began with (the capture's own may change under it only between attempts).
 Options gAttempt;
 std::string gPlugin, gLoggedError;
+int gFinishSeen = -1;                   // the run whose finish was dealt with, or said to be missed (NoteMissedFinish)
+std::string gSkipped;                   // why the run under way is not recorded, when nothing went wrong with the recorder
 std::string gEnableError;
 int gEnableErrorOwner = -1;
 bool gStoppedByRule = false;            // the attempt was dropped by a stop rule: nothing went wrong
@@ -315,12 +317,12 @@ void StartFetch() {
     });
 }
 
-bool Fail(const std::string& message) {
+bool Fail(const std::string& message, const char* level = "error") {
     if (gCapture) {
         std::lock_guard lock(gCapture->mutex);
         gCapture->error = message;
     }
-    hostlog::Write("warn", gPlugin.empty() ? "recording" : gPlugin, message);
+    hostlog::Write(level, gPlugin.empty() ? "recording" : gPlugin, message);
     return false;
 }
 std::wstring Target(const Clip& clip, double time) {
@@ -347,13 +349,14 @@ std::string SavedPath(int owner, std::string SavedPaths::* path) {
     std::lock_guard lock(it->second->mutex);
     return (*it->second).*path;
 }
-void End(bool pb, double time = 0, const std::string& why = "") {     // why: the log's line, if not the save criterion
+void End(bool pb, double time = 0, const std::string& why = "") {     // why: the log's line for a discarded one
     if (!gActive.id) return;
+    if (race::Complete()) gFinishSeen = gRun;
     const int64_t at = CaptureClock();
     gHitchWatch.RecordingEnds(game::Seconds());
     gActive.time = time;
     hostlog::Write("info", gPlugin.empty() ? "recording" : gPlugin,
-                   pb ? "PB attempt kept for saving" : why.empty() ? "attempt discarded (not kept by the save criterion)" : why);
+                   pb ? "PB attempt kept for saving" : why.empty() ? "Attempt discarded: it ended without a finish" : why);
     if (pb) {
         gActive.target = Target(gActive, time);
         gActive.achievement = Achieved(time, gKeptMedals);
@@ -365,7 +368,7 @@ void End(bool pb, double time = 0, const std::string& why = "") {     // why: th
         gActive.introWanted = gIntros.count(gPlugin) != 0;
         gKeptIntro.reset();
         if (gActive.target.empty())
-            Fail("Could not determine the map or player name; the PB recording will be retained as a temporary file");
+            Fail("Could not determine the map or player name; the PB recording will be retained as a temporary file", "warn");
     }
     {
         std::lock_guard lock(gCapture->mutex);
@@ -462,6 +465,67 @@ const char* LimitName(TimeLimit limit) {
     }
     return "";
 }
+const char* SaveName(Save save) {
+    switch (save) {
+        case Save::WorldRecord: return "WR";
+        case Save::Top10: return "Top 10";
+        case Save::Author: return "Author";
+        case Save::Gold: return "Gold";
+        case Save::Silver: return "Silver";
+        case Save::Bronze: return "Bronze";
+        case Save::PersonalBest: return "PB";
+    }
+    return "";
+}
+// For the log: the output criteria with the time it asks for, where that is known: "Gold, under 0:45.000".
+std::string CriterionText() {
+    const double limit = CriterionSeconds(gSave, gCutoffs, gFetch == Fetch::Ready, 0);
+    return SaveName(gSave) + (limit > 0 ? ", under " + ClockText(limit) : std::string());
+}
+// ... and when the attempt that begins is discarded early: "; discarded early when the timer passes 0:57.000 (PB), ...".
+std::string StopRulesText() {
+    const StopRules& rules = gStopRules;
+    if (rules.owner != gOwner) return "";
+    std::string text;
+    const auto add = [&](const std::string& rule) { text += (text.empty() ? "; discarded early when " : ", ") + rule; };
+    if (rules.limit != TimeLimit::Never) {
+        const double limit = TimeLimitSeconds(rules.limit, gCutoffs, gFetch == Fetch::Ready, gStopWatch.personalBest, gSave);
+        add("the timer passes " + (limit > 0 ? ClockText(limit) : std::string("a time not known yet")) + " (" + LimitName(rules.limit) + ")");
+    }
+    if (rules.pausedSeconds >= 0) add("paused" + DelayText(rules.pausedSeconds));
+    if (rules.freeCamSeconds >= 0) add("in free-cam" + DelayText(rules.freeCamSeconds));
+    if (rules.unfocusedSeconds >= 0) add("not focused" + DelayText(rules.unfocusedSeconds));
+    if (rules.atDeath) add("the ball dies");
+    return text;
+}
+// Whether what gCapture->error says cost a run or stopped the recorder, rather than being a warning. Under its lock.
+bool RunLostLocked() {
+    return gCapture->finished || gCapture->recordingBlocked || (gCapture->attemptLost && !gStoppedByRule);
+}
+// A run that finishes while it isn't being recorded: the log says so and why, once, as its video will be missed.
+void NoteMissedFinish() {
+    if (!race::Complete()) gFinishSeen = -1;
+    if (gActive.id || !race::OnTrack() || race::EditorTesting() || race::Practice() || !race::Complete()) return;
+    const int run = race::RunId();
+    if (run < 0 || run == gFinishSeen) return;
+    gFinishSeen = run;
+    std::string why = gSkipped;
+    const char* level = "warn";
+    {
+        std::lock_guard lock(gCapture->mutex);
+        if (gStoppedByRule) {
+            level = "info";
+            why = "it was discarded early";
+        } else if (RunLostLocked()) {
+            level = "error";
+            why = gCapture->error;
+        }
+    }
+    const double elapsed = race::RaceElapsed();
+    hostlog::Write(level, "recorder", "A run on " + race::CurrentTrack().name + " finished" +
+                                          (elapsed > 0 ? " at about " + LengthText(std::llround(elapsed * 10000000)) : std::string()) +
+                                          " but was not recorded" + (why.empty() ? "" : ": " + why));
+}
 // Why the attempt in progress is to be dropped now, or "" to go on. Only for one that isn't finished.
 std::string StopReason() {
     const StopRules& rules = gStopRules;
@@ -548,13 +612,17 @@ Verdict Judge(double seconds, bool last) {
     }
     return Qualifies(gSave, seconds, cutoffs) ? Verdict::Keep : Verdict::Discard;
 }
+// The log's line for a PB that the output criteria doesn't keep.
+std::string NotKeptText(double seconds) {
+    return "Attempt discarded: finished in " + ClockText(seconds) + ", a PB, but not one the output criteria keeps (" + CriterionText() + ")";
+}
 // Ends the attempt in progress when something else is taking it away (the track changed, a new attempt began, the
 // recorder is being removed...): a verdict already judged Keep is still saved (its clip just won't reach as far into
 // the results screen's reveal as it would have), a finished PB still waiting for the leaderboard is judged now, and
 // anything else is discarded.
 void EndPending() {
     if (gHoldUntil >= 0) End(true, gHoldElapsed);
-    else if (gUndecided > 0) End(Judge(gUndecided, true) == Verdict::Keep, gUndecided);
+    else if (gUndecided > 0) End(Judge(gUndecided, true) == Verdict::Keep, gUndecided, NotKeptText(gUndecided));
     else End(false);
 }
 }
@@ -759,7 +827,10 @@ bool Enable(int owner, const std::string& plugin, int width, int height, int fps
     gLoggedError.clear();
     gActive = {};
     std::thread(CaptureWorker, gCapture).detach();
-    hostlog::Write("info", plugin, "Game-window video and game-only audio enabled; recording starts on the next attempt");
+    gFinishSeen = race::Complete() ? gRun : -1;
+    gSkipped = "the recorder was turned on during it";
+    hostlog::Write("info", "recorder", "Recorder on: " + DescribeRecording(options) + "; it starts with the next attempt. Kept runs are " +
+                                           (options.reencode ? "re-encoded: " + DescribeReencode(options) : std::string("not re-encoded")));
     return true;
 }
 
@@ -900,7 +971,7 @@ void ReplaceHungWorker() {
     error += again ? "started again" : "stopped; restart the game to record again";
     if (kept) error += ". The run that was to be saved is probably lost";
     else if (recording && begun) error += "; the current run is not being recorded";
-    hostlog::Write("warn", hung->plugin, error);
+    hostlog::Write(!again || kept || (recording && begun) ? "error" : "warn", "recorder", error);
 
     NewCapture(gOwner, hung->plugin, options);
     gCapture->lowered = lowered;            // the plugin may not have taken these yet
@@ -928,7 +999,7 @@ void Frame() {
         if (!(*it)->finished || (*it)->saves) { ++it; continue; }
         const auto retired = *it;
         std::lock_guard lock(retired->mutex);
-        if (!retired->error.empty()) hostlog::Warn("recording: " + retired->error);
+        if (!retired->error.empty() && retired->error != retired->loggedError) hostlog::Write("warn", "recorder", retired->error);
         it = gRetiring.erase(it);
     }
     if (!gCapture) return;
@@ -944,11 +1015,12 @@ void Frame() {
         if (gStallWatch.Stalled(gCapture->beats, CaptureClock(), wanted)) ReplaceHungWorker();
     }
     introparts::Frame();
+    NoteMissedFinish();
     {
         std::lock_guard lock(gCapture->mutex);
         if (!gCapture->error.empty() && gCapture->error != gLoggedError) {
             gLoggedError = gCapture->error;
-            hostlog::Write("warn", gPlugin, gLoggedError);
+            if (gLoggedError != gCapture->loggedError) hostlog::Write(RunLostLocked() ? "error" : "warn", "recorder", gLoggedError);
         }
         if (!gCapture->ready) {
             // Only an attempt whose timer started before the recorder was ready is lost. One still counting down is left
@@ -957,6 +1029,7 @@ void Frame() {
             const int run = race::RunId();
             if (run >= 0 && run != gRun && race::Active() && !gCapture->finished) {     // (that one's error stays)
                 gCapture->error = "Recorder is still preparing; the current run is not being recorded";
+                gLoggedError.clear();       // said for every run that is lost
                 gCapture->attemptLost = true;
                 gStoppedByRule = false;
                 gRun = run;
@@ -1001,10 +1074,12 @@ void Frame() {
                 const int medal = localrecords::Medal(race::CurrentTrack().name);
                 gHoldUntil = game::Seconds() + kResultsHoldSeconds + MedalHoldBonus(gPriorMedal, medal);
                 gHoldElapsed = elapsed;
+                hostlog::Write("info", "recorder", "Run finished in " + ClockText(elapsed) + ", a PB the output criteria keeps (" +
+                                                       CriterionText() + "); recording its results too");
                 return;
             }
             if (verdict == Verdict::Discard) {
-                End(false);
+                End(false, 0, result == Result::PB ? NotKeptText(elapsed) : "Attempt discarded: finished in " + ClockText(elapsed) + ", which is no PB");
                 return;
             }
             return;     // Verdict::Wait: the leaderboard's cutoffs are still coming; try again next frame.
@@ -1012,7 +1087,7 @@ void Frame() {
         if (result == Result::Error || game::Seconds() - gFinishAt > kResultSeconds) {
             Fail(result == Result::Error ? "Could not verify the game's PB result; this recording was discarded"
                                          : "The game did not say in time whether this run is a PB; this recording was discarded");
-            End(false);
+            End(false, 0, "Attempt discarded: finished, but whether it is a PB isn't known");
         }
         return;
     }
@@ -1057,7 +1132,13 @@ void Frame() {
     }
     std::string why;
     const auto& track = race::CurrentTrack();
-    if (race::RunTainted(&why) || track.key.empty() || track.name.empty()) return;
+    const bool tainted = race::RunTainted(&why);
+    if (tainted || track.key.empty() || track.name.empty()) {
+        gSkipped = !tainted ? "the game did not say which map this is" : why.empty() ? "the run doesn't count" : why;
+        hostlog::Write("warn", "recorder", "This attempt is not recorded: " + gSkipped);
+        return;
+    }
+    gSkipped.clear();
     gPriorMedal = localrecords::Medal(track.name);   // before this attempt can change it
     std::lock_guard lock(gCapture->mutex);
     // Settings are read here, under the lock the worker applies new ones with, and stay the attempt's until it ends.
@@ -1075,6 +1156,8 @@ void Frame() {
     gStopWatch = {race::Falls(), PersonalBest(track)};
     gCapture->error.clear();
     gLoggedError.clear();
+    hostlog::Write("info", "recorder", "Attempt " + std::to_string(gSerial) + " begins on " + track.name + ": " + DescribeRecording(gAttempt) +
+                                           "; kept if it is a PB (output criteria: " + CriterionText() + ")" + StopRulesText());
     gCapture->commands.push_back({Command::Begin, gActive, false, CaptureClock()});
 }
 
@@ -1213,7 +1296,7 @@ int ResumeReencodes(const std::string& plugin, const std::string& duringRun) {
     int started = 0;
     for (const uint64_t job : history::TakeUnfinished(plugin))
         if (StartJob(job)) ++started;
-    if (started) hostlog::Write("info", "recorder", "Going on with " + std::to_string(started) + " re-encode(s) from the last session");
+    if (started) hostlog::Write("info", "re-encoder", "Going on with " + std::to_string(started) + " re-encode(s) from the last session");
     return started;
 }
 void SetSingleFolder(const std::string& plugin, bool single) { history::SetSingleFolder(plugin, single); }

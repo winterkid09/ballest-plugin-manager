@@ -19,7 +19,13 @@ double elapsed = 12.345;
 double seconds = 1;
 bool paused = false, freeCam = false, inFront = true;
 int falls = 0;
-std::string logged;                                     // the last line written to the log
+std::vector<std::string> logged;                        // the lines written to the log: "[level] message"
+// Whether that was written once since the last time this was asked.
+bool Logged(const std::string& line) {
+    const bool once = std::count(logged.begin(), logged.end(), line) == 1;
+    logged.clear();
+    return once;
+}
 std::string key = "map:test";
 double workshopBest = 0;                                // the profile's best for workshop item 42
 double clock = 0;                                       // the race clock
@@ -162,7 +168,7 @@ bool Inspecting() { return fixture::freeCam; }
 }
 namespace hostlog {
 std::wstring DataDir() { return L"build"; }
-void Write(const char*, const std::string&, const std::string& text) { fixture::logged = text; }
+void Write(const char* level, const std::string&, const std::string& text) { fixture::logged.push_back("[" + std::string(level) + "] " + text); }
 }
 namespace recording {
 int64_t CaptureClock() { return 1000000; }
@@ -535,7 +541,10 @@ void TestStopRules() {
     assert(Dropped());
     assert(recording::SetStopRules(1, -1, -1, "never", 0, false));
     // The log says which rule it was, and where in the run.
-    const auto logs = [](const std::string& why) { return Dropped() && fixture::logged == "Stopped recording the current run on test at " + why; };
+    const auto logs = [](const std::string& why) { 
+        fixture::logged.clear();
+        return Dropped() && fixture::Logged("[info] Stopped recording the current run on test at " + why);
+    };
     StartWithRules(0, -1, "never", 0, false);
     fixture::clock = 65.007;
     fixture::paused = true;
@@ -556,6 +565,42 @@ void TestStopRules() {
     fixture::falls += 1;
     assert(logs("0:00.000: the ball died"));
     assert(recording::SetStopRules(1, -1, -1, "never", 0, false));
+    // A run that finishes without being recorded is in the log once, with why, unless a rule dropped it an error.
+    const auto finishes = [](const std::string& line) {
+        fixture::active = false;
+        fixture::complete = true;
+        fixture::clock = 45.709;
+        fixture::logged.clear();
+        for (int i = 0; i < 3; ++i) recording::Frame();
+        return fixture::Logged(line);
+    };
+    StartWithRules(-1, -1, "never", 0, true);
+    recording::Frame();
+    fixture::falls += 1;
+    recording::Frame();
+    assert(!recording::gActive.id);
+    assert(finishes("[info] A run on test finished at about 0:45.7 but was not recorded: it was discarded early"));
+    StartWithRules(-1, -1, "never", 0, false);
+    recording::gActive = {};
+    recording::gCapture->ready = false;
+    fixture::run = 2;
+    recording::Frame();                             // the recorder isn't ready while the timer runs
+    assert(recording::gCapture->attemptLost);
+    const std::string preparing = "Recorder is still preparing; the current run is not being recorded";
+    assert(finishes("[error] A run on test finished at about 0:45.7 but was not recorded: " + preparing));
+    // The next one lost the same way is said again, and one that is recorded has no such line.
+    fixture::run = 3;
+    fixture::active = true;
+    fixture::complete = false;
+    recording::Frame();
+    recording::Frame();
+    assert(fixture::Logged("[error] " + preparing));
+    StartWithRules(-1, -1, "never", 0, false);
+    recording::Frame();
+    fixture::pb = false;
+    assert(finishes("[info] Attempt discarded: finished in 0:12.345, which is no PB"));
+    recording::Frame();
+    assert(fixture::logged.empty());
     std::puts("recording_test: runs dropped on pause, free camera, timer and death: ok");
 }
 }

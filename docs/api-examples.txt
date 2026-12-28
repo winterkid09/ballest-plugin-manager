@@ -2003,9 +2003,24 @@ tooltip.visible = speedBox.hovered;
 A scrolling box of text (from `Window.AddTextArea`).
 
 == UI::TextArea.text
-All the text in the box. Use `\n` for new lines.
+All the text in the box. Use `\n` for new lines. Setting it puts every line back in the box's own colour.
 --
 logArea.text += Log::Line(i) + "\n";
+
+== UI::TextArea.SetLineColor
+Shows one line of the text in another colour (red, green, blue and opacity from 0 to 1). Lines are counted from 0.
+Set it again after setting `text`. Meant for the lines that stand out, such as the warnings in a log. Requires host
+0.40.2.3 of the recording build.
+--
+logArea.text = "started\nthe disk is nearly full\nsaved";
+logArea.SetLineColor(1, 1, 0.8, 0.1);
+
+== UI::TextArea.ScrollToLine
+Scrolls so that a line, counted from 0, is in the middle of the box, or as near to it as the text allows. The box then
+stays there when text is added, unless it's at the end. Requires host 0.40.2.3 of the recording build.
+--
+if (lastProblem.Clicked())
+    logArea.ScrollToLine(problemLine);
 
 @@ UI::TextInput
 A box the player can type in (from `Window.AddTextInput`). While it has focus, the keys go to it: the game doesn't

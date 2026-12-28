@@ -273,6 +273,18 @@ void Test()
     for (uint i = 0; i < notTimes.length(); i++)
         if (ParseTimeLimit(notTimes[i]) != -1) Fail("Not a time: '" + notTimes[i] + "'");
 
+    // The Debug tab: whose a log line is, and how bad.
+    if (KindOf("[12:58:21.960] [info] [recorder] Attempt 3 begins") != kFromRecorder
+        || KindOf("[12:58:21.960] [warn] [pb-recorder] a] [error] [b") != (kFromRecorder | kWarning)
+        || KindOf("[12:58:21.960] [error] [re-encoder] Re-encode failed: x") != (kFromReencoder | kError)
+        || KindOf("[12:58:21.960] [warn] [host] recording: x") != (kFromRecorder | kWarning)
+        || KindOf("[12:58:21.960] [warn] [host] a recording: x") != kWarning || KindOf("") != 0 || KindOf("no line") != 0)
+        Fail("Whose a log line is");
+    if (MessageAt("[12:58:21.960] [warn] [recorder] message") != 33) Fail("Where a log line's message begins");
+    if (!ShowsLine(kFromRecorder, 0) || ShowsLine(kFromReencoder | kError, 0) || !ShowsLine(kFromReencoder, 1) || !ShowsLine(kFromReencoder, kBothFilter)
+        || ShowsLine(kWarning, kBothFilter) || !ShowsLine(kWarning, 3) || !ShowsLine(0, kEverythingFilter))
+        Fail("What the log's dropdown shows");
+
     // The History tab's texts.
     if (RunTime(27.184) != "00:27.184" || RunTime(65.007) != "01:05.007" || RunTime(3723.05) != "1:02:03.050" || RunTime(0) != "00:00.000")
         Fail("A run's time in the history");
