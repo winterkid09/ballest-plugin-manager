@@ -96,7 +96,7 @@ void CaptureLoop::prepare() {
         for (unsigned i = 0; i < warmFrames; ++i)
             Require(writeFrame(held, static_cast<int64_t>(i) * 10000000 / state->options.fps,
                                10000000 / state->options.fps, true), "warm up the capture encoder");
-        doing("finishing a video");
+        doing("finishing a video in the video encoder");
         encoder->Finish();
         dropRecording();
         create();
@@ -571,7 +571,7 @@ void CaptureLoop::Run() {
                                 ++grid.slot;
                             } while (grid.Time() < end);
                             buffer->Accelerate();
-                            doing("finishing a video");
+                            doing("finishing a video in the video encoder");
                             encoder->Finish();
                         } catch (const Failure&) {
                             std::string error;

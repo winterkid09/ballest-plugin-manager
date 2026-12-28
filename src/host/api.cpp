@@ -1382,6 +1382,7 @@ bool RecordingLoweredSize(int& width, int& height) {
     return recording::LoweredSize(plugins::Current(), width, height);
 }
 bool RecordingLoweredFps(int& fps) { return recording::LoweredFps(plugins::Current(), fps); }
+bool RecordingFrozenEncoder(std::string& codec) { return recording::FrozenEncoder(plugins::Current(), codec); }
 bool RecordingGameUserSettingsFps(int& fps) {
     double value = 0;
     if (!gameusersettings::FrameRateLimit(value)) {
@@ -1613,6 +1614,7 @@ void RegisterRecording() {
            asFUNCTION(RecordingHardwareEncoderSupported));
     Global("bool LoweredSize(int &out width, int &out height)", asFUNCTION(RecordingLoweredSize));
     Global("bool LoweredFps(int &out fps)", asFUNCTION(RecordingLoweredFps));
+    Global("bool FrozenEncoder(string &out codec)", asFUNCTION(RecordingFrozenEncoder));
     Global("bool GameUserSettingsFps(int &out fps)", asFUNCTION(RecordingGameUserSettingsFps));
     Global("uint HistoryVersion()", asFUNCTION(RecordingHistoryVersion));
     Global("array<uint>@ HistorySources()", asFUNCTION(RecordingHistorySources));

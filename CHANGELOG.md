@@ -10,6 +10,7 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 
 - `Recording::ShowStatusDuringGameplay`: the recorder's status can be hidden while playing, and then shows only with the
   cursor.
+- `Recording::FrozenEncoder`: tells a plugin that a video encoder hung again, so that it can choose another.
 - The log says after every recording how long the game's longest frame was.
 
 ### Fixed

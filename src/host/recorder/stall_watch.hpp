@@ -3,8 +3,12 @@
 // the graphics driver can hang for good, and nothing in the thread itself can end one.
 #include <algorithm>
 #include <cstdint>
+#include <string_view>
 
 namespace recording {
+
+// Whether what the thread hung in (CaptureState::doing) is the video encoder's: another one may do better.
+inline bool InVideoEncoder(std::string_view doing) { return doing.find("video encoder") != std::string_view::npos; }
 
 class StallWatch {
 public:

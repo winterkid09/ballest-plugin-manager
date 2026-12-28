@@ -133,6 +133,9 @@ bool LoweredSize(int owner, int& width, int& height);
 // Same, but for the frame rate (tried before LoweredSize when the recorder cannot keep up). False when it has not
 // (and after it has been taken).
 bool LoweredFps(int owner, int& fps);
+// Once each time the recorder was replaced because the same video encoder hung for the second time or more since the game
+// started: which one ("h264", "h265", "av1" or "pyrowave").
+bool FrozenEncoder(int owner, std::string& codec);
 // What the recorder's status icon shows, whichever plugin turned it on; false when none is enabled. `text` is the status
 // line (empty when all is well). A recorder that stopped for good, or that is not recording the attempt in progress,
 // counts as blocked; one recording an attempt that will not be clean (frames repeated, audio glitching) is degraded.

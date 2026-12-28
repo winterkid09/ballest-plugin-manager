@@ -41,6 +41,13 @@ void Test()
     double minutes = BufferMinutes(10, 100);
     if (minutes < 1.43 || minutes > 1.44) Fail("Buffer duration estimate is incorrect");
 
+    // An encoder that keeps freezing is left out, also as the last resort.
+    encoder = kEncoderKeys.find("h265");
+    frozenEncoders = array<string> = {"pyrowave", "h264"};
+    if (EncoderWorks("h264") || EncoderWorks("pyrowave")) Fail("A frozen encoder still counts as working");
+    if (AutoEncoderIndex() == kEncoderKeys.find("h264")) Fail("Auto goes back to a frozen encoder");
+    frozenEncoders = array<string>();
+
     // A long map, with PyroWave picked by hand: the frame rate goes down first, then the picture, until it fits in memory.
     fpsCeilingSource = 1;
     fpsCeiling = 120;

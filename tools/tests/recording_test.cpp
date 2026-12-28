@@ -640,6 +640,19 @@ void TestHungWorker() {
     assert(recording::gCapture->commands.size() == 1);
     fixture::countdown = false;
 
+    // The same encoder hanging twice is told to the plugin, once; hanging elsewhere doesn't count against it.
+    std::string codec;
+    recording::gHangs.clear();
+    recording::gReplaced = 0;
+    for (const char* doing : {"taking the game's sound", "closing the video encoder", "handing a frame to the video encoder"}) {
+        assert(!recording::FrozenEncoder(1, codec) && codec.empty());
+        playing();
+        recording::gCapture->options.codec = recording::Codec::H265;
+        recording::gCapture->doing = doing;
+        recording::ReplaceHungWorker();
+    }
+    assert(recording::FrozenEncoder(1, codec) && codec == "h265" && !recording::FrozenEncoder(1, codec));
+
     playing();
     recording::ReplaceHungWorker();
     const std::string error = recording::Error(1);

@@ -773,7 +773,7 @@ void RegisterCore()
     Add("core", "Show the folder of a history entry", "Recording::ShowHistoryFolder", function() {
         return "SKIP: opens File Explorer; checked by hand";
     });
-    Add("core", "Recording paths and re-encode validation", "Recording::DefaultFolder,Recording::ResolveFolder,Recording::Enable,Recording::PlanReencode,Recording::SetStopRules,Recording::StopTimeLimit,Recording::SetSingleFolder,Recording::FilesToMove,Recording::MoveFiles,Recording::SetIntro,Recording::ShowStatusDuringGameplay,Recording::SetReencodeFit,Recording::FitReencode,Recording::ExpectedSeconds,Recording::Disable,Recording::State,Recording::Error,Recording::Problem,Recording::LastSaved,Recording::LastReencoded,Recording::ShowInFolder,Recording::GameSize,Recording::Memory,Recording::LoweredSize,Recording::LoweredFps,Recording::DisplayRefreshRate,Recording::GameUserSettingsFps,Recording::GameUserSettingsResolution,Recording::HardwareEncoderSupported", function() {
+    Add("core", "Recording paths and re-encode validation", "Recording::DefaultFolder,Recording::ResolveFolder,Recording::Enable,Recording::PlanReencode,Recording::SetStopRules,Recording::StopTimeLimit,Recording::SetSingleFolder,Recording::FilesToMove,Recording::MoveFiles,Recording::SetIntro,Recording::ShowStatusDuringGameplay,Recording::SetReencodeFit,Recording::FitReencode,Recording::ExpectedSeconds,Recording::Disable,Recording::State,Recording::Error,Recording::Problem,Recording::LastSaved,Recording::LastReencoded,Recording::ShowInFolder,Recording::GameSize,Recording::Memory,Recording::LoweredSize,Recording::LoweredFps,Recording::FrozenEncoder,Recording::DisplayRefreshRate,Recording::GameUserSettingsFps,Recording::GameUserSettingsResolution,Recording::HardwareEncoderSupported", function() {
         Recording::Disable();
         string base = Recording::DefaultFolder();
         if (base == "" || Recording::ResolveFolder("") != base
@@ -855,6 +855,9 @@ void RegisterCore()
         int lfps = -1;
         if (Recording::LoweredFps(lfps) || lfps != 0)
             return "Recording::LoweredFps reported a lowered rate with no recorder";
+        string frozen = "x";
+        if (Recording::FrozenEncoder(frozen) || frozen != "")
+            return "Recording::FrozenEncoder reported an encoder with no recorder";
         int hz = -1;
         bool hasRate = Recording::DisplayRefreshRate(hz);
         if ((hasRate && hz <= 0) || (!hasRate && hz != 0))

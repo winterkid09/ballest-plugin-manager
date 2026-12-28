@@ -41,6 +41,13 @@ StallWatch gStallWatch;
 // this many the recorder stops instead.
 int gReplaced = 0;
 constexpr int kMostReplaced = 3;
+// How often each video encoder hung since the game started; from this many on, the plugin is told to use another.
+std::map<std::string, int> gHangs;
+constexpr int kHangsBeforeAnother = 2;
+std::string EncoderKey(const Options& options) {
+    if (options.pyrowave) return "pyrowave";
+    return options.codec == Codec::H265 ? "h265" : options.codec == Codec::AV1 ? "av1" : "h264";
+}
 int gOwner = -1, gRun = -1, gGeneration = -1;
 // Each plugin's last recording and re-encode: they outlast its captures (see SavedPaths).
 std::map<int, std::shared_ptr<SavedPaths>> gPaths;
@@ -876,8 +883,10 @@ void ReplaceHungWorker() {
     std::optional<CaptureState::LoweredSize> lowered;
     std::optional<CaptureState::LoweredFps> loweredFps;
     Options options;
+    std::string encoder;
     {
         std::lock_guard lock(hung->mutex);
+        encoder = EncoderKey(hung->options);
         options = hung->pending ? *hung->pending : hung->options;
         lowered = hung->lowered;
         loweredFps = hung->loweredFps;
@@ -886,6 +895,7 @@ void ReplaceHungWorker() {
     hung->stop = true;
     gRetiring.push_back(hung);
     const bool again = gReplaced < kMostReplaced;
+    const bool another = InVideoEncoder(hung->doing.load()) && ++gHangs[encoder] >= kHangsBeforeAnother;
     std::string error = "The recorder hung (" + std::string(hung->doing.load()) + ") and was ";
     error += again ? "started again" : "stopped; restart the game to record again";
     if (kept) error += ". The run that was to be saved is probably lost";
@@ -895,6 +905,7 @@ void ReplaceHungWorker() {
     NewCapture(gOwner, hung->plugin, options);
     gCapture->lowered = lowered;            // the plugin may not have taken these yet
     gCapture->loweredFps = loweredFps;
+    if (another && again) gCapture->frozenEncoder = encoder;
     gCapture->error = gLoggedError = error;
     gCapture->attemptLost = recording && begun;
     gStoppedByRule = false;
@@ -1308,6 +1319,13 @@ bool LoweredFps(int owner, int& fps) {
     fps = static_cast<int>(gCapture->loweredFps->fps);
     gCapture->loweredFps.reset();
     return true;
+}
+bool FrozenEncoder(int owner, std::string& codec) {
+    codec.clear();
+    if (!Owns(owner)) return false;
+    std::lock_guard lock(gCapture->mutex);
+    codec.swap(gCapture->frozenEncoder);
+    return !codec.empty();
 }
 bool CurrentStatus(Status& status) {
     status = {};
