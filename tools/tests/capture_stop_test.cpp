@@ -15,6 +15,8 @@ namespace {
 std::atomic<int> gSaved{0};
 std::atomic<uint64_t> gSavedClip{0};
 int64_t gBegun = 0, gSavedCountdown = 0;     // when the attempt was begun, and the saved clip's countdown
+std::atomic<int> gEveryFrameMs{0};            // the same, for every one
+std::atomic<int> gPictures{0}, gFrames{0}, gRepeated{0};   // read back from the window, encoded, and encoded once more
 std::atomic<int> gFrameMs{0};                 // how long the stand-in encoder takes for every fourth frame
 int gFailed = 0;
 void Expect(bool ok, const char* what) {
@@ -25,7 +27,15 @@ void Expect(bool ok, const char* what) {
 struct FakeEncoder final : recording::IVideoEncoder {
     void Start(int64_t) override {}
     unsigned frames = 0;
-    void Frame(const recording::Bytes&, int64_t, int64_t) override { if (gFrameMs && ++frames % 4 == 0) Sleep(gFrameMs); }
+    int shown = 0;
+    void Frame(const recording::Bytes& pixels, int64_t, int64_t) override {
+        const int picture = *reinterpret_cast<const int*>(pixels.data());
+        ++gFrames;
+        if (picture == shown) ++gRepeated;
+        shown = picture;
+        if (gEveryFrameMs) Sleep(gEveryFrameMs);
+        if (gFrameMs && ++frames % 4 == 0) Sleep(gFrameMs);
+    }
     void Audio(recording::AudioChunk) override {}
     void Finish() override {}
     bool FullRange() const override { return false; }
@@ -59,7 +69,10 @@ WindowCapture::WindowCapture(const Options& settings) : options(settings) {
 }
 WindowCapture::~WindowCapture() {}
 bool WindowCapture::Poll() { return true; }
-void WindowCapture::Pixels(bool, bool, Bytes& pixels) { pixels.assign(options.width * options.height * 3 / 2, 0); }
+void WindowCapture::Pixels(bool, bool, Bytes& pixels) {
+    pixels.assign(options.width * options.height * 3 / 2, 0);
+    *reinterpret_cast<int*>(pixels.data()) = ++gPictures;
+}
 void SavePb(const std::shared_ptr<CaptureState>& state, Microsoft::WRL::ComPtr<BufferedStream>, Clip clip, Options, bool) {
     gSavedClip = clip.id;
     gSavedCountdown = clip.countdown;
@@ -134,7 +147,7 @@ template<class Change> recording::Options KeepSlow(unsigned width, unsigned heig
         return WaitFor([&] { std::lock_guard lock(state->mutex); return read(); });
     };
     Expect(locked([&] { return state->ready; }), "the recorder gets ready for a slow encoder");
-    gFrameMs = 3000 / static_cast<int>(fps);        // three frames' time: some are late, but it catches up again
+    gFrameMs = 4000 / static_cast<int>(fps);        // four frames' time
     {
         std::lock_guard lock(state->mutex);
         state->commands.push_back({Command::Begin, Clip{1, L"unused.mkv", "map", 0, {}}, false, CaptureClock()});
@@ -163,6 +176,37 @@ template<class Change> recording::Options KeepSlow(unsigned width, unsigned heig
     worker.join();
     return after;
 }
+
+// An encoder slower than the frame rate all the time still gets new pictures, not the ones it missed over and over.
+void NeverStandsStill() {
+    using namespace recording;
+    auto state = std::make_shared<CaptureState>();
+    state->plugin = "test";
+    state->options.width = 256;
+    state->options.height = 144;
+    state->options.fps = 240;
+    state->options.reencodeMemory = true;
+    std::thread worker([state] { CaptureLoop(state).Run(); });
+    Expect(WaitFor([&] { std::lock_guard lock(state->mutex); return state->ready; }), "the recorder gets ready");
+    gEveryFrameMs = 8;
+    {
+        std::lock_guard lock(state->mutex);
+        state->commands.push_back({Command::Begin, Clip{1, L"unused.mkv", "map", 0, {}}, false, CaptureClock()});
+    }
+    Sleep(200);
+    gFrames = gRepeated = 0;
+    Sleep(4000);
+    const int frames = gFrames, repeated = gRepeated;
+    {
+        std::lock_guard lock(state->mutex);
+        Expect(state->recording && !state->attemptLost, "an attempt with a slow encoder goes on");
+        state->stop = true;
+    }
+    gEveryFrameMs = 0;
+    worker.join();
+    if (frames < 200 || repeated * 10 > frames) std::printf("%d frames, %d of them repeated\n", frames, repeated);
+    Expect(frames >= 200 && repeated * 10 <= frames, "a slow encoder gets new pictures");
+}
 }
 
 int main() {
@@ -187,7 +231,8 @@ int main() {
     Expect(StopWith({discard}) == 0, "a discarded attempt is not saved");
     Expect(StopWith({}) == 0, "an unfinished attempt is not saved");
     const auto nothing = [](recording::CaptureState&) {};
-    Expect(KeepSlow(256, 144, 120, nothing).fps == 90, "falling behind for long lowers the next attempt's frame rate");
+    NeverStandsStill();
+    Expect(KeepSlow(256, 144, 600, nothing).fps <= 360, "falling behind for long lowers the next attempt's frame rate to one it manages");
     const recording::Options smaller = KeepSlow(1280, 720, 60, nothing);
     Expect(smaller.fps == 60 && smaller.width == 960 && smaller.height == 540, "at the lowest rate it lowers the resolution");
     const recording::Options lowest = KeepSlow(256, 144, 60, nothing);

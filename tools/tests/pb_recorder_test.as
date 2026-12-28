@@ -61,6 +61,16 @@ void Test()
     fps.value = 120;
     LongMap(9 * 60, 0, 900, "A frame rate set by hand stays");
     autoFps.on = true;
+    const array<int> ceilings = {600, 144, 120, 75, 20}, records = {120, 120, 120, 75, 30};
+    for (uint i = 0; i < ceilings.length(); i++)
+    {
+        fpsCeiling = ceilings[i];
+        if (AutoFps() != records[i]) Fail("Auto frame rate with a ceiling of " + ceilings[i]);
+    }
+    fpsCeiling = 600;
+    LongMap(5 * 60, 0, 0, "Auto counts with its own 120 fps, not the game's 600");
+    LongMap(9 * 60, 60, 0, "And goes down from there");
+    fpsCeiling = 120;
     autoRes.on = false;
     width = 1920;
     height = 1080;

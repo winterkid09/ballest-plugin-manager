@@ -181,7 +181,7 @@ if (Recording::LoweredSize(w, h))
 == Recording::LoweredFps
 Gets the new rate, and returns `true`, once each time the recorder lowered the selected frame rate because it could
 not keep up. Tried before `LoweredSize`: the recorder steps down through 600, 480, 360, 300, 240, 200, 120, 90 and 60
-(a rate in between goes to the next standard rate below it); only once the rate is already at 60 does a further
+(a rate in between goes to the next standard rate below it, and rates above what the last attempt managed are skipped); only once the rate is already at 60 does a further
 failure lower the resolution instead. Records at the new rate from the next attempt and never raises it again by
 itself. A plugin calls this every frame, and shows and stores the rate it returns as its own setting. Returns `false`
 (and sets it to 0) when there is nothing to take.

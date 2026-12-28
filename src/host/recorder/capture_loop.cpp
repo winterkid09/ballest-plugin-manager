@@ -34,6 +34,8 @@ constexpr int kFailuresBeforeFallback = 3, kStableFrames = 20;
 constexpr unsigned kSustainedDrops = 30;
 // This many windows of checkKeepingUp in a row behind is no hiccup either: the next attempt is recorded at less.
 constexpr int kBehindWindows = 2;
+// Its frame rate is at most this much of what the attempt managed: the game needs more of the computer at times.
+constexpr double kManagedRoom = 0.9;
 // With memory critically short, an attempt is only given up when the recorder itself still holds this much unwritten video.
 constexpr uint64_t kHeldMemoryLimit = uint64_t{256} * 1048576;
 constexpr const char* kLowestStatus = "recording failed at lowest supported resolution";
@@ -134,7 +136,7 @@ void CaptureLoop::endStep(const char* name) {
 // A quarter or more of the slots dropped or written late over a few seconds means the video has repeated frames and the
 // audio, polled once per loop, glitches: the attempt is recorded, but not cleanly. Once seen, it stays so for the attempt.
 // When it goes on, the attempt is still kept but the next one gets a lower frame rate or resolution. This is the only step
-// down for PyroWave: it encodes inside writeFrame, so it is never Busy() and no frame counts as dropped, only as late.
+// down for recordings to MKV: their encoders work inside writeFrame, so they are never Busy() and only miss slots.
 void CaptureLoop::checkKeepingUp(int64_t now) {
     constexpr int64_t kWindow = 20000000;
     constexpr uint64_t kMinimumBad = 3;
@@ -142,12 +144,14 @@ void CaptureLoop::checkKeepingUp(int64_t now) {
     if (now - windowStart < kWindow) return;
     const bool behind = windowBad >= kMinimumBad && windowBad * 4 >= windowSlots;
     const uint64_t bad = windowBad, slots = windowSlots;
+    const double seconds = static_cast<double>(now - windowStart) / 10000000;
     const std::string cause = "The longest hold-up was " + std::to_string(longestStep / 10000) + " ms, " + longestStepName;
     windowStart = now;
     windowSlots = windowBad = 0;
     longestStep = 0;
     behindWindows = behind ? behindWindows + 1 : 0;
     if (behindWindows == kBehindWindows) {
+        managed = static_cast<unsigned>(static_cast<double>(slots - bad) / seconds * kManagedRoom);
         std::lock_guard lock(state->mutex);
         unsigned width = 0, height = 0, fps = 0;
         state->lowerNext = NextLowerFramerate(state->options.fps, fps) ||
@@ -156,7 +160,7 @@ void CaptureLoop::checkKeepingUp(int64_t now) {
     if (!behind || degraded) return;
     degraded = true;
     const std::string note = "The recorder cannot keep up (" + std::to_string(bad) + " of " + std::to_string(slots) +
-                             " frames dropped or late); this video will have repeated frames and audio glitches. "
+                             " frames dropped or late); this video will be less smooth and its sound may glitch. "
                              "Lower the recording resolution, frame rate or video bitrate";
     hostlog::Write("warn", "recorder", note + ". " + cause);
     std::lock_guard lock(state->mutex);
@@ -362,14 +366,16 @@ void CaptureLoop::lowerResolution() {
 
 // The recording could not keep up at this frame rate: the next standard rate down becomes the selected one for good
 // (the plugin that owns the recorder is told to show and store it), and the capture is made again at it right away.
+// `most` skips the rates above what an attempt managed, which would each spoil another one.
 // Returns false, changing nothing, once the rate is already at its floor (60): the caller falls through to
 // lowerResolution() instead. Nothing raises the rate again by itself.
-bool CaptureLoop::lowerFramerate() {
+bool CaptureLoop::lowerFramerate(unsigned most) {
     unsigned fps = 0;
     {
         std::lock_guard lock(state->mutex);
         Options& options = state->options;
         if (!NextLowerFramerate(options.fps, fps)) return false;
+        for (unsigned lower = 0; most && fps > most && NextLowerFramerate(fps, lower);) fps = lower;
         state->lowerNext = false;
         state->loweredFps = CaptureState::LoweredFps{options.fps, fps};
         // A setting waiting for the next attempt that still has the old rate takes the new one.
@@ -387,10 +393,10 @@ bool CaptureLoop::lowerFramerate() {
     return true;
 }
 
-// The recorder cannot keep up: try halving the frame rate down the fixed ladder first, and only fall back to
+// The recorder cannot keep up: try the frame rates down the fixed ladder first, and only fall back to
 // lowering the resolution once the rate is already at its floor.
-void CaptureLoop::lowerFramerateOrResolution() {
-    if (!lowerFramerate()) lowerResolution();
+void CaptureLoop::lowerFramerateOrResolution(unsigned most) {
+    if (!lowerFramerate(most)) lowerResolution();
 }
 
 bool CaptureLoop::lowerIfDue() {
@@ -406,7 +412,7 @@ bool CaptureLoop::lowerIfDue() {
             return false;
         }
     }
-    lowerFramerateOrResolution();
+    lowerFramerateOrResolution(managed);
     return true;
 }
 
@@ -675,8 +681,13 @@ void CaptureLoop::Run() {
                     if (!haveHeld && window->latest && elapsed >= grid.Time()) readBack();
                     if (haveHeld) {
                         while (elapsed >= grid.At(grid.slot + 1)) {
-                            // The slot's whole interval has passed: the loop was held up, so this frame is late.
-                            if (writeFrame(held, grid.Time(), grid.Duration())) ++windowBad;
+                            // The slot's whole interval has passed: the loop was held up. It is left out, which shows the
+                            // picture before it a little longer (a re-encode fills it in). Encoding that picture again
+                            // would take as long as a new one: an encoder too slow for the rate then fell further behind
+                            // every time around, and the video stood still.
+                            ++dropped;
+                            ++windowSlots;
+                            ++windowBad;
                             ++grid.slot;
                         }
                         const bool fresh = newFrame && window->latest;
