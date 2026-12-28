@@ -2,7 +2,8 @@
 #include <string>
 
 // The recorder's status icon: a small picture and a one-word line ("ready", "recording", "warning" or "not recording")
-// in a corner of the game screen, or where the player dragged it, while a recorder is enabled. Red: it cannot record. Yellow: it records at a lower
+// in a corner of the game screen, or where the player dragged it, while a recorder is enabled and the
+// cursor is shown (never while playing: a window over the game delays every frame of it). Red: it cannot record. Yellow: it records at a lower
 // resolution than asked, or its encoder cannot keep up. Active: an attempt is being captured. Ready: enabled, healthy
 // and idle. The actual reason behind "warning"/"not recording" is never shown here (it goes to the debug log instead);
 // it is drawn by a window of its own (see status_window.hpp), never into the game's own surface, so it is not in the

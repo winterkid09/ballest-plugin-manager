@@ -13,6 +13,8 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 - A recorder that can't keep up goes straight down to a frame rate it managed, instead of one step a run.
 - The game stuttered when a recording was discarded: PyroWave was closed and opened again on the graphics card for every
   attempt, and the video's memory was freed all at once.
+- The recorder's status icon delayed the whole game by one to two frames, because Windows no longer sent the game straight to the
+  monitor with that window on top of it. The icon now shows only while the cursor does.
 
 ## [1.0.0-beta.2] - 2026-12-24
 

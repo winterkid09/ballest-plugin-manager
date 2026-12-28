@@ -24,7 +24,7 @@ const std::string kPlugin = "pb-recorder", kKeyX = "window.status.x", kKeyY = "w
 statuswindow::Place gPlace;
 bool gPlaceRead = false;
 
-bool gShown = false;
+bool gShown = false, gOnScreen = false;
 double gNextRefresh = 0;
 std::string gPicture, gLine;                // as displayed
 
@@ -61,11 +61,16 @@ void SavePlace() {
     hostlog::Info(std::string("recorder status moved to ") + x + ", " + y + " of the game window");
 }
 
+// Only while the player is not playing (the cursor is shown: menus, the pause menu). With this window over the game, Windows
+// puts the two pictures together before the monitor gets them. Measured with PresentMon on an RX 7900 XTX (4K, 240 Hz,
+// borderless): 8.6 ms from drawn to on screen without the icon, 15.5 ms with it. The window capture alone doesn't do this.
+bool OnScreen(bool shown, bool closing) { return shown && (closing || game::CursorShown()) && game::InFront(); }
+
 void Show() {
     statuswindow::View view;
     view.game = static_cast<HWND>(game::WindowHandle());
     // Only with the game in front: a topmost window would otherwise float over whatever the player switched to.
-    view.visible = gShown && game::InFront() && ux::PictureBytes(gPicture.c_str(), &view.png, &view.pngSize);
+    view.visible = gOnScreen && ux::PictureBytes(gPicture.c_str(), &view.png, &view.pngSize);
     view.text = gLine;
     view.place = gPlace;
     RECT client{};
@@ -84,21 +89,25 @@ void Frame() {
     bool shown = recording::CurrentStatus(status);
     std::string picture = shown ? PictureFor(status) : "", line = shown ? LineFor(status) : "";
     // The game is about to close by itself, whether or not the recorder is on.
-    if (const std::string closing = closeguard::Closing(); !closing.empty()) {
+    const std::string closing = closeguard::Closing();
+    if (!closing.empty()) {
         if (!shown) picture = "recording_ready_256.png";
         line = closing;
         shown = true;
     }
     if (!gPlaceRead) ReadPlace();
-    const bool draggable = gShown && shown && game::CursorShown() && game::InFront();
+    const bool onScreen = OnScreen(shown, !closing.empty());
+    const bool draggable = gShown && onScreen && game::CursorShown();
     const statuswindow::Grab grab =
         statuswindow::Drag(draggable, draggable ? static_cast<HWND>(game::WindowHandle()) : nullptr, gPlace);
     if (grab == statuswindow::Grab::Dropped) SavePlace();
-    const bool changed = grab == statuswindow::Grab::Held || shown != gShown || picture != gPicture || line != gLine;
+    const bool changed = grab == statuswindow::Grab::Held || shown != gShown || onScreen != gOnScreen ||
+                         picture != gPicture || line != gLine;
     const double now = game::Seconds();
     if (!changed && now < gNextRefresh) return;
     gNextRefresh = now + kRefreshSeconds;
     gShown = shown;
+    gOnScreen = onScreen;
     gPicture = picture;
     gLine = line;
     Show();
