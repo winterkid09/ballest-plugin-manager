@@ -131,6 +131,7 @@ struct CaptureState {
     std::atomic<uint64_t> beats{0};
     std::atomic<const char*> doing{"starting"};
     std::atomic<bool> watched{true};    // false while the worker does something that may take any length of time
+    std::atomic<bool> slowStep{true};   // it opens an encoder or the capture, or finishes a video: that may take seconds
     bool abandoned = false;             // it hung and was replaced (game thread only)
     std::mutex mutex;
     bool ready = false, recording = false;

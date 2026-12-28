@@ -868,8 +868,10 @@ namespace {
 // last. Should the call return after all, the old one still saves a run that was to be kept, and ends.
 void ReplaceHungWorker() {
     const bool kept = gHoldUntil >= 0 || gUndecided > 0, recording = gActive.id != 0;
+    // A run whose timer hasn't started (a reset, say) is begun once the new worker is ready; one under way not halfway.
+    const bool begun = race::Active() || race::Complete();
     if (kept) EndPending();
-    else End(false, 0, "The attempt in progress is lost: the recorder hangs");
+    else End(false, 0, begun ? "The attempt in progress is lost: the recorder hangs" : "This attempt waits for a new recorder: the last one hangs");
     const auto hung = gCapture;
     std::optional<CaptureState::LoweredSize> lowered;
     std::optional<CaptureState::LoweredFps> loweredFps;
@@ -887,17 +889,16 @@ void ReplaceHungWorker() {
     std::string error = "The recorder hung (" + std::string(hung->doing.load()) + ") and was ";
     error += again ? "started again" : "stopped; restart the game to record again";
     if (kept) error += ". The run that was to be saved is probably lost";
-    else if (recording) error += "; the current run is not being recorded";
+    else if (recording && begun) error += "; the current run is not being recorded";
     hostlog::Write("warn", hung->plugin, error);
 
     NewCapture(gOwner, hung->plugin, options);
     gCapture->lowered = lowered;            // the plugin may not have taken these yet
     gCapture->loweredFps = loweredFps;
     gCapture->error = gLoggedError = error;
-    gCapture->attemptLost = recording;
+    gCapture->attemptLost = recording && begun;
     gStoppedByRule = false;
-    // An attempt that still counts down is begun once the new worker is ready; one under way is not begun halfway.
-    gRun = race::Countdown() ? -1 : race::RunId();
+    gRun = begun ? race::RunId() : -1;
     if (!again) {
         gCapture->finished = true;
         return;
@@ -921,7 +922,16 @@ void Frame() {
     }
     if (!gCapture) return;
     if (gCapture->finished || !gCapture->watched) gStallWatch.Reset();
-    else if (gStallWatch.Stalled(gCapture->beats, CaptureClock())) ReplaceHungWorker();
+    else {
+        // A working loop takes its commands every few milliseconds. When a reset's are left lying, the run it begins can
+        // still be saved by a new worker, so that isn't put off for as long as a silence nobody waits on.
+        bool wanted = false;
+        if (!gCapture->slowStep) {
+            std::lock_guard lock(gCapture->mutex);
+            wanted = !gCapture->commands.empty();
+        }
+        if (gStallWatch.Stalled(gCapture->beats, CaptureClock(), wanted)) ReplaceHungWorker();
+    }
     introparts::Frame();
     {
         std::lock_guard lock(gCapture->mutex);

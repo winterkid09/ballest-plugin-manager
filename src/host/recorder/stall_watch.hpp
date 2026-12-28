@@ -10,18 +10,20 @@ class StallWatch {
 public:
     // Longer than anything the thread itself waits for: up to 10 s for an encoder, a graphics card or the sound.
     static constexpr int64_t kLimit = 150000000;    // 100 ns units, as `now`
+    // Once something waits for the thread, such as the next run: a working one takes that within a frame or so.
+    static constexpr int64_t kWantedLimit = 30000000;
     // The most one frame counts for. A game that hung itself, or a computer that slept, held up the recorder too.
     static constexpr int64_t kMostPerFrame = 2500000;
 
     void Reset() { silent_ = 0; seen_ = false; }
-    // `beats`: the thread's count. True once it has stood still for kLimit.
-    bool Stalled(uint64_t beats, int64_t now) {
+    // `beats`: the thread's count. True once it has stood still for kLimit, or for kWantedLimit while it is `wanted`.
+    bool Stalled(uint64_t beats, int64_t now, bool wanted = false) {
         if (!seen_ || beats != beats_) silent_ = 0;
         else silent_ += std::clamp<int64_t>(now - at_, 0, kMostPerFrame);
         seen_ = true;
         beats_ = beats;
         at_ = now;
-        return silent_ >= kLimit;
+        return silent_ >= (wanted ? kWantedLimit : kLimit);
     }
 
 private:

@@ -63,6 +63,7 @@ void CaptureLoop::setReady(bool ready) {
 void CaptureLoop::prepare() {
     setReady(false);
     if (!window->latest) return;
+    state->slowStep = true;
     const auto create = [&] {
         // Encoded data in memory is capped (it spills to disk first); raw output is capped by its own queue limit.
         // reencodeMemory only prefers staying in memory: the stream itself can still spill (SetSpillPath below), so a
@@ -295,6 +296,7 @@ bool CaptureLoop::applyPending() {
 // A game resolution change or a failed rebuild leaves no window capture; it is retried every 10 seconds.
 void CaptureLoop::rebuildWindow() {
     setReady(false);
+    state->slowStep = true;
     doing("closing the capture of the game window");
     window.reset();
     doing("opening the capture of the game window");
@@ -479,6 +481,7 @@ void CaptureLoop::Run() {
             const bool stopping = state->stop;
             const int64_t loopStart = CaptureClock();
             doing("between two frames");
+            state->slowStep = false;
             endStep("waiting for its turn on the processor");   // (it asks for 5 ms at most)
             std::deque<Command> commands;
             {
@@ -551,6 +554,7 @@ void CaptureLoop::Run() {
                         state->error = "The game drew no frames during the attempt; the PB was not saved";
                         state->attemptLost = true;
                     } else if (command.pb) {
+                        state->slowStep = true;
                         // The last frame is held until the attempt ends, on the same grid as the rest.
                         if (newFrame && window && window->latest) {
                             try {

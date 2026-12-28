@@ -572,6 +572,8 @@ void TestHungWorker() {
     assert(!watch.Stalled(8, now += 100000));       // one: starts over
     assert(!still(100000, 1400) && still(100000, 200));
     watch.Reset();
+    assert(!still(100000, 400) && watch.Stalled(7, now += 100000, true));   // 4 s, and then something waits for it
+    watch.Reset();
     assert(!still(36000000000, 10));                // the computer slept: a frame counts for a quarter second at most
 
     const auto playing = [] {
@@ -603,6 +605,30 @@ void TestHungWorker() {
     hung = recording::gCapture;
     recording::ReplaceHungWorker();
     assert(hung->commands.size() == 1 && hung->commands.front().pb && hung->finishing == 1 && !recording::ClipHandover());
+
+    // Reset four seconds after it hung: replaced at once, and the new run is recorded.
+    playing();
+    hung = recording::gCapture;
+    hung->slowStep = false;
+    recording::gStallWatch.Reset();
+    const int64_t past = recording::CaptureClock() - 40000000;
+    for (int i = 0; i <= 40; ++i) recording::gStallWatch.Stalled(hung->beats, past + i * 1000000);
+    recording::Frame();
+    assert(recording::gCapture == hung);            // nothing waits for it yet
+    fixture::active = false;
+    fixture::countdown = true;
+    fixture::run = 2;
+    recording::Frame();
+    recording::Frame();
+    assert(recording::gCapture != hung && !recording::gCapture->attemptLost);
+    recording::gCapture->ready = true;
+    recording::Frame();
+    assert(recording::gCapture->commands.size() == 1 && recording::gCapture->commands.front().kind == recording::Command::Begin);
+    fixture::countdown = false;
+    fixture::active = true;
+    recording::Frame();
+    assert(recording::gCapture->commands.size() == 1 && recording::Error(1).empty());
+    recording::gReplaced = 2;
 
     // Counting down: begun once the new worker is ready.
     playing();
