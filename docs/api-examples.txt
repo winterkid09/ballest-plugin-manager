@@ -286,6 +286,12 @@ while a map loads, so a run kept while this was off has no intro, also when it i
 --
 Recording::SetIntro(true);
 
+== Recording::ShowStatusDuringGameplay
+Whether the recorder's status (its icon with "ready", "recording" and so on) shows over the game while the player plays (true,
+also until called) or only while the cursor does, such as in the pause menu (false). Requires a host newer than 0.40.2.
+--
+Recording::ShowStatusDuringGameplay(false);
+
 == Recording::SetReencodeFit
 Whether the re-encode made of each recording from now on may go down in picture size (`size`) and frame rate (`rate`) to fit
 one file of `Enable`'s `maxFileMb` at its `minVmaf`. It is decided after the run, from the recording's real length: first the

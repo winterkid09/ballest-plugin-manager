@@ -173,6 +173,7 @@ void Test()
     if (SecondsAt(500) < 103 || SecondsAt(500) > 105) Fail("The run length slider is logarithmic");
     if (kPreviewExtraSeconds != 5.0) Fail("The prediction adds the countdown (1 s) and the results (4 s)");
     if (!MapIntro) Fail("The map intro is on by default");
+    if (!ShowStatusDuringGameplay) Fail("The recorder's status shows during gameplay by default");
     // A place saved when the slider started at 10 seconds keeps its run length.
     if (SecondsAt(PreviewPositionFromOld(0)) != 10 || SecondsAt(PreviewPositionFromOld(257)) != 60
         || SecondsAt(PreviewPositionFromOld(1000)) != 10800)

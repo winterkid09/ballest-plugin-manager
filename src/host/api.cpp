@@ -45,6 +45,7 @@
 #include "recorder/common.hpp"
 #include "recorder/history.hpp"
 #include "recorder/history_preview.hpp"
+#include "recorder/recorder_status.hpp"
 #include "recorder/recording.hpp"
 #include "splitref.hpp"
 #include "localrecords.hpp"
@@ -1591,6 +1592,7 @@ void RegisterRecording() {
     Global("int FilesToMove(const string &in directory, bool single)", asFUNCTION(RecordingFilesToMove));
     Global("bool MoveFiles(const string &in directory, bool single)", asFUNCTION(RecordingMoveFiles));
     Global("void SetIntro(bool on)", asFUNCTION(RecordingSetIntro));
+    Global("void ShowStatusDuringGameplay(bool on)", asFUNCTION(recstatus::ShowDuringGameplay));
     Global("void SetReencodeFit(bool size, bool rate)", asFUNCTION(RecordingSetReencodeFit));
     Global("bool FitReencode(int width, int height, int fps, int audioKbps, const string &in codec, bool hardware, "
            "int maxFileMb, int minVmaf, double seconds, bool size, bool rate, int &out fitWidth, int &out fitHeight, "

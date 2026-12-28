@@ -24,7 +24,7 @@ const std::string kPlugin = "pb-recorder", kKeyX = "window.status.x", kKeyY = "w
 statuswindow::Place gPlace;
 bool gPlaceRead = false;
 
-bool gShown = false, gOnScreen = false;
+bool gShown = false, gOnScreen = false, gDuringGameplay = true;
 double gNextRefresh = 0;
 std::string gPicture, gLine;                // as displayed
 
@@ -61,10 +61,13 @@ void SavePlace() {
     hostlog::Info(std::string("recorder status moved to ") + x + ", " + y + " of the game window");
 }
 
-// Only while the player is not playing (the cursor is shown: menus, the pause menu). With this window over the game, Windows
-// puts the two pictures together before the monitor gets them. Measured with PresentMon on an RX 7900 XTX (4K, 240 Hz,
-// borderless): 8.6 ms from drawn to on screen without the icon, 15.5 ms with it. The window capture alone doesn't do this.
-bool OnScreen(bool shown, bool closing) { return shown && (closing || game::CursorShown()) && game::InFront(); }
+// The player can turn it off for while they play; it then shows only with the cursor (menus, the pause menu). With this
+// window over the game, Windows puts the two pictures together before the monitor gets them. Measured with PresentMon on an
+// RX 7900 XTX (4K, 240 Hz, borderless) with the recorder off: 8.6 ms from drawn to on screen without the icon, 15.5 ms with
+// it. While recording, hiding it alone did not bring that time down; what else does this isn't known yet.
+bool OnScreen(bool shown, bool closing) {
+    return shown && (closing || gDuringGameplay || game::CursorShown()) && game::InFront();
+}
 
 void Show() {
     statuswindow::View view;
@@ -112,6 +115,8 @@ void Frame() {
     gLine = line;
     Show();
 }
+
+void ShowDuringGameplay(bool on) { gDuringGameplay = on; }
 
 void ResetPlace(const std::string& pluginId) {
     if (pluginId != kPlugin) return;

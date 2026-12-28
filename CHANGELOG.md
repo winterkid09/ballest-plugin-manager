@@ -6,6 +6,12 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 
 ## [Unreleased]
 
+### Added
+
+- `Recording::ShowStatusDuringGameplay`: the recorder's status can be hidden while playing, and then shows only with the
+  cursor.
+- The log says after every recording how long the game's longest frame was.
+
 ### Fixed
 
 - A recording at a frame rate the computer can't manage nearly stood still: every missed frame was encoded again as a copy of
@@ -13,8 +19,6 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 - A recorder that can't keep up goes straight down to a frame rate it managed, instead of one step a run.
 - PyroWave was closed and opened again on the graphics card after every attempt, and a discarded video's memory was freed all
   at once. Both kept the recorder busy when a run was restarted.
-- The recorder's status icon delayed the whole game by one to two frames, because Windows no longer sent the game straight to the
-  monitor with that window on top of it. The icon now shows only while the cursor does.
 
 ## [1.0.0-beta.2] - 2026-12-24
 

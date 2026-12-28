@@ -773,7 +773,7 @@ void RegisterCore()
     Add("core", "Show the folder of a history entry", "Recording::ShowHistoryFolder", function() {
         return "SKIP: opens File Explorer; checked by hand";
     });
-    Add("core", "Recording paths and re-encode validation", "Recording::DefaultFolder,Recording::ResolveFolder,Recording::Enable,Recording::PlanReencode,Recording::SetStopRules,Recording::StopTimeLimit,Recording::SetSingleFolder,Recording::FilesToMove,Recording::MoveFiles,Recording::SetIntro,Recording::SetReencodeFit,Recording::FitReencode,Recording::ExpectedSeconds,Recording::Disable,Recording::State,Recording::Error,Recording::Problem,Recording::LastSaved,Recording::LastReencoded,Recording::ShowInFolder,Recording::GameSize,Recording::Memory,Recording::LoweredSize,Recording::LoweredFps,Recording::DisplayRefreshRate,Recording::GameUserSettingsFps,Recording::GameUserSettingsResolution,Recording::HardwareEncoderSupported", function() {
+    Add("core", "Recording paths and re-encode validation", "Recording::DefaultFolder,Recording::ResolveFolder,Recording::Enable,Recording::PlanReencode,Recording::SetStopRules,Recording::StopTimeLimit,Recording::SetSingleFolder,Recording::FilesToMove,Recording::MoveFiles,Recording::SetIntro,Recording::ShowStatusDuringGameplay,Recording::SetReencodeFit,Recording::FitReencode,Recording::ExpectedSeconds,Recording::Disable,Recording::State,Recording::Error,Recording::Problem,Recording::LastSaved,Recording::LastReencoded,Recording::ShowInFolder,Recording::GameSize,Recording::Memory,Recording::LoweredSize,Recording::LoweredFps,Recording::DisplayRefreshRate,Recording::GameUserSettingsFps,Recording::GameUserSettingsResolution,Recording::HardwareEncoderSupported", function() {
         Recording::Disable();
         string base = Recording::DefaultFolder();
         if (base == "" || Recording::ResolveFolder("") != base
@@ -798,6 +798,8 @@ void RegisterCore()
         Recording::SetSingleFolder(false);
         Recording::SetIntro(true);
         Recording::SetIntro(false);
+        Recording::ShowStatusDuringGameplay(false);
+        Recording::ShowStatusDuringGameplay(true);
         Recording::SetReencodeFit(true, true);
         Recording::SetReencodeFit(false, false);
         int fw = 0, fh = 0, ff = 0;
