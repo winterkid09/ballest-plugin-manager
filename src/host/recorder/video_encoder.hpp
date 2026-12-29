@@ -63,6 +63,8 @@ public:
 std::unique_ptr<IVideoEncoder> MakeSvtAv1Encoder(const Options& options, IStream* stream, int64_t start,
                                                  SvtAv1Mode mode, unsigned crf, std::string& error);
 // A Media Foundation encoder driven directly (hardware, or Windows' H.264) into the MKV.
+// Graphics card encoders that hang while closing and were left behind. Each keeps its memory on the card.
+unsigned EncodersLeftBehind();
 std::unique_ptr<IVideoEncoder> MakeMfMkvEncoder(const Options& options, IStream* stream, int64_t start);
 // A Media Foundation encoder inside the MP4 sink writer.
 std::unique_ptr<IVideoEncoder> MakeMfMp4Encoder(const Options& options, IStream* stream, int64_t start,

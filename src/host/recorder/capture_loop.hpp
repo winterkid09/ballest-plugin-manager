@@ -55,6 +55,8 @@ private:
     // Lowers the selected resolution to the next standard one (the recording is blocked until the next capture delivers
     // a frame at it), or, at the lowest, blocks with a status that says so.
     void lowerResolution();
+    // Closes the encoder; the plugin is told to use another one when too many of them hang there.
+    void closeEncoder();
     // Says that the loop is alive and what it does next, a call that may hang (`what` goes into the log if it does).
     void doing(const char* what);
     // Lowers the selected frame rate to the next standard one, or further down to the first at or under `most` (0: no such

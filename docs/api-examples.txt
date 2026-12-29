@@ -192,7 +192,8 @@ if (Recording::LoweredFps(fps))
 
 == Recording::FrozenEncoder
 Gets the video encoder (`h264`, `h265`, `av1` or `pyrowave`), and returns `true`, once each time the recorder was
-replaced because that encoder had hung for the second time or more since the game started. A recorder that hangs is always
+replaced because that encoder had hung for the second time or more since the game started. Also when four or more of them
+hang while closing, which doesn't stop the recorder but keeps their memory on the graphics card. A recorder that hangs is always
 replaced, up to three times, with the settings it had; choosing another encoder is the plugin's part. It calls this every
 frame, leaves that encoder out of its own choice, and calls `Enable` with another one, which also needs its own bitrate.
 Returns `false` (and sets it to an empty string) when there is nothing to take.

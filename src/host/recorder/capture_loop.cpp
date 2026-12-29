@@ -38,6 +38,8 @@ constexpr int kBehindWindows = 2;
 constexpr double kManagedRoom = 0.9;
 // With memory critically short, an attempt is only given up when the recorder itself still holds this much unwritten video.
 constexpr uint64_t kHeldMemoryLimit = uint64_t{256} * 1048576;
+// One that hangs while closing costs no run, only its memory on the graphics card: at this many, another encoder is better.
+constexpr unsigned kMostLeftBehind = 4;
 constexpr const char* kLowestStatus = "recording failed at lowest supported resolution";
 
 // The graphics card or Windows failed to hand over a frame: the window capture has to be made again.
@@ -107,9 +109,18 @@ void CaptureLoop::prepare() {
     setReady(true);
 }
 
-void CaptureLoop::dropRecording() {
+void CaptureLoop::closeEncoder() {
     doing("closing the video encoder");
+    const unsigned before = EncodersLeftBehind();
     encoder.reset();
+    const unsigned after = EncodersLeftBehind();
+    if (after <= before || after < kMostLeftBehind) return;
+    std::lock_guard lock(state->mutex);
+    state->frozenEncoder = EncoderKey(state->options);
+}
+
+void CaptureLoop::dropRecording() {
+    closeEncoder();
     if (buffer) {
         doing("deleting a discarded video");
         Check(buffer->Discard(), "discard temporary recording");
@@ -589,7 +600,7 @@ void CaptureLoop::Run() {
                             state->ready = false;
                             continue;
                         }
-                        encoder.reset();
+                        closeEncoder();
                         // A memory-pressure fallback mid-attempt already has this one spilling to disk (spilling is
                         // true however that started: MakeRoom's own automatic spill, or the pressure check below);
                         // treat it like any other recording from here on (saved and re-encoded from the file).

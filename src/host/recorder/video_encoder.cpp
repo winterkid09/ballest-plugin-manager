@@ -4,6 +4,7 @@
 #include "common.hpp"
 #include "capture_format_utils.hpp"
 #include "encoder_support.hpp"
+#include "left_behind.hpp"
 #include "../log.hpp"
 #include "mkv.hpp"
 
@@ -999,13 +1000,60 @@ private:
     }
 };
 
+// Never destroyed: a call left behind may still be going on when the game exits.
+LeftBehind& Closings() {
+    static LeftBehind& closings = *new LeftBehind();
+    return closings;
+}
+// How long the recorder waits for an encoder to close before it goes on without it.
+constexpr std::chrono::milliseconds kCloseWait{300};
+
+// Closes a graphics card's encoder on a thread of its own. AMD's H.264 encoder now and then never returned from this, with
+// frames still in it, about once in 40 to 50 recordings, and took the recorder with it. A new encoder opens and works
+// while an old one hangs there. The frames still in it are thrown away first, so that there is less to wait for.
+void CloseEncoder(ComPtr<IMFTransform>& transform, ComPtr<IMFActivate>& activate, ComPtr<IMFMediaEventGenerator>& events) {
+    struct Parts {
+        ComPtr<IMFTransform> transform;
+        ComPtr<IMFActivate> activate;
+        ComPtr<IMFMediaEventGenerator> events;
+        std::atomic<const char*> step{"throwing its frames away"};
+    };
+    const auto parts = std::make_shared<Parts>();
+    parts->transform.Swap(transform);
+    parts->activate.Swap(activate);
+    parts->events.Swap(events);
+    const auto close = [parts] {
+        std::unique_ptr<Runtime> runtime;       // Media Foundation stays up for as long as this takes
+        try { runtime = std::make_unique<Runtime>(); } catch (const Failure&) {}
+        if (parts->transform) {
+            parts->transform->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+            parts->step = "ending its stream";
+            parts->transform->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+        }
+        parts->step = "shutting down";
+        if (parts->activate) parts->activate->ShutdownObject();
+        parts->step = "being released";
+        parts->events.Reset();
+        parts->transform.Reset();
+        parts->activate.Reset();
+    };
+    const std::string source = LogSource();
+    if (Closings().Run(close, kCloseWait, [source](std::chrono::milliseconds took) {
+            hostlog::Write("info", source, "The video encoder that was left behind closed after " + std::to_string(took.count()) + " ms");
+        }))
+        return;
+    hostlog::Write("warn", source, "The video encoder hangs while closing (" + std::string(parts->step.load()) +
+                                       "); it is left behind and nothing is lost (" + std::to_string(Closings().Running()) +
+                                       " left behind now)");
+}
+
 // A Media Foundation encoder driven directly, into the MKV: a graphics card's (asynchronous: events say when it takes
 // a frame and has one) or a synchronous one such as Windows' H.264.
 class MfMkvEncoder final : public VideoEncoderBase {
 public:
     MfMkvEncoder(const Options& options, IStream* stream, int64_t start) : VideoEncoderBase(options, stream, start) {}
     ~MfMkvEncoder() override {
-        if (activate_) activate_->ShutdownObject();
+        CloseEncoder(transform_, activate_, events_);
     }
     void Open() {
         const Options options = options_;
@@ -1573,6 +1621,8 @@ std::unique_ptr<IVideoEncoder> MakeSvtAv1Encoder(const Options& options, IStream
     error = encoder->Error();
     return nullptr;
 }
+
+unsigned EncodersLeftBehind() { return Closings().Running(); }
 
 std::unique_ptr<IVideoEncoder> MakeMfMkvEncoder(const Options& options, IStream* stream, int64_t start) {
     auto encoder = std::make_unique<MfMkvEncoder>(options, stream, start);

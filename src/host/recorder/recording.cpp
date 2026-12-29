@@ -44,10 +44,6 @@ constexpr int kMostReplaced = 3;
 // How often each video encoder hung since the game started; from this many on, the plugin is told to use another.
 std::map<std::string, int> gHangs;
 constexpr int kHangsBeforeAnother = 2;
-std::string EncoderKey(const Options& options) {
-    if (options.pyrowave) return "pyrowave";
-    return options.codec == Codec::H265 ? "h265" : options.codec == Codec::AV1 ? "av1" : "h264";
-}
 int gOwner = -1, gRun = -1, gGeneration = -1;
 // Each plugin's last recording and re-encode: they outlast its captures (see SavedPaths).
 std::map<int, std::shared_ptr<SavedPaths>> gPaths;
@@ -949,7 +945,7 @@ void ReplaceHungWorker() {
     // A run whose timer hasn't started (a reset, say) is begun once the new worker is ready; one under way not halfway.
     const bool begun = race::Active() || race::Complete();
     if (kept) EndPending();
-    else End(false, 0, begun ? "The attempt in progress is lost: the recorder hangs" : "This attempt waits for a new recorder: the last one hangs");
+    else End(false, 0, begun ? "The attempt in progress is lost: the recorder hangs" : "The recorder froze: a new one is started and records this attempt");
     const auto hung = gCapture;
     std::optional<CaptureState::LoweredSize> lowered;
     std::optional<CaptureState::LoweredFps> loweredFps;

@@ -24,6 +24,8 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 - A recorder that can't keep up goes straight down to a frame rate it managed, instead of one step a run.
 - A recorder that hung, in the graphics driver for example, stayed on "Starting" until it was turned off and on, and lost
   every run until then. It is now noticed after 15 seconds, or when a run is reset, and replaced, up to three times, and the log says what hung.
+- The recorder hung when a graphics card's encoder didn't return from being closed at the end of an attempt, seen with AMD's
+  H.264. It is now closed on a thread of its own, and left behind after 0.3 seconds. The next attempt is recorded as usual.
 - PyroWave was closed and opened again on the graphics card after every attempt, and a discarded video's memory was freed all
   at once. Both kept the recorder busy when a run was restarted.
 

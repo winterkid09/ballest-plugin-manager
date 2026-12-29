@@ -17,6 +17,8 @@ std::atomic<uint64_t> gSavedClip{0};
 int64_t gBegun = 0, gSavedCountdown = 0;     // when the attempt was begun, and the saved clip's countdown
 std::atomic<int> gEveryFrameMs{0};            // the same, for every one
 std::atomic<int> gPictures{0}, gFrames{0}, gRepeated{0};   // read back from the window, encoded, and encoded once more
+std::atomic<unsigned> gLeftBehind{0};          // encoders that hang while closing
+std::atomic<bool> gHangClosing{false};        // whether the next ones do
 std::atomic<bool> gHang{false};               // the stand-in encoder does not return while this is set
 std::atomic<int> gFrameMs{0};                 // how long the stand-in encoder takes for every fourth frame
 int gFailed = 0;
@@ -26,6 +28,7 @@ void Expect(bool ok, const char* what) {
     ++gFailed;
 }
 struct FakeEncoder final : recording::IVideoEncoder {
+    ~FakeEncoder() override { if (gHangClosing) ++gLeftBehind; }
     void Start(int64_t) override {}
     unsigned frames = 0;
     int shown = 0;
@@ -58,6 +61,7 @@ int64_t CaptureClock() {
     QueryPerformanceFrequency(&frequency);
     return static_cast<int64_t>(static_cast<double>(counter.QuadPart) * 1e7 / static_cast<double>(frequency.QuadPart));
 }
+unsigned EncodersLeftBehind() { return gLeftBehind; }
 Runtime::Runtime() {}
 Runtime::~Runtime() {}
 GameAudio::GameAudio() {}
@@ -252,6 +256,44 @@ void Hangs(const recording::Command& keep) {
     Expect(gSaved == 1, "a hang that ends after all still saves the kept PB");
 }
 
+// Encoders that hang while closing cost no run; the plugin is told to use another only at the fourth.
+void HangsClosing(const recording::Command& keep, const recording::Command& discard) {
+    using namespace recording;
+    gSaved = 0;
+    auto state = std::make_shared<CaptureState>();
+    state->plugin = "test";
+    state->options.width = 256;
+    state->options.height = 144;
+    state->options.reencodeMemory = true;
+    state->options.codec = Codec::H265;
+    std::thread worker([state] { CaptureLoop(state).Run(); });
+    const auto locked = [&](auto read) {
+        return WaitFor([&] { std::lock_guard lock(state->mutex); return read(); });
+    };
+    Expect(locked([&] { return state->ready; }), "the recorder gets ready before encoders hang closing");
+    gHangClosing = true;
+    for (unsigned i = 1; i <= 4; ++i) {
+        {
+            std::lock_guard lock(state->mutex);
+            state->commands.push_back({Command::Begin, Clip{1, L"unused.mkv", "map", 0, {}}, false, CaptureClock()});
+        }
+        Expect(locked([&] { return state->recording; }), "an attempt is recorded after encoders hung closing");
+        Sleep(50);
+        {
+            std::lock_guard lock(state->mutex);
+            state->commands.push_back(i == 2 ? keep : discard);
+            if (i == 2) ++state->finishing;
+        }
+        Expect(locked([&] { return !state->recording && state->ready; }), "and the recorder is ready again");
+        std::lock_guard lock(state->mutex);
+        Expect(state->frozenEncoder == (i < 4 ? "" : "h265"), "only the fourth is told to the plugin");
+    }
+    gHangClosing = false;
+    state->stop = true;
+    worker.join();
+    Expect(WaitFor([&] { return state->saves == 0; }) && gSaved == 1, "a kept PB is saved although its encoder hangs closing");
+}
+
 int main() {
     CreateDirectoryW(L"build\\capture-stop-test", nullptr);
     DeleteFileW(L"build\\capture-stop-test\\recordings.json");
@@ -276,6 +318,7 @@ int main() {
     const auto nothing = [](recording::CaptureState&) {};
     NeverStandsStill();
     Hangs(keep);
+    HangsClosing(keep, discard);
     Expect(KeepSlow(256, 144, 600, nothing).fps <= 360, "falling behind for long lowers the next attempt's frame rate to one it manages");
     const recording::Options smaller = KeepSlow(1280, 720, 60, nothing);
     Expect(smaller.fps == 60 && smaller.width == 960 && smaller.height == 540, "at the lowest rate it lowers the resolution");

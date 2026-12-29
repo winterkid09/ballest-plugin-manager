@@ -157,7 +157,7 @@ struct CaptureState {
     // rate because it could not keep up, before resorting to LoweredSize.
     struct LoweredFps { unsigned fromFps, fps; };
     std::optional<LoweredFps> loweredFps;
-    // The video encoder ("h264", "h265", "av1" or "pyrowave") that hung again: the plugin takes this and chooses another.
+    // The video encoder ("h264", "h265", "av1" or "pyrowave") that hung again, or often while closing: the plugin takes this and chooses another.
     std::string frozenEncoder;
     // The attempt under way kept falling behind: once it has ended, the loop lowers the rate or resolution before the next.
     bool lowerNext = false;
@@ -168,6 +168,12 @@ struct CaptureState {
     unsigned finishing = 0;     // Finish commands of kept runs not carried out yet
     std::function<bool(const uint8_t*, std::size_t)> rawFrameSink;
 };
+
+// The video encoder as plugins name it.
+inline std::string EncoderKey(const Options& options) {
+    if (options.pyrowave) return "pyrowave";
+    return options.codec == Codec::H265 ? "h265" : options.codec == Codec::AV1 ? "av1" : "h264";
+}
 
 int64_t CaptureClock();
 
