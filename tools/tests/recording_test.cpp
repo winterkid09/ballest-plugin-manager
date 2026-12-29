@@ -134,6 +134,12 @@ const Track& CurrentTrack() {
     return track;
 }
 }
+namespace recording::inputoverlay {
+bool gOn = false;
+unsigned gWidth = 0;
+void Frame(bool on, unsigned videoWidth, unsigned) { gOn = on, gWidth = videoWidth; }
+std::shared_ptr<const Timeline> GameTimeline() { return nullptr; }
+}
 namespace localrecords {
 int Medal(const std::string&) { return fixture::medal; }
 bool Read(const std::string& level, double* best, int*, int*) {
@@ -1172,6 +1178,19 @@ int main() {
     // Quick restarts share the leaderboard's answer; a later attempt asks again, and so does a WR or Top 10 criterion.
     recording::gFetch = recording::Fetch::None;
     Start();
+    // The input overlay goes with the plugin that asked for it, at the size its recordings have.
+    recording::Frame();
+    assert(!recording::inputoverlay::gOn);
+    recording::gLeaving = false;             // (Shutdown was tried above)
+    recording::SetInputOverlay("another-plugin", true);
+    recording::Frame();
+    assert(!recording::inputoverlay::gOn);
+    recording::SetInputOverlay(recording::gPlugin, true);
+    recording::Frame();
+    assert(recording::inputoverlay::gOn && recording::inputoverlay::gWidth == recording::gCapture->options.width);
+    recording::SetInputOverlay(recording::gPlugin, false);
+    recording::Frame();
+    assert(!recording::inputoverlay::gOn);
     const uint64_t asked = recording::gFetchId;
     Restart();
     assert(recording::gFetchId == asked);

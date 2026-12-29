@@ -23,6 +23,7 @@
 #include "../game.hpp"
 #include "../ghosts.hpp"
 #include "history.hpp"
+#include "input_overlay.hpp"
 #include "common.hpp"
 #include "intro_parts.hpp"
 #include "reencode.hpp"
@@ -210,6 +211,8 @@ constexpr double kFirstRunFactor = 1.5;
 // What a recording has besides the run: the countdown and the results.
 constexpr double kAroundRunSeconds = 5;
 std::set<std::string> gIntros;                  // the plugins whose re-encodes open with an intro
+bool gLeaving = false;                          // the game closes, or the host stopped working: nothing of the game is touched
+std::set<std::string> gInputOverlays;           // the plugins whose recordings have the input overlay though it is off
 Cutoffs MedalCutoffs() {
     const auto& track = race::CurrentTrack();
     Cutoffs cutoffs;
@@ -639,6 +642,7 @@ void NewCapture(int owner, const std::string& plugin, const Options& options) {
     gCapture->plugin = plugin;
     gCapture->options = options;
     gCapture->paths = gPaths.try_emplace(owner, gCapture->paths).first->second;
+    gCapture->inputOverlay = inputoverlay::GameTimeline();
     gOwner = owner;
     gStallWatch.Reset();
 }
@@ -920,6 +924,10 @@ void SetIntro(const std::string& plugin, bool on) {
     if (on) gIntros.insert(plugin);
     else gIntros.erase(plugin);
 }
+void SetInputOverlay(const std::string& plugin, bool on) {
+    if (on) gInputOverlays.insert(plugin);
+    else gInputOverlays.erase(plugin);
+}
 
 void RemoveOwner(int owner) {
     if (!Owns(owner)) return;
@@ -932,6 +940,7 @@ void RemoveOwner(int owner) {
 
 void Shutdown() {
     RemoveOwner(gOwner);
+    gLeaving = true;
     Frame();
     // No more frames to say when a race ends: the re-encodes still going stop waiting for one.
     history::RunActive() = false;
@@ -997,6 +1006,16 @@ void Frame() {
         std::lock_guard lock(retired->mutex);
         if (!retired->error.empty() && retired->error != retired->loggedError) hostlog::Write("warn", "recorder", retired->error);
         it = gRetiring.erase(it);
+    }
+    if (!gLeaving) {
+        const bool overlay = gCapture && !gCapture->finished && gInputOverlays.count(gPlugin) && !race::EditorTesting();
+        unsigned width = 0, height = 0;
+        if (overlay) {
+            std::lock_guard lock(gCapture->mutex);
+            width = gCapture->options.width;
+            height = gCapture->options.height;
+        }
+        inputoverlay::Frame(overlay, width, height);
     }
     if (!gCapture) return;
     if (gCapture->finished || !gCapture->watched) gStallWatch.Reset();

@@ -298,6 +298,13 @@ while a map loads, so a run kept while this was off has no intro, also when it i
 --
 Recording::SetIntro(true);
 
+== Recording::SetInputOverlay
+Whether the plugin's recordings show the game's own input overlay (the dots for steering and jumping) while the player has it
+turned off in the game's settings. It is only in the video, never on screen. While the player has it on, nothing is added, as
+the recording shows it anyway. Off until called, applies at once. Requires a host newer than 0.40.2.
+--
+Recording::SetInputOverlay(true);
+
 == Recording::ShowStatusDuringGameplay
 Whether the recorder's status (its icon with "ready", "recording" and so on) shows over the game while the player plays (true,
 also until called) or only while the cursor does, such as in the pause menu (false). Requires a host newer than 0.40.2.

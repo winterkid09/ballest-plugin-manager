@@ -63,6 +63,7 @@ public:
     ComPtr<ID3D11Texture2D> latest;
     ComPtr<detail::FrameSignal> arrived;  // its `event` is set when a frame arrives; the worker sleeps on it
     recording::winrt_abi::Size source{};
+    int64_t latestAt = 0;                 // when `latest` came on screen, by CaptureClock (0: Windows did not say)
     bool resized = false;
 
 private:

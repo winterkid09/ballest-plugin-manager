@@ -16,6 +16,9 @@
 #include <windows.h>
 
 namespace recording {
+namespace inputoverlay {
+class Timeline;
+}
 namespace intro {
 struct Image;
 struct Parts;
@@ -166,6 +169,9 @@ struct CaptureState {
     std::shared_ptr<SavedPaths> paths = std::make_shared<SavedPaths>();
     std::deque<Command> commands;
     unsigned finishing = 0;     // Finish commands of kept runs not carried out yet
+    // The game's input overlay as it was at each of the game's frames, to draw over the recorded ones (input_overlay.hpp);
+    // null: never.
+    std::shared_ptr<const inputoverlay::Timeline> inputOverlay;
     std::function<bool(const uint8_t*, std::size_t)> rawFrameSink;
 };
 

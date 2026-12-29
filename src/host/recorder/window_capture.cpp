@@ -229,6 +229,7 @@ bool WindowCapture::Poll() {
         Check(device->CreateTexture2D(&desc, nullptr, &latest), "create held capture frame");
     }
     context->CopyResource(latest.Get(), texture.Get());
+    if (FAILED(newest->Time(&latestAt))) latestAt = 0;
     Close(newest);
     return true;
 }

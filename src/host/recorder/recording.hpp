@@ -71,6 +71,9 @@ double StopTimeLimit(const std::string& timeLimit, const std::string& save);
 // and maker, the player and what the run achieved, that fades into the recording during the countdown (intro.hpp). Its
 // parts are gathered while the map loads, so runs kept while this was off have none, also when re-encoded again later.
 void SetIntro(const std::string& plugin, bool on);
+// Whether `plugin`'s recordings show the game's input overlay while the player has it turned off (input_overlay.hpp). While
+// it is on screen nothing is added: the recording has it anyway. Applies at once.
+void SetInputOverlay(const std::string& plugin, bool on);
 // Whether the recordings `plugin` makes from now on are re-encoded with a lower frame rate or picture when that is what it
 // takes to fit one file (FitProfile in reencode_plan.hpp). Not a re-encode asked for again from the history.
 void SetReencodeFit(const std::string& plugin, bool size, bool rate);

@@ -1,3 +1,4 @@
+#include "input_overlay.hpp"
 #include "capture_loop.hpp"
 #include "capture_check.hpp"
 #include "common.hpp"
@@ -281,6 +282,8 @@ void CaptureLoop::readBack() {
     // Only if the graphics card could not output P010: widen once per new frame, not for every repeated slot.
     if (encoder->TenBit() && held.size() == static_cast<size_t>(state->options.width) * state->options.height * 3 / 2)
         held = WidenTo10Bit(held, encoder->FullRange());
+    if (const auto overlay = state->inputOverlay ? state->inputOverlay->At(window->latestAt ? window->latestAt : CaptureClock()) : nullptr)
+        inputoverlay::Draw(held, state->options.width, state->options.height, encoder->FullRange(), *overlay);
     haveHeld = true;
     newFrame = false;
 }
