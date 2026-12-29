@@ -1,6 +1,7 @@
 // The game's input overlay put into the recording only, for a player who has it turned off on screen: pictures of its parts
 // (the field, the dot that shows the direction, the one for jumping), drawn over the frames after they were scaled and
 // before they are encoded, each where the game had it at that frame.
+// The same can be shown to the player instead, in a window of its own that no recording holds (overlay_window.hpp).
 // Pictures and times only: the game's part (drawing the game's own widget off screen) is in input_overlay_game.cpp.
 #pragma once
 
@@ -44,6 +45,9 @@ Placed PlaceOnVideo(int sourceWidth, int sourceHeight, unsigned videoWidth, unsi
 // `count` pictures side by side in one of count * width x height, taken apart. One with nothing in it is null.
 std::vector<std::shared_ptr<const Picture>> Apart(const uint8_t* bgra, unsigned count, unsigned width, unsigned height);
 
+// The parts one over the other, as a picture of the part of the video (or screen) from x, y on, width x height.
+Picture Flatten(const State& state, int x, int y, unsigned width, unsigned height);
+
 // What was shown when: the game thread says so for each frame it draws, the recorder's thread asks for the time of the
 // frame it encodes. Times are CaptureClock's.
 class Timeline {
@@ -67,9 +71,11 @@ private:
 };
 
 // --- the game's part (game thread only) -------------------------------------------------------------------------------
-// Every frame: `on` while a recorder that should have the overlay is there. Keeps a copy of the game's overlay that nobody
-// sees, and says on the timeline what it shows whenever the game would show its own but the player has it turned off.
-void Frame(bool on, unsigned videoWidth, unsigned videoHeight);
+// Every frame: `video` while a recorder that should have the overlay is there, `screen` while the player should see it. Keeps
+// a copy of the game's overlay that nobody sees. Whenever the game would show its own but it is off or hidden, what the copy
+// shows goes on the timeline, and into a window over the game. hideGames keeps the game's own off the screen, and so out of
+// the recordings, while the player has it on; it is back as soon as that is false.
+void Frame(bool video, unsigned videoWidth, unsigned videoHeight, bool screen, bool hideGames);
 std::shared_ptr<const Timeline> GameTimeline();
 
 }

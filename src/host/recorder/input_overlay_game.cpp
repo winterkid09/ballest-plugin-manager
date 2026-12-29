@@ -1,11 +1,13 @@
 // The game's part of input_overlay.hpp. The game's overlay is the widget MovementAxisHUD in the race UI: its class
 // (BallestMovementAxisWidget) reads what the ball is steered with every frame, moves a dot in a field and lights another at
 // a jump. Turned off it is collapsed and does nothing. So the recorder has copies of its own:
-//   * one on the screen at no opacity, turned on: it moves its dots like the game's own would, and they are read each frame
+//   * one on the screen that draws nothing, turned on: it moves its dots like the game's own would, and they are read each frame
 //   * for the pictures, one for each part of the widget with the others hidden, drawn once into a render target off screen
 //     (reading that back makes the game wait for the graphics card, so it is done between runs and kept)
+// The setting's own window over the game shows the same parts to the player.
 #include "input_overlay.hpp"
 #include "native_capture.hpp"
+#include "overlay_window.hpp"
 
 #include "../engine.hpp"
 #include "../game.hpp"
@@ -46,10 +48,13 @@ struct Piece {
 std::vector<Piece> gPieces;                     // the live copy's
 
 // The parts' pictures: kept from map to map while the size stays.
-std::vector<std::shared_ptr<const Picture>> gPictures;
-double gPicturesScale = 0;
-int gPictureMargin = 0, gTries = 0;
-double gTriedScale = 0;
+struct Pictures {
+    std::vector<std::shared_ptr<const Picture>> parts;
+    double scale = 0, triedScale = 0;
+    int margin = 0, tries = 0;
+    unsigned cellWidth = 0, cellHeight = 0;     // of each, with the margin around it
+};
+Pictures gForVideo, gForScreen;                 // they differ in size when the recording does from the game's window
 
 struct Studio {                                 // where the pictures are being made
     eng::Weak actor, component;
@@ -57,9 +62,11 @@ struct Studio {                                 // where the pictures are being 
     double scale = 0;
     unsigned cellWidth = 0, cellHeight = 0;
     int margin = 0, frames = 0;
+    Pictures* makes = nullptr;
 };
 Studio gStudio;
-Shown gLast;
+Shown gLast, gLastOnScreen;
+std::shared_ptr<const overlaywindow::Image> gOnScreen;
 
 void Say(const char* level, const std::string& text) { hostlog::Write(level, "recorder", "Input overlay: " + text); }
 void WarnOnce(bool& said, const std::string& text) {
@@ -121,6 +128,22 @@ Obj Original() {
 // On screen by the game itself: then the recording has it already.
 bool OnScreen(Obj original) {
     return eng::Call(original, "IsInputDisplayEnabled").ReturnBool() && Visible(original) && Opacity(original) > 0.01f;
+}
+
+// `widget` draws nothing any more but keeps its size. No opacity does that: the outline of a rounded box can be drawn at
+// an opacity of its own, whatever the widget's is, and then a ring in the middle of the screen follows the stick.
+void DrawNothing(Obj widget) {
+    static Obj borderClass = eng::FindClass("Border"), imageClass = eng::FindClass("Image");
+    const bool border = eng::IsA(widget, borderClass);
+    if (!border && !eng::IsA(widget, imageClass)) return;
+    const char* name = border ? "Background" : "Brush";
+    const eng::Prop brush = eng::FindProp(eng::ClassOf(widget), name);
+    const int drawAs = eng::NestedOffset(eng::ClassOf(widget), {name, "DrawAs"});
+    if (!brush || drawAs < brush.offset || drawAs >= brush.offset + brush.size || !widget[drawAs]) return;
+    std::vector<uint8_t> bytes(widget + brush.offset, widget + brush.offset + brush.size);
+    bytes[static_cast<size_t>(drawAs - brush.offset)] = 0;      // ESlateBrushDrawType::NoDrawType
+    eng::Params set(eng::FunctionOn(widget, "SetBrush"));
+    if (set.SetArg(0, bytes.data(), bytes.size())) eng::Invoke(widget, set);
 }
 
 Obj Copy(Obj controller, Obj original) {
@@ -256,12 +279,13 @@ void Pose(Obj copy, size_t i) {
             eng::Call(widget, "SetRenderTranslation", w::Vec2{0, 0});
         }
 }
-bool OpenStudio(Obj original, w::Vec2 size, double scale) {
+bool OpenStudio(Obj original, w::Vec2 size, double scale, Pictures& makes) {
     Obj controller = game::PlayerController(), statics = eng::FindCdo("GameplayStatics");
     Obj actorClass = eng::FindClass("Actor"), componentClass = eng::FindClass("WidgetComponent");
     if (!controller || !statics || !actorClass || !componentClass) return false;
     Studio studio;
     studio.scale = scale;
+    studio.makes = &makes;
     studio.margin = static_cast<int>(std::ceil(kAround * scale));
     studio.cellWidth = static_cast<unsigned>(std::ceil(size.x * scale)) + 2 * static_cast<unsigned>(studio.margin);
     studio.cellHeight = static_cast<unsigned>(std::ceil(size.y * scale)) + 2 * static_cast<unsigned>(studio.margin);
@@ -357,40 +381,49 @@ bool TakePictures() {
     if (!samples.data || samples.num < width * height) return false;
     auto pictures = Apart(samples.data, count, gStudio.cellWidth, gStudio.cellHeight);
     if (std::none_of(pictures.begin(), pictures.end(), [](const auto& p) { return p != nullptr; })) return false;
-    gPictures = std::move(pictures);
-    gPicturesScale = gStudio.scale;
-    gPictureMargin = gStudio.margin;
+    Pictures& made = *gStudio.makes;
+    made.parts = std::move(pictures);
+    made.scale = gStudio.scale;
+    made.margin = gStudio.margin;
+    made.cellWidth = gStudio.cellWidth;
+    made.cellHeight = gStudio.cellHeight;
     return true;
 }
 bool SameScale(double a, double b) { return std::abs(a - b) < 0.001 * std::max(a, b); }
-// Makes the pictures for this size over some frames, never during a run. True while there are any that fit.
-bool HavePictures(Obj original, w::Vec2 size, double scale) {
-    if (gPictures.size() == gPieces.size() && SameScale(gPicturesScale, scale)) return true;
-    if (race::Active()) return false;
-    if (!SameScale(gTriedScale, scale)) {
-        CloseStudio();
-        gTriedScale = scale;
-        gTries = 0;
+// Makes the pictures for this size over some frames, never during a run, one set at a time. True while there are any that fit.
+bool Have(Pictures& pictures, Pictures& other, Obj original, w::Vec2 size, double scale) {
+    const auto fits = [&](const Pictures& p) { return p.parts.size() == gPieces.size() && SameScale(p.scale, scale); };
+    if (fits(pictures)) return true;
+    if (fits(other)) {
+        pictures = other;
+        return true;
     }
-    if (gTries >= kMostTries) return false;
+    if (race::Active()) return false;
+    if (eng::Get(gStudio.actor) && gStudio.makes != &pictures) return false;
+    if (!SameScale(pictures.triedScale, scale)) {
+        CloseStudio();
+        pictures.triedScale = scale;
+        pictures.tries = 0;
+    }
+    if (pictures.tries >= kMostTries) return false;
     if (!eng::Get(gStudio.actor)) {
         gStudio = {};
-        if (!OpenStudio(original, size, scale)) {
+        if (!OpenStudio(original, size, scale, pictures)) {
             CloseStudio();
-            if (++gTries == kMostTries) Say("warn", "the game would not draw it for the recorder, so videos don't have it");
+            if (++pictures.tries == kMostTries) Say("warn", "the game would not draw it for the recorder, so it isn't shown");
             return false;
         }
     }
     for (size_t i = 0; i < gStudio.copies.size(); ++i)
         if (Obj copy = eng::Get(gStudio.copies[i])) Pose(copy, i);
-    if (++gStudio.frames < kFramesToDraw * (gTries + 1)) return false;
+    if (++gStudio.frames < kFramesToDraw * (pictures.tries + 1)) return false;
     const bool taken = TakePictures();
     if (taken) {
         std::string text = "pictures made at scale " + std::to_string(scale) + ", " + std::to_string(gStudio.cellWidth) + "x" +
                            std::to_string(gStudio.cellHeight) + ", with something in them:";
-        for (const auto& p : gPictures) text += p ? " yes" : " no";
+        for (const auto& p : pictures.parts) text += p ? " yes" : " no";
         Say("info", text);
-    } else if (++gTries == kMostTries) Say("warn", "its pictures came out empty, so videos don't have it");
+    } else if (++pictures.tries == kMostTries) Say("warn", "its pictures came out empty, so it isn't shown");
     CloseStudio();
     return taken;
 }
@@ -404,6 +437,8 @@ void RemoveLive() {
 Obj Live(Obj original) {
     if (Obj live = eng::Get(gLive)) {
         TurnOn(live, true);                                     // the game turns it off when settings are applied
+        for (const auto& piece : gPieces)
+            if (Obj widget = eng::Get(piece.widget)) DrawNothing(widget);       // (does nothing while it is so already)
         return live;
     }
     gPieces.clear();
@@ -416,6 +451,8 @@ Obj Live(Obj original) {
     gLive = eng::MakeWeak(live);
     std::string names;
     gPieces = PiecesOf(live, &names);
+    for (const auto& piece : gPieces)
+        if (Obj widget = eng::Get(piece.widget)) DrawNothing(widget);
     if (gPieces.size() > kMostParts) gPieces.resize(kMostParts);
     static bool said = false;
     if (!std::exchange(said, true)) Say("info", "a copy for the recording, of " + (names.empty() ? std::string("nothing") : names));
@@ -438,23 +475,11 @@ void WatchForLife(const std::vector<Part>& parts) {
         Say("warn", "the copy does not follow the player's input");
     }
 }
-Shown Now(Obj original, unsigned videoWidth, unsigned videoHeight) {
-    Obj live = Live(original);
-    if (!live || gPieces.empty()) return nullptr;
-    const w::Vec2 size = eng::Call(live, "GetDesiredSize").ReturnAs<w::Vec2>(w::Vec2{0, 0});
-    POINT picture{};
-    SIZE window{};
-    Area area;
-    if (size.x < 1 || size.y < 1 || !WhereItWouldBe(original, size, &area) || !Captured(&picture, &window)) return nullptr;
-    const Placed placed = PlaceOnVideo(window.cx, window.cy, videoWidth, videoHeight);
-    const double scale = area.scale * placed.scale;             // the video's pixels per unit
-    if (scale < 0.05 || !HavePictures(original, size, scale)) return nullptr;
-    if (!SurroundingsShown(original)) return nullptr;
-    State state{videoWidth, videoHeight, {}};
-    const double left = placed.x + (picture.x + area.x) * placed.scale - gPictureMargin;
-    const double top = placed.y + (picture.y + area.y) * placed.scale - gPictureMargin;
+// Where the parts are, with the widget's top left at x, y of the picture they go on and `scale` of its pixels per unit.
+Shown Parts(const Pictures& pictures, double x, double y, double scale, unsigned width, unsigned height, const Shown& last) {
+    State state{width, height, {}};
     for (size_t i = 0; i < gPieces.size(); ++i) {
-        if (!gPictures[i]) continue;
+        if (!pictures.parts[i]) continue;
         w::Vec2 at{0, 0};
         float opacity = 1;
         for (const auto& weak : gPieces[i].chain) {
@@ -465,31 +490,112 @@ Shown Now(Obj original, unsigned videoWidth, unsigned videoHeight) {
             at.x += by.x, at.y += by.y;
             opacity *= Opacity(widget);
         }
-        state.parts.push_back({gPictures[i], static_cast<int>(std::lround(left + at.x * scale)), static_cast<int>(std::lround(top + at.y * scale)), opacity});
+        state.parts.push_back({pictures.parts[i], static_cast<int>(std::lround(x - pictures.margin + at.x * scale)),
+                               static_cast<int>(std::lround(y - pictures.margin + at.y * scale)), opacity});
     }
     WatchForLife(state.parts);
-    if (gLast && *gLast == state) return gLast;
+    if (last && *last == state) return last;
     return std::make_shared<const State>(std::move(state));
+}
+// What the recording shows, and what the window over the game does.
+struct Both { Shown video, screen; Area area; };
+Both Now(Obj original, bool video, unsigned videoWidth, unsigned videoHeight, bool screen) {
+    Both now;
+    Obj live = Live(original);
+    if (!live || gPieces.empty()) return now;
+    const w::Vec2 size = eng::Call(live, "GetDesiredSize").ReturnAs<w::Vec2>(w::Vec2{0, 0});
+    if (size.x < 1 || size.y < 1 || !WhereItWouldBe(original, size, &now.area) || now.area.scale < 0.05) return now;
+    const Area& area = now.area;
+    POINT picture{};
+    SIZE window{};
+    const Placed placed = video && Captured(&picture, &window) ? PlaceOnVideo(window.cx, window.cy, videoWidth, videoHeight) : Placed{};
+    const double scale = area.scale * placed.scale;             // the video's pixels per unit
+    // Pictures begun for the one that isn't wanted any more would keep the other from getting any.
+    if ((!video && gStudio.makes == &gForVideo) || (!screen && gStudio.makes == &gForScreen)) CloseStudio();
+    const bool forVideo = scale >= 0.05 && Have(gForVideo, gForScreen, original, size, scale);
+    const bool forScreen = screen && Have(gForScreen, gForVideo, original, size, area.scale);
+    if ((!forVideo && !forScreen) || !SurroundingsShown(original)) return now;
+    if (forVideo)
+        now.video = Parts(gForVideo, placed.x + (picture.x + area.x) * placed.scale, placed.y + (picture.y + area.y) * placed.scale,
+                          scale, videoWidth, videoHeight, gLast);
+    if (forScreen) now.screen = Parts(gForScreen, area.x, area.y, area.scale, 0, 0, gLastOnScreen);
+    return now;
+}
+
+// --- the window over the game ----------------------------------------------------------------------------------------------
+void HideWindow() {
+    gLastOnScreen = nullptr;
+    gOnScreen = nullptr;
+    overlaywindow::Show(nullptr, 0, 0);
+}
+std::shared_ptr<const overlaywindow::Image> ImageOf(const Picture& picture) {
+    auto image = std::make_shared<overlaywindow::Image>();
+    image->width = static_cast<int>(picture.width);
+    image->height = static_cast<int>(picture.height);
+    image->pixels.resize(static_cast<size_t>(picture.width) * picture.height);
+    std::memcpy(image->pixels.data(), picture.bgra.data(), image->pixels.size() * 4);
+    return image;
+}
+// Only with the game in front: a window on top would otherwise float over what the player switched to.
+bool GameOnTop(POINT* corner) {
+    const auto handle = static_cast<HWND>(game::WindowHandle());
+    *corner = {0, 0};
+    return handle && game::InFront() && !IsIconic(handle) && ClientToScreen(handle, corner);
+}
+void ShowParts(const Shown& shown, const Area& area) {
+    POINT corner;
+    if (!shown || !GameOnTop(&corner)) {
+        HideWindow();
+        return;
+    }
+    // The dots stay inside the widget, so the window is as big as that.
+    const int x = static_cast<int>(std::lround(area.x - gForScreen.margin)), y = static_cast<int>(std::lround(area.y - gForScreen.margin));
+    if (shown != gLastOnScreen || !gOnScreen) gOnScreen = ImageOf(Flatten(*shown, x, y, gForScreen.cellWidth, gForScreen.cellHeight));
+    gLastOnScreen = shown;
+    overlaywindow::Show(gOnScreen, corner.x + x, corner.y + y);
+}
+
+// --- the game's own ----------------------------------------------------------------------------------------------------------
+eng::Weak gHidden;                              // the game's overlay while it is kept off the screen
+uint8_t gShownAs = 0;                           // and the visibility it had
+// Takes the game's overlay off the screen while the player has it on, or puts it back. Neither the player's setting nor the
+// widget's own switch is touched, so that switch keeps saying what the player wants and there is nothing to undo in a file.
+void HideGames(Obj original, bool hide) {
+    const bool on = eng::Call(original, "IsInputDisplayEnabled").ReturnBool();
+    if (hide && on && Visible(original)) {      // (again when the game shows it anew, as after its settings changed)
+        static bool said = false;
+        if (!std::exchange(said, true)) Say("info", "the game's own is hidden, as the two settings here decide where it shows");
+        gShownAs = Visibility(original);
+        gHidden = eng::MakeWeak(original);
+        w::SetVisibility(original, w::kCollapsed);
+    } else if (!hide && eng::Get(gHidden) == original) {
+        if (on) w::SetVisibility(original, gShownAs);
+        gHidden = {};
+    }
 }
 }
 
 std::shared_ptr<const Timeline> GameTimeline() { return gTimeline; }
 
-void Frame(bool on, unsigned videoWidth, unsigned videoHeight) {
+void Frame(bool video, unsigned videoWidth, unsigned videoHeight, bool screen, bool hideGames) {
     static bool wasOn = false;
     if (gGeneration != game::Generation()) {                    // a new map: what was made in the old one went with it
         gGeneration = game::Generation();
-        gOriginal = gLive = {};
+        gOriginal = gLive = gHidden = {};
         gPieces.clear();
         gStudio = {};
         gNextLook = 0;
+        HideWindow();
     }
-    if (!on || !race::OnTrack()) {
+    if (hideGames || eng::Get(gHidden))
+        if (Obj original = race::OnTrack() ? Original() : nullptr) HideGames(original, hideGames);
+    if ((!video && !screen) || !race::OnTrack()) {
         if (wasOn) {
             RemoveLive();
             CloseStudio();
             gTimeline->Clear();
             gLast = nullptr;
+            HideWindow();
         }
         wasOn = false;
         return;
@@ -500,8 +606,11 @@ void Frame(bool on, unsigned videoWidth, unsigned videoHeight) {
         RemoveLive();
         CloseStudio();
         gLast = nullptr;
+        HideWindow();
     } else {
-        gLast = Now(original, videoWidth, videoHeight);
+        const Both now = Now(original, video, videoWidth, videoHeight, screen);
+        gLast = now.video;
+        ShowParts(now.screen, now.area);
     }
     gTimeline->Set(CaptureClock(), gLast);
 }

@@ -81,6 +81,31 @@ void Draw(Bytes& frame, unsigned width, unsigned height, bool fullRange, const S
     for (const Part& part : state.parts) DrawPart(frame, width, height, fullRange, part);
 }
 
+Picture Flatten(const State& state, int x, int y, unsigned width, unsigned height) {
+    Picture out{width, height, Bytes(static_cast<size_t>(width) * height * 4)};
+    for (const Part& part : state.parts) {
+        if (!part.picture || !(part.opacity > 0)) continue;
+        const Picture& in = *part.picture;
+        if (in.bgra.size() < static_cast<size_t>(in.width) * in.height * 4) continue;
+        const auto opacity = static_cast<unsigned>(std::lround(std::min(part.opacity, 1.0f) * 255));
+        for (unsigned row = 0; row < in.height; ++row) {
+            const int64_t toY = int64_t{part.y} + row - y;
+            if (toY < 0 || toY >= height) continue;
+            for (unsigned column = 0; column < in.width; ++column) {
+                const int64_t toX = int64_t{part.x} + column - x;
+                if (toX < 0 || toX >= width) continue;
+                const uint8_t* from = &in.bgra[(static_cast<size_t>(row) * in.width + column) * 4];
+                if (!from[3]) continue;
+                uint8_t* to = &out.bgra[(static_cast<size_t>(toY) * width + static_cast<size_t>(toX)) * 4];
+                const unsigned rest = 255 - (from[3] * opacity + 127) / 255;
+                for (int c = 0; c < 4; ++c)
+                    to[c] = static_cast<uint8_t>(std::min(255u, (from[c] * opacity + 127) / 255 + (to[c] * rest + 127) / 255));
+            }
+        }
+    }
+    return out;
+}
+
 Placed PlaceOnVideo(int sourceWidth, int sourceHeight, unsigned videoWidth, unsigned videoHeight) {
     if (sourceWidth <= 0 || sourceHeight <= 0 || !videoWidth || !videoHeight) return {};
     const double scale = std::min(double(videoWidth) / sourceWidth, double(videoHeight) / sourceHeight);

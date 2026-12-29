@@ -298,12 +298,14 @@ while a map loads, so a run kept while this was off has no intro, also when it i
 --
 Recording::SetIntro(true);
 
-== Recording::SetInputOverlay
-Whether the plugin's recordings show the game's own input overlay (the dots for steering and jumping) while the player has it
-turned off in the game's settings. It is only in the video, never on screen. While the player has it on, nothing is added, as
-the recording shows it anyway. Off until called, applies at once. Requires a host newer than 0.40.2.
+== Recording::ShowInputOverlay
+Where the game's input overlay (steering and jumping) shows, whatever the player's own setting for it in the game is: on the
+screen while they play, in this plugin's recordings, both or neither. On the screen it is in a window over the game,
+which recordings don't have and which works with the recorder off too. With just one of the two on, the game's own overlay is
+hidden while the player has it on, because it would be in both. With both off, the game's shows or not as the player set it.
+The player's setting is never changed, and all of this ends when the plugin is turned off. Requires a host newer than 0.40.2.
 --
-Recording::SetInputOverlay(true);
+Recording::ShowInputOverlay(true, false);       // the player sees it, recordings don't have it
 
 == Recording::ShowStatusDuringGameplay
 Whether the recorder's status (its icon with "ready", "recording" and so on) shows over the game while the player plays (true,
@@ -522,7 +524,7 @@ Recording::KeepSources(1024, 10240, 10240, 10240, 10240, 102400, 102400);
 == Recording::SaveSource
 Writes a recording that is only in memory to its file, in the background, so the game can be closed before it has been re-encoded
 (its re-encode then goes on at the next start). `HistorySource` says `disk` once it is there. False when it
-is not in memory.
+is not in memory. It is kept then: a re-encode never deletes it, whatever `Enable` and `KeepSources` say.
 --
 if (save.Clicked()) Recording::SaveSource(source);
 

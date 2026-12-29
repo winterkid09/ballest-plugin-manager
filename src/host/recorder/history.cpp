@@ -209,7 +209,7 @@ void WriteFileLocked() {
                 std::to_string(s.recordedAt) + ",\"path\":" + Quote(Utf8(s.path)) + ",\"state\":\"" + Name(s.state) +
                 "\",\"bytes\":" + std::to_string(s.bytes) + ",\"error\":" + Quote(s.error) + ",\"achievement\":\"" +
                 Name(s.achievement) + "\",\"rank\":" + std::to_string(s.rank) +
-                (s.countdown < 0 ? "" : ",\"countdown\":" + std::to_string(s.countdown)) +
+                (s.keep ? ",\"keep\":1" : "") + (s.countdown < 0 ? "" : ",\"countdown\":" + std::to_string(s.countdown)) +
                 ",\"options\":" + Write(s.options) + "}";
     }
     text += "],\"reencodes\":[";
@@ -286,6 +286,7 @@ void LoadLocked() {
             s.achievement = AchievementFrom(v.Str("achievement"));
             s.rank = static_cast<int>(std::min<uint64_t>(Number(v, "rank"), 10));
             s.countdown = static_cast<int64_t>(Number(v, "countdown", UINT64_MAX));     // (-1 without one)
+            s.keep = Number(v, "keep") != 0;
             const std::string state = v.Str("state");
             s.state = state == "disk" ? SourceState::Disk : state == "removed" ? SourceState::Removed : SourceState::Lost;
             if (state == "saving" || state == "memory") s.error = "The game closed before this recording was saved to disk";
@@ -1034,11 +1035,20 @@ bool MayDelete(uint64_t source) {
     std::lock_guard lock(gLock);
     LoadLocked();
     const Source* s = SourceAt(source);
-    if (!s) return false;
+    if (!s || s->keep) return false;
     const auto sizes = gKeepSizes.find(s->plugin);
     if (sizes == gKeepSizes.end()) return true;
     const KeepSizes& largest = sizes->second;
     return s->bytes > largest[std::min(static_cast<size_t>(s->achievement), largest.size() - 1)];
+}
+
+void Keep(uint64_t source) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    Source* s = SourceAt(source);
+    if (!s || s->keep) return;
+    s->keep = true;
+    ChangedLocked();
 }
 
 // --- sources in memory ---------------------------------------------------------------------------------------------------

@@ -135,9 +135,11 @@ const Track& CurrentTrack() {
 }
 }
 namespace recording::inputoverlay {
-bool gOn = false;
+bool gOn = false, gOnScreen = false, gHides = false;
 unsigned gWidth = 0;
-void Frame(bool on, unsigned videoWidth, unsigned) { gOn = on, gWidth = videoWidth; }
+void Frame(bool on, unsigned videoWidth, unsigned, bool screen, bool hideGames) {
+    gOn = on, gWidth = videoWidth, gOnScreen = screen, gHides = hideGames;
+}
 std::shared_ptr<const Timeline> GameTimeline() { return nullptr; }
 }
 namespace localrecords {
@@ -1182,15 +1184,19 @@ int main() {
     recording::Frame();
     assert(!recording::inputoverlay::gOn);
     recording::gLeaving = false;             // (Shutdown was tried above)
-    recording::SetInputOverlay("another-plugin", true);
-    recording::Frame();
-    assert(!recording::inputoverlay::gOn);
-    recording::SetInputOverlay(recording::gPlugin, true);
-    recording::Frame();
-    assert(recording::inputoverlay::gOn && recording::inputoverlay::gWidth == recording::gCapture->options.width);
-    recording::SetInputOverlay(recording::gPlugin, false);
-    recording::Frame();
-    assert(!recording::inputoverlay::gOn);
+    const auto shows = [&](int owner, bool duringGameplay, bool inRecordings) {
+        namespace o = recording::inputoverlay;
+        recording::ShowInputOverlay(owner, duringGameplay, inRecordings);
+        recording::Frame();
+        return std::string(o::gOn ? "video " : "") + (o::gOnScreen ? "screen " : "") + (o::gHides ? "hides" : "");
+    };
+    const int own = recording::gOwner, other = own + 1;
+    assert(shows(other, false, true) == "hides" && shows(other, false, false).empty());     // (not that plugin's recording)
+    // The four combinations. The game's own is both on screen and recorded, so it is hidden when only one is wanted.
+    assert(shows(own, false, true) == "video hides" && recording::inputoverlay::gWidth == recording::gCapture->options.width);
+    assert(shows(own, true, true) == "video screen ");
+    assert(shows(own, true, false) == "screen hides");
+    assert(shows(own, false, false).empty());
     const uint64_t asked = recording::gFetchId;
     Restart();
     assert(recording::gFetchId == asked);

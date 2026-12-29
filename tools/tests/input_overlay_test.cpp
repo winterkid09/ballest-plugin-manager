@@ -115,6 +115,19 @@ int main() {
     Expect(apart.size() == 3 && !apart[0] && !apart[2], "empty pictures are none");
     Expect(apart[1] && apart[1]->width == 2 && apart[1]->bgra[2 * 4 + 3] == 9, "the right part of the strip");
 
+    State flat = Filled(1, 1, 2, 2, 100, 100, 100, 128);
+    Picture one = Flatten(flat, 0, 0, 4, 3);
+    const auto pixel = [&](unsigned x, unsigned y) { return &one.bgra[(y * 4 + x) * 4]; };
+    Expect(one.bgra.size() == 48 && pixel(1, 1)[0] == 100 && pixel(2, 2)[3] == 128 && pixel(0, 0)[3] == 0 && pixel(3, 1)[3] == 0, "one part, in its place");
+    flat.parts.push_back(Filled(2, 1, 4, 1, 255, 0, 0, 255).parts[0]);
+    one = Flatten(flat, 0, 0, 4, 3);
+    Expect(pixel(2, 1)[0] == 255 && pixel(2, 1)[1] == 0 && pixel(2, 1)[3] == 255 && pixel(1, 1)[0] == 100, "the later part covers the first");
+    flat.parts[1].opacity = 0.5f;
+    one = Flatten(flat, 0, 0, 4, 3);
+    Expect(Near(pixel(2, 1)[1], 50) && Near(pixel(2, 1)[3], 192), "half of it lets half of the first through");
+    one = Flatten(flat, 2, 1, 4, 3);
+    Expect(pixel(0, 0)[3] == Flatten(flat, 0, 0, 4, 3).bgra[(4 + 2) * 4 + 3], "another corner moves the picture");
+
     if (gFailed) return 1;
     std::printf("input_overlay_test: all checks passed\n");
     return 0;

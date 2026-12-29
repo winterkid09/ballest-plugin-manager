@@ -201,6 +201,7 @@ void Stop(Plugin& p, const std::string& why) {
     const int index = static_cast<int>(&p - gPlugins.data());
     gStoppedToUndo.insert(index);
     recording::RemoveOwner(index);
+    recording::ShowInputOverlay(index, false, false);
     ui::HideOwner(index);
     game::RequestCursor(index, false);
     together::PluginStopped(index);     // a session its plugin no longer runs ends (its windows are gone)
@@ -577,6 +578,7 @@ void Release(size_t i) {
     pluginnet::RemoveOwner(static_cast<int>(i));
     screen::RemoveOwner(static_cast<int>(i));
     recording::RemoveOwner(static_cast<int>(i));
+    recording::ShowInputOverlay(static_cast<int>(i), false, false);
     steam::ForgetWebTicket(static_cast<int>(i));
     splitref::Clear(static_cast<int>(i));
 }

@@ -10,7 +10,8 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 
 - `Recording::ShowStatusDuringGameplay`: the recorder's status can be hidden while playing, and then shows only with the
   cursor.
-- `Recording::SetInputOverlay`: recordings can show the game's own input overlay while the player has it turned off on screen.
+- `Recording::ShowInputOverlay`: the game's input overlay can show only while playing, only in recordings, or in both, whatever
+  the player's own setting for it is.
 - `Recording::FrozenEncoder`: tells a plugin that a video encoder hung again, so that it can choose another.
 - The log says after every recording how long the game's longest frame was.
 - `TextArea.SetLineColor` and `TextArea.ScrollToLine`: a scrolling text box can show lines in other colours and go to one.
@@ -20,6 +21,7 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 
 ### Fixed
 
+- A source recording saved with `Recording::SaveSource` was still deleted when its re-encode finished. It is now kept.
 - A recording at a frame rate the computer can't manage nearly stood still: every missed frame was encoded again as a copy of
   the one before, which put the recorder further behind. Missed frames are now left out.
 - A recorder that can't keep up goes straight down to a frame rate it managed, instead of one step a run.

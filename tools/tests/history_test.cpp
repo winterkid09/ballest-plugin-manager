@@ -779,6 +779,11 @@ void KeepSizes() {
     const uint64_t pb = add(A::PersonalBest, 11);
     history::Drop(history::AddJob(pb, Settings()), "test");
     assert(history::MayDelete(pb));
+    // One the player saved to disk themselves is kept, in a later session too.
+    const uint64_t asked = add(A::None, 500);
+    assert(history::MayDelete(asked));
+    history::Keep(asked);
+    assert(!history::MayDelete(asked) && SourceOf(asked).keep && !SourceOf(pb).keep);
     // What the run achieved is known in a later session; an entry from before it was written counts as the best there is.
     const uint64_t gold = add(A::Gold, 35);
     Clip fourth;
@@ -791,6 +796,7 @@ void KeepSizes() {
     history::ReloadForTest();
     history::SetKeepSizes(kPlugin, sizes);
     assert(SourceOf(gold).achievement == A::Gold && history::MayDelete(gold) && SourceOf(gold).rank == 0);
+    assert(!history::MayDelete(asked) && SourceOf(asked).keep && !SourceOf(gold).keep);
     assert(SourceOf(placed).achievement == A::Top10 && SourceOf(placed).rank == 4);
     assert(SourceOf(gold).countdown == 9310000 && SourceOf(pb).countdown == -1);        // so is how long it counted down
     for (size_t at; (at = file.find("\"achievement\":\"gold\",")) != std::string::npos;) file.erase(at, 21);

@@ -212,7 +212,8 @@ constexpr double kFirstRunFactor = 1.5;
 constexpr double kAroundRunSeconds = 5;
 std::set<std::string> gIntros;                  // the plugins whose re-encodes open with an intro
 bool gLeaving = false;                          // the game closes, or the host stopped working: nothing of the game is touched
-std::set<std::string> gInputOverlays;           // the plugins whose recordings have the input overlay though it is off
+struct Overlays { bool duringGameplay = false, inRecordings = false; };
+std::map<int, Overlays> gInputOverlays;         // where the plugins (their indices) show the input overlay
 Cutoffs MedalCutoffs() {
     const auto& track = race::CurrentTrack();
     Cutoffs cutoffs;
@@ -924,9 +925,9 @@ void SetIntro(const std::string& plugin, bool on) {
     if (on) gIntros.insert(plugin);
     else gIntros.erase(plugin);
 }
-void SetInputOverlay(const std::string& plugin, bool on) {
-    if (on) gInputOverlays.insert(plugin);
-    else gInputOverlays.erase(plugin);
+void ShowInputOverlay(int owner, bool duringGameplay, bool inRecordings) {
+    if (duringGameplay || inRecordings) gInputOverlays[owner] = {duringGameplay, inRecordings};
+    else gInputOverlays.erase(owner);
 }
 
 void RemoveOwner(int owner) {
@@ -1008,14 +1009,22 @@ void Frame() {
         it = gRetiring.erase(it);
     }
     if (!gLeaving) {
-        const bool overlay = gCapture && !gCapture->finished && gInputOverlays.count(gPlugin) && !race::EditorTesting();
+        bool onScreen = false, recorded = false;
+        for (const auto& [owner, where] : gInputOverlays) {
+            onScreen = onScreen || where.duringGameplay;
+            recorded = recorded || where.inRecordings;
+        }
+        const auto own = gInputOverlays.find(gOwner);
+        const bool overlay = gCapture && !gCapture->finished && own != gInputOverlays.end() && own->second.inRecordings &&
+                             !race::EditorTesting();
         unsigned width = 0, height = 0;
         if (overlay) {
             std::lock_guard lock(gCapture->mutex);
             width = gCapture->options.width;
             height = gCapture->options.height;
         }
-        inputoverlay::Frame(overlay, width, height);
+        // The game's own is both on screen and in recordings, or neither: with one of the two asked for, it gives way.
+        inputoverlay::Frame(overlay, width, height, onScreen, onScreen != recorded);
     }
     if (!gCapture) return;
     if (gCapture->finished || !gCapture->watched) gStallWatch.Reset();
@@ -1332,6 +1341,7 @@ bool MoveFiles(const std::string& plugin, const std::string& directory, bool sin
 bool SaveSource(const std::string& plugin, uint64_t id) {
     history::Source source;
     if (!history::Find(id, source) || source.plugin != plugin || source.state != history::SourceState::Memory) return false;
+    history::Keep(id);
     try {
         std::thread([id] {
             std::string error;

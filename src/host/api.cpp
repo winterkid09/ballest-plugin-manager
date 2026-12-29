@@ -1586,7 +1586,9 @@ void RecordingSetSingleFolder(bool on) { recording::SetSingleFolder(plugins::Cur
 int RecordingFilesToMove(const std::string& directory, bool single) { return recording::FilesToMove(plugins::CurrentId(), directory, single); }
 bool RecordingMoveFiles(const std::string& directory, bool single) { return recording::MoveFiles(plugins::CurrentId(), directory, single); }
 void RecordingSetIntro(bool on) { recording::SetIntro(plugins::CurrentId(), on); }
-void RecordingSetInputOverlay(bool on) { recording::SetInputOverlay(plugins::CurrentId(), on); }
+void RecordingShowInputOverlay(bool duringGameplay, bool inRecordings) {
+    recording::ShowInputOverlay(plugins::Current(), duringGameplay, inRecordings);
+}
 void RecordingSetReencodeFit(bool size, bool rate) { recording::SetReencodeFit(plugins::CurrentId(), size, rate); }
 void RegisterRecording() {
     e->SetDefaultNamespace("Recording");
@@ -1611,7 +1613,7 @@ void RegisterRecording() {
     Global("int FilesToMove(const string &in directory, bool single)", asFUNCTION(RecordingFilesToMove));
     Global("bool MoveFiles(const string &in directory, bool single)", asFUNCTION(RecordingMoveFiles));
     Global("void SetIntro(bool on)", asFUNCTION(RecordingSetIntro));
-    Global("void SetInputOverlay(bool on)", asFUNCTION(RecordingSetInputOverlay));
+    Global("void ShowInputOverlay(bool duringGameplay, bool inRecordings)", asFUNCTION(RecordingShowInputOverlay));
     Global("void ShowStatusDuringGameplay(bool on)", asFUNCTION(recstatus::ShowDuringGameplay));
     Global("void SetReencodeFit(bool size, bool rate)", asFUNCTION(RecordingSetReencodeFit));
     Global("bool FitReencode(int width, int height, int fps, int audioKbps, const string &in codec, bool hardware, "

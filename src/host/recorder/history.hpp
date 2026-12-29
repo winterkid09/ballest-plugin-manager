@@ -38,6 +38,7 @@ struct Source {
     Achievement achievement = Achievement::Unknown;
     int rank = 0;                       // Clip::rank; also 0 for one recorded before it was kept
     int64_t countdown = -1;             // Clip::countdown
+    bool keep = false;                  // the player asked for its file (Keep)
 };
 // A finished try at a file that has to get under the cap: `size` is what the search goes by, `bytes` the size of its file
 // (`<source's name>.job<id>.fit<n>.mp4`, n from 1). With it, a re-encode the closing game interrupted goes on with the next try.
@@ -135,6 +136,8 @@ bool HasKeepSizes(const std::string& plugin);
 // Whether the sizes, as they are now, let `source` be deleted after a successful re-encode. True for a plugin that never
 // set any. It says nothing about whether a re-encode succeeded: that is for the caller to know.
 bool MayDelete(uint64_t source);
+// The player asked for this source's file: MayDelete says no from now on. They can still delete it themselves.
+void Keep(uint64_t source);
 
 // --- sources in memory -------------------------------------------------------------------------------------------------
 // Keeps `memory` (a source's whole file) until Release. The source's state becomes Memory.

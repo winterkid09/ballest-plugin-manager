@@ -37,6 +37,7 @@
 #include "race.hpp"
 #include "recorder/hitch_watch.hpp"
 #include "recorder/recording.hpp"
+#include "recorder/overlay_window.hpp"
 #include "recorder/recorder_status.hpp"
 #include "splitref.hpp"
 #include "localrecords.hpp"
@@ -98,6 +99,7 @@ void AfterFault() {
     gHostOff = true;
     recording::Shutdown();
     recstatus::Shutdown();
+    overlaywindow::Shutdown();
     hostlog::Error("the host crashed (" + where + "); plugins are off until the game restarts");
 }
 std::wstring gGameDir, gPluginsDir;
