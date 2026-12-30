@@ -799,6 +799,7 @@ using Ids = std::vector<uint64_t>;
 void MapsAndRuns() {
     Clean();
     assert(history::MapId("custom:123:File_Maker") == "custom:123" && history::MapId("custom:123:") == "custom:123");
+    assert(history::WorkshopId("custom:123:File_Maker") == 123 && !history::WorkshopId("custom:local:123") && !history::WorkshopId("map:Level:1") && !history::WorkshopId(""));
     assert(history::MapId("custom:local:123") == "custom:local:123" && history::MapId("map:Level:1") == "map:Level:1" && history::MapId("").empty());
     const uint64_t old = AddRun("Eclipsed", "", 30), slow = AddRun("Eclipsed", "custom:1:Eclipsed_A", 29), best = AddRun("Eclipsed", "custom:1:Renamed_A", 28),
                    other = AddRun("\u00c4pfel", "custom:local:Apfel", 50), notBest = AddRun("Eclipsed", "custom:1:Eclipsed_A", 20, Achievement::None);
@@ -937,6 +938,20 @@ void Order() {
     assert((order() == Ids{jobs[3], jobs[0], jobs[2]}) && history::Jobs(other).size() == 1);
     history::ReloadForTest();
     assert((order() == Ids{jobs[3], jobs[0], jobs[2]}) && JobOf(jobs[1]).source == other);
+    // Written by an earlier version, in the order they were asked for: by their files' numbers from now on. One that failed stays.
+    const uint64_t older = AddOnDisk(L"older");
+    Ids asked;
+    for (int i = 0; i < 4; ++i) asked.push_back(history::AddJob(older, Settings()));
+    const wchar_t* const files[] = {L"\\older_Enc03_SW_AV1.mp4", nullptr, L"\\older_Enc01_HW_H264.mp4", L"\\older_Enc02_SW_AV1.mp4"};
+    for (size_t i = 0; i < 4; ++i) {
+        history::JobStarted(asked[i]);
+        if (files[i]) history::JobEnded(asked[i], true, {kDir + files[i]}, "");
+        else history::JobEnded(asked[i], false, {}, "failed");
+    }
+    history::ReloadForTest();
+    std::vector<uint64_t> now;
+    for (const auto& job : history::Jobs(older)) now.push_back(job.id);
+    assert((now == Ids{asked[2], asked[1], asked[3], asked[0]}));
 }
 
 // Which sources a successful re-encode may delete.

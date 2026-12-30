@@ -1485,6 +1485,17 @@ std::string RemoveSource(uint64_t id) {
     return {};
 }
 
+bool MakeIntro(const intro::Parts& parts, const Options& options, const std::wstring& path, bool beaten = false) {
+    bool made = false;
+    try {
+        CreateDirectoryW(path.substr(0, path.find_last_of(L'\\')).c_str(), nullptr);
+        made = intro::Save(intro::Compose(parts, options.width, options.height, beaten), path);
+    } catch (const std::bad_alloc&) {
+    }
+    if (!made) hostlog::Write("warn", "re-encoder", "The re-encode's intro could not be made");
+    return made;
+}
+
 // The encoding of a job's source, from memory or its file, into files with their final names. Throws Failure.
 void EncodeJob(const history::Job& job, const history::Source& source, IStream* memory, JobResult& result) {
     Options options = job.options;
@@ -1493,9 +1504,15 @@ void EncodeJob(const history::Job& job, const history::Source& source, IStream* 
         auto card = std::make_shared<intro::Image>();
         // A world record that somebody has beaten since is a former one. Asked now, as the re-encode may be made much later.
         const std::wstring former = history::FormerIntroFile(source.id);
-        const bool beaten = source.achievement == Achievement::WorldRecord && FileExists(former) &&
-                            recordcheck::Beaten(source.board, source.time, history::Closing);
-        if (beaten) hostlog::Write("info", "re-encoder", "This world record has been beaten since: the intro says \"Former WR\"");
+        // (one from before leaderboards were kept goes by its map's, which isn't a Daily challenge's)
+        const std::string board = !source.board.empty() || !source.daily.empty() ? source.board : history::MapBoard(source.id);
+        const bool beaten = source.achievement == Achievement::WorldRecord &&
+                            recordcheck::Beaten(board, source.daily.empty() ? history::WorkshopId(history::MapKey(source.id)) : 0, source.time, history::Closing);
+        if (beaten && !FileExists(former))
+            if (const auto parts = recordcheck::CardParts(source.id, history::Closing); parts && !parts->former.empty()) MakeIntro(*parts, source.options, former, true);
+        if (beaten)
+            hostlog::Write("info", "re-encoder", FileExists(former) ? "This world record has been beaten since: the intro says \"Former WR\""
+                                                                    : "This world record has been beaten since, but its new intro could not be made: it keeps the one from then");
         if ((beaten && intro::Load(former, *card)) || intro::Load(history::IntroFile(source.id), *card)) options.introCard = std::move(card);
         else hostlog::Write("info", "re-encoder", "Re-encoding without an intro: none was made for this recording");
     }
@@ -1652,19 +1669,6 @@ JobResult RunJobHere(uint64_t id, bool background) {
         if (!history::Needed(job.source)) KeepSource(job.source, saved);     // (the last one waiting was cancelled meanwhile)
         return result;
     }
-}
-}
-
-namespace {
-bool MakeIntro(const intro::Parts& parts, const Options& options, const std::wstring& path, bool beaten = false) {
-    bool made = false;
-    try {
-        CreateDirectoryW(path.substr(0, path.find_last_of(L'\\')).c_str(), nullptr);
-        made = intro::Save(intro::Compose(parts, options.width, options.height, beaten), path);
-    } catch (const std::bad_alloc&) {
-    }
-    if (!made) hostlog::Write("warn", "re-encoder", "The re-encode's intro could not be made");
-    return made;
 }
 }
 

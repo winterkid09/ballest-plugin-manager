@@ -272,6 +272,24 @@ bool ReadWhole(const std::wstring& path, std::string& text) {
 }
 
 // The history of earlier sessions. What was only in memory then is lost; what was waiting or under way waits again.
+unsigned ReencodeNumber(const std::wstring& file);
+// Puts the re-encodes of each recording that are done in the order their files are numbered, which is the order they were done in:
+// a history from before that was kept has them in the order they were asked for.
+void SortDoneLocked() {
+    std::map<uint64_t, std::vector<std::pair<unsigned, size_t>>> done;     // by source: number and place in gJobs
+    for (size_t i = 0; i < gJobs.size(); ++i)
+        if (const unsigned number = gJobs[i].state == JobState::Finished && !gJobs[i].outputs.empty() ? ReencodeNumber(gJobs[i].outputs.front()) : 0)
+            done[gJobs[i].source].emplace_back(number, i);
+    for (auto& [source, list] : done) {
+        std::vector<size_t> places;
+        for (const auto& [number, place] : list) places.push_back(place);
+        std::stable_sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::vector<Job> sorted;
+        for (const auto& [number, place] : list) sorted.push_back(gJobs[place]);
+        for (size_t i = 0; i < places.size(); ++i) gJobs[places[i]] = std::move(sorted[i]);
+    }
+}
+
 void LoadLocked() {
     if (gLoaded) return;
     gLoaded = true;
@@ -354,6 +372,7 @@ void LoadLocked() {
             }
             gJobs.push_back(std::move(j));
         }
+    SortDoneLocked();
     if (const json::Value* list = root.Get("layouts")) {
         for (const auto& v : list->items) {
             const json::Value* single = v.Get("single");
@@ -1061,6 +1080,10 @@ std::string MapId(const std::string& key) {
     const size_t end = key.find(':', kPrefix);
     const bool workshop = end != std::string::npos && end > kPrefix && key.find_first_not_of("0123456789", kPrefix) == end;
     return workshop ? key.substr(0, end) : key;
+}
+uint64_t WorkshopId(const std::string& key) {
+    constexpr size_t kPrefix = 7;       // "custom:"
+    return key.rfind("custom:", 0) == 0 ? std::strtoull(key.c_str() + kPrefix, nullptr, 10) : 0;
 }
 namespace {
 // Whether a run has a time that was a personal best, so that it can be its map's best.

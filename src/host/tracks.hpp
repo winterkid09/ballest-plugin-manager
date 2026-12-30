@@ -8,6 +8,7 @@
 // Game thread only.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -48,6 +49,9 @@ bool OpenWorkshop(uint64_t id);
 // "downloading" until the game enters the Daily's map.
 bool OpenDaily(const std::string& day);
 bool OnMainMenu();
+// Goes to the game's main menu first and calls `open`, which opens a map, once the game is out of the Daily challenge it was in.
+// OpenState is "downloading" until then. Any other map opened meanwhile takes its place.
+bool FromMainMenu(std::function<bool()> open);
 std::string OpenState();                                // "idle", "downloading", "opening", "open", "error: ..."
 // OpenState set to "error: <why>" by a caller that refused the request before it reached here (a plugin's file path).
 void RefuseOpen(const std::string& why);

@@ -1152,6 +1152,7 @@ void Frame() {
     }
     if (!gLeaving) {
         recordcheck::Frame();
+        introparts::OlderFrame();
         bool onScreen = false, recorded = false;
         for (const auto& [owner, where] : gInputOverlays) {
             onScreen = onScreen || where.duringGameplay;

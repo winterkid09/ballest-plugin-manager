@@ -183,6 +183,7 @@ double MyBest(uint64_t id) { return id == 42 ? fixture::workshopBest : 0; }
 namespace introparts {
 std::shared_ptr<const recording::intro::Parts> parts = std::make_shared<recording::intro::Parts>();
 void Frame() {}
+void OlderFrame() {}
 std::shared_ptr<const recording::intro::Parts> Now() { return parts; }
 recording::Achievement shown = recording::Achievement::None;
 int shownRank = -1;

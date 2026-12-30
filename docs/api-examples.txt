@@ -510,12 +510,21 @@ if (Recording::DailyOn(sources[0])) window.AddText("Today's Daily");
 == Recording::PlayMap Recording::CanPlayMap
 Starts the map a recording is of, as `Tracks::Open` and `Tracks::OpenWorkshop` do; `Tracks::OpenState` says how far it is.
 Nothing happens when the player is on that map. False, with why in `error`, when it can't be opened. `CanPlayMap` is false for a
-recording from before maps were kept, until the player has been on that map again. A recording of the Daily challenge that is still
+recording from before maps were kept, until its map is found (`FindMap`) or the player has been on it again. Out of a Daily challenge
+the game goes to its main menu first. A recording of the Daily challenge that is still
 going on starts that Daily, as the game's own button does, through the main menu; one of a Daily that is over starts its map as
 usual. Requires a host newer than 0.40.7.
 --
 string error;
 if (Recording::CanPlayMap(sources[0]) && !Recording::PlayMap(sources[0], error)) Log::Warn(error);
+
+== Recording::FindMap
+Looks for the map of a recording from before maps were kept, on the workshop and among the game's own, by its name and the player's
+times. That happens by itself the first time a plugin lists its maps; with `again` it is done once more. "searching", "none" (no map
+has that name), "several" (more than one does and the player's times don't tell which) or "failed" (Steam didn't answer). "" when
+the map is known, or nothing was looked for yet. `HistoryVersion` changes when a search ends. Requires a host newer than 0.40.7.
+--
+if (!Recording::CanPlayMap(sources[0]) && Recording::FindMap(sources[0]) == "failed") Recording::FindMap(sources[0], true);
 
 == Recording::LockHistory Recording::HistoryLocked
 Locks a recording or a re-encode, or unlocks it. A locked recording is never deleted, neither by the player nor after its re-encode.

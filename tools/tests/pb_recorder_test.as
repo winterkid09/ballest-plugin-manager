@@ -375,8 +375,10 @@ void Test()
     if (runOpened != 0) Fail("Closing a run");
     const array<uint> alone = {4}, bestIsNewest = {9, 7, 3}, clipIsNewest = {7, 9, 3};
     if (NewestIsOther(alone) || NewestIsOther(bestIsNewest) || !NewestIsOther(clipIsNewest)) Fail("The newest run starts open when it isn't the best");
-    if (ImproveHint("", true, false) == ImproveHint("2026-12-30", true, false) || ImproveHint("2026-12-30", true, false) == ImproveHint("2026-12-30", true, true)
-        || ImproveHint("", false, false) != ImproveHint("2026-12-30", false, false)) Fail("What Play again does for a Daily");
+    if (ImproveHint("", false) == ImproveHint("2026-12-30", false) || ImproveHint("2026-12-30", false) == ImproveHint("2026-12-30", true))
+        Fail("What Play again does for a Daily");
+    if (FindHint("several").findFirst("Several") != 0 || FindHint("failed") == FindHint("none") || FindHint("searching") == FindHint(""))
+        Fail("What Find map says");
     MapView view;
     view.run = 8;
     mapViews.insertLast(view);

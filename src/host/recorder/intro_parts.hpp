@@ -14,6 +14,9 @@ namespace introparts {
 void Frame();
 // The current map's parts, gathered now if they weren't yet; null when there is no map.
 std::shared_ptr<const recording::intro::Parts> Now();
+// Each frame: gathers the parts of an older recording's card for a re-encode that waits for them (recordcheck::CardParts), between runs
+// if it can.
+void OlderFrame();
 // `parts` with what the run achieved, its icon, its time and its day (`at`, seconds since 1970). An Unknown achievement leaves
 // only the time and day. A Top 10 with a known `rank` (2 to 10) has that place's icon and says it: "TOP 4". A `clip`
 // (recording::RequestClip) has the scissors, whatever it achieved, and no time when it never finished (`seconds` 0).

@@ -21,6 +21,8 @@
 #include "../ux.hpp"
 #include "../widgets.hpp"
 #include "../workshop.hpp"
+#include "history.hpp"
+#include "record_check.hpp"
 
 namespace introparts {
 namespace {
@@ -251,23 +253,22 @@ std::string PictureFile(const race::Track& track) {
     return id ? workshop::Image(id) : "";
 }
 // The picture of one of the game's own tracks, a texture of the game's, asked for in full detail.
-void LoadTexture(const race::Track& track) {
+eng::Weak LoadedTexture(const race::Track& track) {
     static const std::string kOfficial = "map:";
-    gTexture = {};
-    if (track.custom || track.key.rfind(kOfficial, 0) != 0) return;
+    if (track.custom || track.key.rfind(kOfficial, 0) != 0) return {};
     const std::string path = tracks::Image(track.key.substr(kOfficial.size()));
     Obj texture = path.empty() ? nullptr : cosmetics::LoadAsset(eng::Widen(path));
-    if (!texture || !eng::IsA(texture, eng::FindClass("Texture2D"))) return;
-    gTexture = eng::MakeWeak(texture);
+    if (!texture || !eng::IsA(texture, eng::FindClass("Texture2D"))) return {};
     if (eng::FindFunction(eng::ClassOf(texture), "SetForceMipLevelsToBeResident")) {
         eng::Params stream(eng::FunctionOn(texture, "SetForceMipLevelsToBeResident"));
         stream.Set("Seconds", 30.0f);
         stream.Set("CinematicTextureGroups", int32_t{0});
         eng::Invoke(texture, stream);
     }
+    return eng::MakeWeak(texture);
 }
-Image TexturePicture() {
-    Obj texture = eng::Get(gTexture);
+Image TexturePicture(const eng::Weak& loaded) {
+    Obj texture = eng::Get(loaded);
     if (!texture) return {};
     const int32_t w = eng::Call(texture, "Blueprint_GetSizeX").ReturnAs<int32_t>(), h = eng::Call(texture, "Blueprint_GetSizeY").ReturnAs<int32_t>();
     if (w < 16 || h < 16 || w > 16384 || h > 16384) return {};
@@ -328,10 +329,10 @@ private:
     std::vector<Wanted> names_;
 };
 
-void Gather(const race::Track& track) {
+std::shared_ptr<const Parts> PartsOf(const race::Track& track, const eng::Weak& texture) {
     auto parts = std::make_shared<Parts>();
     parts->file = eng::Widen(PictureFile(track));
-    if (parts->file.empty()) parts->picture = TexturePicture();
+    if (parts->file.empty()) parts->picture = TexturePicture(texture);
     parts->avatar = Avatar();
     if (track.daily) ux::PictureBytes("achievement-daily-256.png", &parts->nameIcon, &parts->nameIconSize);
     Writing writing;
@@ -346,10 +347,62 @@ void Gather(const race::Track& track) {
                                                           std::to_string(parts->picture.height) + ")") +
                   (parts->avatar.Empty() ? ", no avatar yet" : "") +
                   (windows ? "; " + std::to_string(windows) + " word(s) in Windows' font" : ""));
+    return parts;
+}
+void Gather(const race::Track& track) {
+    gParts = PartsOf(track, gTexture);
     gMap = Signature(track);
-    gParts = std::move(parts);
+}
+
+// The card of an older recording, made anew for a re-encode that waits for it (recordcheck::CardParts).
+struct Older {
+    uint64_t id = 0, workshop = 0;
+    recording::history::Source source;
+    race::Track track;
+    eng::Weak texture;
+    double since = 0;
+};
+Older gOlder;
+constexpr double kOlderPatience = 10;       // seconds for Steam to have the map's maker, its picture and the player's
+constexpr double kOlderRunPatience = 25;    // for a moment between runs, then
+
+void StartOlder(uint64_t id) {
+    gOlder = {};
+    gOlder.id = id;
+    gOlder.since = game::Seconds();
+    if (!recording::history::Find(id, gOlder.source)) return;
+    race::Track& track = gOlder.track;
+    track.key = recording::history::MapKey(id);
+    track.name = gOlder.source.track;
+    track.custom = track.key.rfind("custom:", 0) == 0;
+    track.daily = !gOlder.source.daily.empty();
+    gOlder.workshop = recording::history::WorkshopId(track.key);
+    gOlder.texture = LoadedTexture(track);
 }
 }  // namespace
+
+void OlderFrame() {
+    const uint64_t wanted = recording::recordcheck::CardWanted();
+    if (!wanted) {
+        if (gOlder.id) gOlder = {};
+        return;
+    }
+    if (wanted != gOlder.id) StartOlder(wanted);
+    const double waited = game::Seconds() - gOlder.since;
+    if (gOlder.source.id != wanted) return recording::recordcheck::CardMade(wanted, nullptr);
+    bool ready = waited >= kSettleSeconds && !Avatar().Empty();
+    if (gOlder.workshop) {
+        workshop::BoardName(gOlder.workshop);       // (has Steam asked about the map, if it wasn't yet)
+        const steam::Details* item = workshop::Item(gOlder.workshop);
+        gOlder.track.author = item ? workshop::Name(item->owner) : "";
+        ready = ready && !gOlder.track.author.empty() && !PictureFile(gOlder.track).empty();
+    }
+    if (!ready && waited < kOlderPatience) return;
+    if ((race::Active() || race::Countdown()) && waited < kOlderRunPatience) return;
+    const recording::history::Source& run = gOlder.source;
+    const auto parts = WithRun(*PartsOf(gOlder.track, gOlder.texture), run.achievement, run.rank, run.time, run.recordedAt, run.clip);
+    recording::recordcheck::CardMade(wanted, parts);
+}
 
 void Frame() {
     if (!race::OnTrack()) return;
@@ -361,7 +414,7 @@ void Frame() {
         gSeen = map;
         gSeenAt = game::Seconds();
         if (map == gMap) return;
-        if (opened || !eng::Get(gTexture)) LoadTexture(track);
+        if (opened || !eng::Get(gTexture)) gTexture = LoadedTexture(track);
         PictureFile(track);
         Avatar();       // (has Steam fetch it)
     }
@@ -375,7 +428,7 @@ std::shared_ptr<const Parts> Now() {
     const std::string map = Signature(track);
     // One without a picture is tried again: a workshop picture may have been downloaded since.
     if (map != gMap || (gParts->file.empty() && gParts->picture.Empty() && !PictureFile(track).empty())) {
-        if (map != gSeen) LoadTexture(track);
+        if (map != gSeen) gTexture = LoadedTexture(track);
         Gather(track);
     } else if (gParts->avatar.Empty()) {
         if (Image avatar = Avatar(); !avatar.Empty()) {

@@ -132,6 +132,7 @@ std::wstring FramesFolder(uint64_t source);
 // --- maps ------------------------------------------------------------------------------------------------------------------
 // What a map goes by: its key without what can change about it (a workshop map's file name).
 std::string MapId(const std::string& key);
+uint64_t WorkshopId(const std::string& key);        // the workshop's number of a map, 0 for one that isn't from there
 // One run of each map that WithFiles has any of, and of each Daily challenge, which counts as a map of its own everywhere
 // here (Source::daily). The map played last first: its fastest, or without a personal best its
 // newest. `search`: only the maps whose name contains it, in any case.

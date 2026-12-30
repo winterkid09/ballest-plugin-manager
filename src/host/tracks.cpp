@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <fstream>
 #include <map>
 
@@ -195,8 +196,13 @@ void EndDaily(const std::string& state) {
     gOpenState = state;
     if (state != "open") hostlog::Warn("tracks: the Daily of " + gDailyDay + " wasn't started: " + state);
 }
-// Another map is opened instead: the game mustn't enter the Daily after it.
+// A map to open once the game is on its main menu (FromMainMenu), and since when it waits.
+std::function<bool()> gAfterMenu;
+double gMenuSince = 0, gMenuReady = 0;
+
+// Another map is opened instead: the game mustn't enter the Daily after it, nor the one that waits for the main menu.
 void DropDaily() {
+    gAfterMenu = nullptr;
     if (gDaily == DailyStep::kAsked) CallInstance(GameInstance(), "AbortDailyChallenge");
     gDaily = DailyStep::kNone;
 }
@@ -236,6 +242,49 @@ void DailyFrame() {
     hostlog::Info("tracks: asked the game for the Daily of " + gDailyDay);
 }
 
+void EndMenu(const std::string& problem) {
+    gAfterMenu = nullptr;
+    gOpenState = "error: " + problem;
+    hostlog::Warn("tracks: no map opened from the main menu: " + problem);
+}
+void MenuFrame() {
+    if (!gAfterMenu) return;
+    const double now = game::Seconds();
+    if (now - gMenuSince > kDailyMenuTimeout) return EndMenu("the game didn't leave the Daily");
+    Obj instance = GameInstance();
+    uint8_t launch = 0;
+    if (!instance || !OnMainMenu() || !eng::ReadBytes(instance, "DailyLaunchState", &launch, 1) || launch != kLaunchNone) {
+        gMenuReady = 0;
+        return;
+    }
+    if (gMenuReady == 0) gMenuReady = now;
+    if (now - gMenuReady < kDailySettle) return;
+    // The game must be out of the Daily before another map is opened, or it could take a time there for one in the Daily.
+    bool daily = false;
+    if (eng::ReadBool(instance, "bInDailyChallenge", &daily) && daily) {
+        CallInstance(instance, "AbortDailyChallenge");
+        if (eng::ReadBool(instance, "bInDailyChallenge", &daily) && daily) return EndMenu("the game is still in the Daily");
+    }
+    const std::function<bool()> open = std::move(gAfterMenu);
+    gAfterMenu = nullptr;
+    gOpenState = "opening";
+    const bool opened = open();
+    if (!opened && gOpenState.rfind("error: ", 0) != 0) gOpenState = "error: the game could not open this map";
+    else if (opened && gOpenState == "opening") gOpenState = "open";
+}
+
+// To the main menu, as the game leaves a Daily that has ended: no level, and the main menu in its place.
+bool EnterMainMenu(Obj instance) {
+    Obj enter = instance ? eng::FindFunction(eng::ClassOf(instance), "TryEnterLevelByString") : nullptr;
+    if (!enter) return false;
+    eng::Params p(enter);
+    std::wstring keep;
+    eng::FString menu{};
+    MakeFString("Map_MainMenu", &keep, &menu);
+    p.Set("OverrideLevelName", menu);
+    return eng::Invoke(instance, p);
+}
+
 }  // namespace
 
 void LocalFrame();
@@ -247,6 +296,7 @@ void Frame() {
     LocalFrame();
     TemporaryMapsFrame();
     DailyFrame();
+    MenuFrame();
     if (!gOpening) return;
     const uint32_t state = steam::ItemState(gOpening);
     if ((state & steam::kItemInstalled) && !(state & (steam::kItemDownloading | steam::kItemDownloadPending))) {
@@ -392,30 +442,35 @@ int Total() { return gTotal; }
 
 bool OpenDaily(const std::string& day) {
     Obj instance = GameInstance();
-    Obj enter = instance ? eng::FindFunction(eng::ClassOf(instance), "TryEnterLevelByString") : nullptr;
-    if (!enter || !eng::FindFunction(eng::ClassOf(instance), "RequestDailyChallengeEntry")) {
+    if (!instance || !eng::FindFunction(eng::ClassOf(instance), "RequestDailyChallengeEntry")) {
         gOpenState = "error: the game has no Daily to start";
         return false;
     }
     if (gDaily != DailyStep::kNone && gDailyDay == day) return true;
     DropDaily();
     gOpening = 0;
-    if (!OnMainMenu()) {
-        // As the game leaves a Daily that has ended: no level, and the main menu in its place.
-        eng::Params p(enter);
-        std::wstring keep;
-        eng::FString menu{};
-        MakeFString("Map_MainMenu", &keep, &menu);
-        p.Set("OverrideLevelName", menu);
-        if (!eng::Invoke(instance, p)) {
-            gOpenState = "error: the game didn't go to its main menu";
-            return false;
-        }
+    if (!OnMainMenu() && !EnterMainMenu(instance)) {
+        gOpenState = "error: the game didn't go to its main menu";
+        return false;
     }
     gDaily = DailyStep::kMenu;
     gDailyDay = day;
     gDailySince = game::Seconds();
     gDailyLook = gDailyReady = 0;
+    gOpenState = "downloading";
+    return true;
+}
+
+bool FromMainMenu(std::function<bool()> open) {
+    DropDaily();
+    gOpening = 0;
+    if (!OnMainMenu() && !EnterMainMenu(GameInstance())) {
+        gOpenState = "error: the game didn't go to its main menu";
+        return false;
+    }
+    gAfterMenu = std::move(open);
+    gMenuSince = game::Seconds();
+    gMenuReady = 0;
     gOpenState = "downloading";
     return true;
 }

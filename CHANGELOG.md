@@ -14,12 +14,15 @@ Shown in the game as 0.40.7.7.
   run from the others, and `host:achievement-clip.png` is its icon.
   `RenameClip` and `ClipName`: the player's own name for one.
 - The title card has the day of the run in its upper right corner, as 2026-12-28.
-- The title card says "Former WR" for a world record that has been beaten by the time the re-encode starts.
+- The title card says "Former WR" for a world record that has been beaten by the time the re-encode starts. One recorded by an earlier
+  version gets a new card for that, with its date.
 - The title card of a run in the Daily challenge has a calendar icon before the map's name.
 - `Recording::HistoryDaily`: the day of the Daily challenge a recorded run was raced in.
 - `Recording::HistoryMaps` and `HistoryRuns`: the recordings by map, with a search. `MapRank` gives the player's place on a map's
   leaderboard, and `PlayMap` starts the map. Each Daily challenge counts as a map of its
-  own, and is started as the Daily until it is over (`DailyOn`).
+  own, and is started as the Daily until it is over (`DailyOn`). Out of a Daily, `PlayMap` goes through the main menu.
+- `Recording::FindMap`: looks for the map of a recording from before maps were kept, on the workshop and among the game's own, by its name
+  and the player's times. This also happens by itself the first time a plugin lists its maps.
 - `Recording::LockHistory` and `HistoryLocked`: a locked recording or re-encode is neither deleted nor cancelled. The icons
   `"lock"` and `"unlock"` for buttons.
 - `Window.StartBox` and `EndBox`: rounded boxes on a card. The line of `SetCardFrame` follows the card's rounded corners.
@@ -39,10 +42,11 @@ Shown in the game as 0.40.7.7.
   game's own, and is no longer left charred after the laser. The race's own ghost comes back after a plugin's playback, also
   with the game's update of December 29. Looking up thousands of pieces in the editor is fast.
 - `Recording::HistoryReencodes` lists the finished ones in the order they were finished, then those to come in the order they will
-  be made. A card's picture is at the top of the card.
+  be made. Those of an earlier version's history are put in that order too. A card's picture is at the top of the card.
 
 ### Fixed
 
+- The name of a plugin's setting that is too long for its box is wrapped instead of running out of it and under the reset button.
 - In a Daily challenge, WR, Top 10 and PB go by the Daily's own leaderboard for the output criteria, the stop rules and the
   sizes of kept sources. They could go by the map's usual leaderboard and personal best, which discarded a run that was good
   only in the Daily.
