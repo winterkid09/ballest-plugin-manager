@@ -727,16 +727,17 @@ void RegisterCore()
     Add("core", "Open full log", "Log::OpenFile", function() {
         return "SKIP: opens the player's external log viewer; checked by hand";
     });
-    Add("core", "Recording history", "Recording::HistoryVersion,Recording::HistorySources,Recording::HistoryReencodes,Recording::HistorySource,Recording::HistoryAchievement,Recording::HistoryRank,Recording::HistoryDaily,Recording::HistoryClip,Recording::SetSlowerSources,Recording::HistoryMaps,Recording::HistoryRuns,Recording::MapRank,Recording::CanPlayMap,Recording::PlayMap,Recording::HistoryLocked,Recording::LockHistory,Recording::HistoryPreview,Recording::HistorySlides,Recording::HistoryReencode,Recording::HistorySettings,Recording::ReencodeProgress,Recording::Reencode,Recording::RetryReencode,Recording::ResumeReencodes,Recording::SaveSource,Recording::DeleteSource,Recording::DeleteReencode,Recording::CancelReencode,Recording::SwitchToReencode,Recording::PauseReencode,Recording::ReencodesBusy,Recording::ReencodeStoppedAt,Recording::KeepSources", function() {
+    Add("core", "Recording history", "Recording::HistoryVersion,Recording::HistorySources,Recording::HistoryReencodes,Recording::HistorySource,Recording::HistoryAchievement,Recording::HistoryRank,Recording::HistoryDaily,Recording::HistoryClip,Recording::SetCancelRules,Recording::CancelDiscardsSource,Recording::HistoryMaps,Recording::HistoryRuns,Recording::MapRank,Recording::CanPlayMap,Recording::PlayMap,Recording::HistoryLocked,Recording::LockHistory,Recording::HistoryPreview,Recording::HistorySlides,Recording::HistoryReencode,Recording::HistorySettings,Recording::ReencodeProgress,Recording::Reencode,Recording::RetryReencode,Recording::ResumeReencodes,Recording::SaveSource,Recording::DeleteSource,Recording::DeleteReencode,Recording::CancelReencode,Recording::SwitchToReencode,Recording::PauseReencode,Recording::ReencodesBusy,Recording::ReencodeStoppedAt,Recording::KeepSources", function() {
         // This plugin never records, and another plugin's recordings are not its to see.
         if (Recording::HistoryVersion() == 0) return "Recording::HistoryVersion returned 0";
         if (Recording::HistorySources().length() != 0 || Recording::HistoryReencodes(1).length() != 0)
             return "The recording history lists something for a plugin that never recorded";
+        Recording::SetCancelRules(true, false);
         int players = -1;
         string why;
         if (Recording::HistoryMaps().length() != 0 || Recording::HistoryMaps("a").length() != 0 || Recording::HistoryRuns(1).length() != 0
             || Recording::MapRank(1, players) != 0 || players != 0 || Recording::CanPlayMap(1) || Recording::PlayMap(1, why) || why == ""
-            || Recording::SetSlowerSources("maybe") || !Recording::SetSlowerSources("rules") || Recording::HistoryLocked(1) || Recording::LockHistory(1, true))
+            || Recording::CancelDiscardsSource(1) || Recording::HistoryLocked(1) || Recording::LockHistory(1, true))
             return "The recording history gives another plugin's map";
         string map, recorded, path, state, codec, error;
         double seconds = -1, megabytes = -1;

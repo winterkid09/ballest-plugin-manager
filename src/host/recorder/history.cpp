@@ -40,7 +40,7 @@ std::map<uint64_t, HeldTry> gHeldTries;         // by job
 std::set<uint64_t> gBeingSaved;                 // sources SaveHeld is writing
 std::set<uint64_t> gBeingDeleted;               // sources and jobs marked as deleted, until their files are gone
 std::map<std::string, KeepSizes> gKeepSizes;    // by plugin
-std::map<std::string, SlowerSource> gSlowerSource;
+std::map<std::string, CancelRules> gCancelRules;
 std::map<std::string, RunPolicy> gRunPolicies;  // by plugin, once it has said (SetRunPolicy)
 std::set<std::string> gSingleFolder;            // the plugins whose recordings go straight into the output folder
 // Where a plugin's files in `folder` were last asked to be (MoveFiles). Kept in the history's file: what could not be moved
@@ -63,7 +63,7 @@ bool gBusy = false;
 std::set<uint64_t> gPaused;                     // those the player paused: Job::paused
 std::set<uint64_t> gHeldBack;                   // Job::held: they don't start as long as there is a paused one
 bool gClosing = false;                          // StopForClosing: nothing starts
-std::set<uint64_t> gToCancel, gDropped;         // CancelSlower: jobs under way that are to stop for good, and sources that may go
+std::set<uint64_t> gToCancel, gDropped;         // jobs under way that CancelSlower stops for good, and sources to delete with their cancelled re-encode
 std::set<uint64_t> gStanding, gGiveUp;          // the jobs in Turn::GiveWay, and those of them that are to give up their try
 
 std::wstring FilePath() { return hostlog::DataDir() + L"\\recordings.json"; }
@@ -1273,24 +1273,31 @@ bool MayDelete(uint64_t source) {
     return s->bytes > largest[std::min(static_cast<size_t>(s->achievement), largest.size() - 1)];
 }
 
-SlowerSource SlowerSourceLocked(const std::string& plugin) {
-    const auto set = gSlowerSource.find(plugin);
-    return set == gSlowerSource.end() ? SlowerSource::Rules : set->second;
+CancelRules CancelRulesLocked(const std::string& plugin) {
+    const auto set = gCancelRules.find(plugin);
+    return set == gCancelRules.end() ? CancelRules{} : set->second;
 }
-void SetSlowerSource(const std::string& plugin, SlowerSource what) {
+void SetCancelRules(const std::string& plugin, CancelRules rules) {
     std::lock_guard lock(gLock);
-    gSlowerSource[plugin] = what;
+    gCancelRules[plugin] = rules;
+}
+bool MayDropLocked(uint64_t source) {
+    const Source* s = SourceAt(source);
+    return s && !s->keep && !s->locked && CancelRulesLocked(s->plugin).dropSource;
 }
 bool MayDrop(uint64_t source) {
-    {
-        std::lock_guard lock(gLock);
-        LoadLocked();
-        const Source* s = SourceAt(source);
-        if (!s) return false;
-        const SlowerSource what = SlowerSourceLocked(s->plugin);
-        if (what != SlowerSource::Rules) return what == SlowerSource::Delete && !s->keep && !s->locked;
-    }
-    return MayDelete(source);
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    return MayDropLocked(source);
+}
+bool Drops(uint64_t job) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    const Job* cancelled = JobAt(job);
+    if (!cancelled || !MayDropLocked(cancelled->source)) return false;
+    const Source* s = SourceAt(cancelled->source);
+    if (s->state == SourceState::Removed || s->state == SourceState::Lost) return false;
+    return std::none_of(gJobs.begin(), gJobs.end(), [&](const Job& j) { return j.id != job && j.source == s->id && Unended(j); });
 }
 
 bool SetLocked(uint64_t id, bool locked) {
@@ -1636,6 +1643,7 @@ bool Cancel(uint64_t job, std::string& error) {
             error = "This re-encode is locked";
             return false;
         }
+        if (MayDropLocked(j->source)) gDropped.insert(j->source);
         parts = EraseLocked(job);
     }
     gQueueMoved.notify_all();
@@ -1660,7 +1668,7 @@ void CancelSlower(uint64_t source) {
     {
         std::scoped_lock lock(gLock, gQueueLock);
         const Source* best = SourceAt(source);
-        if (!best || !Counts(*best)) return;
+        if (!best || !Counts(*best) || !CancelRulesLocked(best->plugin).slower) return;
         track = best->track;
         const auto maps = MapsLocked(best->plugin);
         std::vector<uint64_t> slower;
@@ -1674,7 +1682,7 @@ void CancelSlower(uint64_t source) {
         for (const uint64_t id : slower) {
             const Job* j = JobAt(id);
             if (j->state == JobState::Running && Current().job != id) continue;     // not in the queue (SkipQueue)
-            if (j->options.deleteOriginal || SlowerSourceLocked(best->plugin) == SlowerSource::Delete) gDropped.insert(j->source);
+            if (MayDropLocked(j->source)) gDropped.insert(j->source);
             ++cancelled;
             if (j->state == JobState::Running) {
                 gToCancel.insert(id);
@@ -1907,7 +1915,7 @@ void ReloadForTest() {
     gHeldTries.clear();
     gBeingSaved.clear();
     gKeepSizes.clear();
-    gSlowerSource.clear();
+    gCancelRules.clear();
     gRunPolicies.clear();
     gSingleFolder.clear();
     gLayouts.clear();

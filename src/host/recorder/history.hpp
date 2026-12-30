@@ -172,11 +172,13 @@ bool HasKeepSizes(const std::string& plugin);
 // Whether the sizes, as they are now, let `source` be deleted after a successful re-encode. True for a plugin that never
 // set any. It says nothing about whether a re-encode succeeded: that is for the caller to know.
 bool MayDelete(uint64_t source);
-// What becomes of a slower run's source when CancelSlower cancels its re-encode. Rules: as after the re-encode (the sizes above,
-// the default). Delete goes for any size, but never for a locked source or one the player saved.
-enum class SlowerSource { Rules, Keep, Delete };
-void SetSlowerSource(const std::string& plugin, SlowerSource what);
+// The player's choices about cancelling: whether a new personal best cancels the re-encodes of slower runs (CancelSlower; it does
+// unless this says otherwise), and whether a source goes when its re-encode is cancelled, by that or by hand (it stays unless this
+// says so). It then goes whatever the sizes above say, but never when it is locked, or was kept by the player or for a clip (Keep).
+struct CancelRules { bool slower = true, dropSource = false; };
+void SetCancelRules(const std::string& plugin, CancelRules rules);
 bool MayDrop(uint64_t source);
+bool Drops(uint64_t job);               // cancelling this queued re-encode deletes its source: no other one still needs it
 // The player locked a source (its file is never deleted) or a re-encode (neither cancelled nor deleted), or unlocked it.
 bool SetLocked(uint64_t sourceOrJob, bool locked);
 // The player asked for this source's file: MayDelete says no from now on. They can still delete it themselves.
@@ -232,10 +234,9 @@ bool Cancel(uint64_t job, std::string& error);
 bool Cancelled(uint64_t job);           // (one CancelSlower asked to stop is, from here on)
 // `source` is a new personal best: takes the re-encodes of slower runs on its map out of the queue, the one under way too
 // (it stops at its next frame, unless it is done first). Not those that are locked or were asked for by hand, nor those of runs that count on another
-// leaderboard. A source that no re-encode needs then, and that would have been
-// deleted after its re-encode, may go (or as SetSlowerSource says): see TakeDropped and MayDrop.
+// leaderboard. Nothing with that turned off (CancelRules).
 void CancelSlower(uint64_t source);
-bool TakeDropped(uint64_t source);      // whether CancelSlower said so; asked once, by what ran the re-encode
+bool TakeDropped(uint64_t source);      // whether a cancelled re-encode of it leaves it to be deleted; asked once, by what ran that
 // Makes a queued or paused re-encode the next one, before all others, and asks the one whose turn it is to stand still and
 // wait right behind it (Progress::stop). The queue moves again if it stood still. False, with the reason, when `job` isn't queued.
 bool SwitchTo(uint64_t job, std::string& error);

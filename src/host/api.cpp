@@ -1674,11 +1674,11 @@ void RecordingShowHistoryFolder(unsigned id) {
     for (const auto& job : history::Jobs(id)) files.insert(files.end(), job.outputs.begin(), job.outputs.end());
     recording::ShowFolder(files);
 }
-bool RecordingSetSlowerSources(const std::string& what) {
-    using history::SlowerSource;
-    if (what != "rules" && what != "keep" && what != "delete") return false;
-    history::SetSlowerSource(plugins::CurrentId(), what == "keep" ? SlowerSource::Keep : what == "delete" ? SlowerSource::Delete : SlowerSource::Rules);
-    return true;
+void RecordingSetCancelRules(bool slower, bool dropSource) { history::SetCancelRules(plugins::CurrentId(), {slower, dropSource}); }
+bool RecordingCancelDiscards(unsigned id) {
+    history::Source source;
+    history::Job job;
+    return history::FindJob(id, job) && OwnSource(static_cast<unsigned>(job.source), source) && history::Drops(id);
 }
 void RecordingSetSingleFolder(bool on) { recording::SetSingleFolder(plugins::CurrentId(), on); }
 int RecordingFilesToMove(const std::string& directory, bool single) { return recording::FilesToMove(plugins::CurrentId(), directory, single); }
@@ -1708,7 +1708,8 @@ void RegisterRecording() {
            "double customSeconds = 0, bool atDeath = false, int unfocusedSeconds = -1)", asFUNCTION(RecordingSetStopRules));
     Global("bool RequestClip()", asFUNCTION(RecordingRequestClip));
     Global("double StopTimeLimit(const string &in timeLimit, const string &in save = \"pb\")", asFUNCTION(recording::StopTimeLimit));
-    Global("bool SetSlowerSources(const string &in what)", asFUNCTION(RecordingSetSlowerSources));
+    Global("void SetCancelRules(bool slowerOnNewPb, bool discardSource)", asFUNCTION(RecordingSetCancelRules));
+    Global("bool CancelDiscardsSource(uint reencode)", asFUNCTION(RecordingCancelDiscards));
     Global("void SetSingleFolder(bool on)", asFUNCTION(RecordingSetSingleFolder));
     Global("int FilesToMove(const string &in directory, bool single)", asFUNCTION(RecordingFilesToMove));
     Global("bool MoveFiles(const string &in directory, bool single)", asFUNCTION(RecordingMoveFiles));

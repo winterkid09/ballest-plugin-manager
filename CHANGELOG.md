@@ -18,10 +18,11 @@ Shown in the game as 0.40.7.5.
 - `Recording::HistoryDaily`: the day of the Daily challenge a recorded run was raced in.
 - `Recording::HistoryMaps` and `HistoryRuns`: the recordings by map, with a search. `MapRank` gives the player's place on a map's
   leaderboard, and `PlayMap` starts the map.
-- `Recording::LockHistory` and `HistoryLocked`: a locked recording or re-encode is neither deleted nor cancelled. The icons `"lock"`
-  and `"search"` for buttons.
+- `Recording::LockHistory` and `HistoryLocked`: a locked recording or re-encode is neither deleted nor cancelled. The icon
+  `"lock"` for buttons.
 - A new personal best cancels the re-encodes of slower runs on the same map and leaderboard that a personal best had started. Those
-  the player asked for, clips and locked ones go on. `Recording::SetSlowerSources` says what becomes of their sources.
+  the player asked for, clips and locked ones go on. `Recording::SetCancelRules` turns this off, and can have the source of any
+  cancelled re-encode deleted with it.
 
 ### Changed
 

@@ -203,7 +203,7 @@ int main() {
             assert(i <= 40);
         }).empty());
         two.join();
-        assert(other == whole && history::Cancelled(first) && history::Jobs(slow).empty() && history::TakeDropped(slow) == options.deleteOriginal);
+        assert(other == whole && history::Cancelled(first) && history::Jobs(slow).empty() && !history::TakeDropped(slow));
         const uint64_t last = history::AddJob(slow, options);
         assert(Encode(last, [&](int i) { if (i == kFrames - 1) return; }) == whole);
         history::CancelSlower(fast);

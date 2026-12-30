@@ -276,12 +276,13 @@ moment after a map opens.
 --
 double limit = Recording::StopTimeLimit("save", "gold");
 
-== Recording::SetSlowerSources
-What becomes of a slower run's source recording when a new personal best cancels its re-encode: `"rules"` as after the re-encode
-(`KeepSources`, the default), `"keep"` it stays, or `"delete"` it goes, whatever its size. A locked source, and one the player
-saved from memory, always stay. False for anything else. Requires a host newer than 0.40.7.
+== Recording::SetCancelRules Recording::CancelDiscardsSource
+What happens around cancelled re-encodes. `slowerOnNewPb` (true until called): a new personal best cancels the unfinished re-encodes of
+slower runs on the same map and leaderboard. `discardSource` (false until called): a cancelled re-encode's source is deleted too,
+whatever its size and whoever cancelled it, unless another re-encode still needs it, it is locked or the player saved it.
+`CancelDiscardsSource`: whether cancelling this re-encode would do that now. Requires a host newer than 0.40.7.
 --
-Recording::SetSlowerSources("keep");
+Recording::SetCancelRules(true, false);
 
 == Recording::SetSingleFolder
 Whether the plugin's recordings and re-encodes go directly into `Enable`'s folder (true) or into a folder for each map there
@@ -619,7 +620,7 @@ if (confirmed.Clicked() && !Recording::DeleteSource(source, error)) Log::Warn(er
 
 == Recording::CancelReencode
 Takes a re-encode that is still in the queue out of it, and out of the history. Its source recording is kept, and is written to
-disk first if it was only in memory. False, with the reason in `error`, when the re-encode is not waiting any more. Requires a
+disk first if it was only in memory, unless `SetCancelRules` says to discard it. False, with the reason in `error`, when the re-encode is not waiting any more. Requires a
 host newer than 0.40.2.
 --
 string error;
@@ -1530,7 +1531,7 @@ UI::Button@ resetButton = window.AddButton("reset");
 Adds a button that shows a drawn icon: `"play"`, `"pause"`, `"down"` or `"up"` (arrows, for showing and hiding
 more of a window). Change it with `icon`. From host 0.31.0 the icon can also be a picture file (a full path to a PNG,
 tinted by `SetTextColor`), or `""` for a plain button of its `SetSize`. `"trash"`, a trash can,
-`"plus"` and `"folder"` require a host newer than 0.40.2; `"lock"` and `"search"` one newer than 0.40.7.
+`"plus"` and `"folder"` require a host newer than 0.40.2; `"lock"` one newer than 0.40.7.
 --
 UI::Button@ playButton = window.AddIconButton("pause");
 // later: playButton.icon = paused ? "play" : "pause";

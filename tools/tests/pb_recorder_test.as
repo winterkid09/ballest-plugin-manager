@@ -356,19 +356,24 @@ void Test()
     if (Thousands(7) != "7" || Thousands(999) != "999" || Thousands(1204) != "1,204" || Thousands(1234567) != "1,234,567") Fail("Thousands");
     if (SpotText(37, 1204) != "#37 of 1,204" || SpotText(1500, 0) != "#1,500" || SpotText(0, 1204) != "" || SpotText(-1, 0) != "...")
         Fail("The place on the leaderboard");
-    if (SearchNote(0, "x") == "" || SearchNote(0, "") == SearchNote(0, "x") || SearchNote(kSearchResults, "") != ""
-        || SearchNote(kSearchResults + 3, "").findFirst("3 more") < 0)
+    if (SearchNote(0) == "" || SearchNote(kSearchResults) != "" || SearchNote(kSearchResults + 3).findFirst("3 more") < 0)
         Fail("What the search says");
     ToggleRun(5);
     ToggleRun(6);
-    ToggleRun(5);
-    if (runsToggled.length() != 1 || runsToggled[0] != 6) Fail("Opening and closing a run");
+    if (runOpened != 6) Fail("Opening a run closes the one opened before");
+    ToggleRun(6);
+    if (runOpened != 0) Fail("Closing a run");
     MapView view;
     view.run = 8;
     mapViews.insertLast(view);
     if (ViewOf(array<uint> = {7, 8}) !is view || ViewOf(array<uint> = {7}) !is null) Fail("A map card's view is found by any of its runs");
-    const array<uint> none;
-    if (PageBefore(none, 0) != 0) Fail("The page before the first");
+    const array<uint> none, heights = {8, 10, 1, 30, 2, 3};
+    const array<uint> starts = PageStarts(heights);
+    if (PageStarts(none).length() != 1 || starts.length() != 4 || starts[1] != 2 || starts[2] != 3 || starts[3] != 4) Fail("Where the pages start");
+    pageStarts = starts;
+    if (PageOf(0) != 0 || PageOf(1) != 0 || PageOf(2) != 1 || PageOf(3) != 2 || PageOf(5) != 3) Fail("The page a map is on");
+    if (PageTyped("3", 5, 0) != 2 || PageTyped("99", 5, 0) != 4 || PageTyped("0", 5, 1) != 1 || PageTyped("", 5, 1) != 1 || PageTyped("x", 5, 1) != 1)
+        Fail("The page typed");
 }
 
 void LongMap(double seconds, int wantFps, int wantHeight, const string &in what)

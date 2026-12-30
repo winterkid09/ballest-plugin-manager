@@ -834,6 +834,7 @@ void Slower() {
         assert(done());
     };
     const char* const map = "custom:5:Hill";
+    history::SetCancelRules(kPlugin, {true, true});
     const uint64_t running = AddRun("Hill", map, 40, Achievement::PersonalBest, "Hill"), queued = AddRun("Hill", map, 39), asked = AddRun("Hill", map, 38),
                    locked = AddRun("Hill", map, 37), daily = AddRun("Hill", map, 36, Achievement::PersonalBest, "Daily"), elsewhere = AddRun("Dale", "custom:6:Dale", 99),
                    clip = AddRun("Hill", map, 50, Achievement::None), big = AddRun("Hill", map, 35.5),
@@ -853,6 +854,10 @@ void Slower() {
     history::CancelSlower(running);
     assert(history::Jobs(running).size() == 1 && history::Jobs(queued).size() == 1);
     const uint64_t best = AddRun("Hill", map, 35, Achievement::PersonalBest, "Hill");
+    history::SetCancelRules(kPlugin, {false, true});         // turned off
+    history::CancelSlower(best);
+    assert(history::Jobs(running).size() == 1 && history::Jobs(queued).size() == 1);
+    history::SetCancelRules(kPlugin, {true, true});
     history::CancelSlower(best);
     until([&] { return history::Jobs(running).empty() && history::Jobs(queued).empty() && history::Jobs(big).empty(); });
     for (const uint64_t source : {asked, locked, daily, elsewhere, clip, scissors, today}) assert(history::Jobs(source).size() == 1);
@@ -870,33 +875,36 @@ void Slower() {
     error.clear();
     assert(history::MarkDeleted(queued, error));
     history::DeleteMarked(queued);
-    // Kept by the sizes: the re-encode goes, the source stays; one only in memory is written then.
+    // Cancelled by a new personal best or by hand: the source goes only if the player wants that, whatever the sizes. One in memory
+    // that stays is written then.
     history::KeepSizes sizes;
-    sizes.fill(11);
-    history::SetKeepSizes(kPlugin, sizes);
-    // The player's own choice for these sources (SetSlowerSource) goes before the sizes.
-    using history::SlowerSource;
+    sizes.fill(1 << 20);
     double time = 20;
-    for (const auto& [large, what, keep] : {std::tuple{true, SlowerSource::Rules, true}, {false, SlowerSource::Rules, false},
-                                            {true, SlowerSource::Delete, false}, {false, SlowerSource::Keep, true}}) {
-        history::SetKeepSizes(kPlugin, large ? sizes : history::KeepSizes{});
-        history::SetSlowerSource(kPlugin, what);
-        const uint64_t memory = AddRun("Lake", "custom:7:Lake", time--);
-        DeleteFileW(SourceOf(memory).path.c_str());
-        history::Hold(memory, Memory("not a video").Get());
-        const uint64_t job = history::AddJob(memory, options);
-        history::RunActive() = true;
-        std::thread run(RunJob, job);
-        until([&] { return history::Current().job == job; });
-        history::CancelSlower(AddRun("Lake", "custom:7:Lake", time--));
-        run.join();
-        history::RunActive() = false;
-        assert(SourceOf(memory).state == (keep ? SS::Disk : SS::Removed) && Exists(SourceOf(memory).path) == keep && !history::Held(memory));
-    }
-    history::SetSlowerSource(kPlugin, SlowerSource::Delete);
-    const uint64_t kept = AddRun("Lake", "custom:7:Lake", 5);
-    assert(history::MayDrop(kept) && history::SetLocked(kept, true) && !history::MayDrop(kept));
-    history::SetSlowerSource(kPlugin, SlowerSource::Rules);
+    for (const bool drop : {false, true})
+        for (const bool byHand : {false, true}) {
+            history::SetKeepSizes(kPlugin, drop ? sizes : history::KeepSizes{});
+            history::SetCancelRules(kPlugin, {true, drop});
+            const uint64_t memory = AddRun("Lake", "custom:7:Lake", time--);
+            DeleteFileW(SourceOf(memory).path.c_str());
+            history::Hold(memory, Memory("not a video").Get());
+            const uint64_t job = history::AddJob(memory, options);
+            assert(history::Drops(job) == drop);
+            history::RunActive() = true;
+            std::thread run(RunJob, job);
+            until([&] { return history::Current().job == job; });
+            if (byHand) assert(history::Cancel(job, error));
+            else history::CancelSlower(AddRun("Lake", "custom:7:Lake", time--));
+            run.join();
+            history::RunActive() = false;
+            assert(SourceOf(memory).state == (drop ? SS::Removed : SS::Disk) && Exists(SourceOf(memory).path) != drop && !history::Held(memory));
+        }
+    // Another re-encode still needs it, it is locked, or the player saved it.
+    const uint64_t kept = AddRun("Lake", "custom:7:Lake", 5), one = history::AddJob(kept, options), two = history::AddJob(kept, options);
+    assert(!history::Drops(one) && history::Cancel(two, error) && history::Drops(one));
+    assert(history::SetLocked(kept, true) && !history::Drops(one) && !history::MayDrop(kept) && history::SetLocked(kept, false) && history::MayDrop(kept));
+    history::Keep(kept);
+    assert(!history::Drops(one) && !history::MayDrop(kept) && history::Cancel(one, error));
+    history::SetCancelRules(kPlugin, {});
 }
 
 // Re-encodes in the order they were done, as their files are numbered; then those to come, in the order they will be made.

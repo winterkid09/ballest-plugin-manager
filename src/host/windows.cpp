@@ -145,7 +145,7 @@ void ShowImage(Obj image, const std::string& path) {
 
 // An icon that is one of the host's own pictures (`pm-<name>.png`), tinted by the button's text colour.
 bool OwnPicture(const std::string& icon) {
-    for (const char* own : {"cog", "trash", "plus", "folder", "lock", "search"})
+    for (const char* own : {"cog", "trash", "plus", "folder", "lock"})
         if (icon == own) return true;
     return false;
 }
@@ -1244,7 +1244,7 @@ void Sync(Widget& item) {
                 } else {
                     const std::string names[5] = {"play", "pause", "down", "up", "cog"};
                     const eng::Weak* icons[5] = {&item.iconA, &item.iconB, &item.iconC, &item.iconD, &item.iconE};
-                    // "trash", "plus", "folder", "lock", "search" or any other name, a picture file, is shown where the cog is; "" shows no icon (a plain button)
+                    // "trash", "plus", "folder", "lock" or any other name, a picture file, is shown where the cog is; "" shows no icon (a plain button)
                     const bool picture = !item.text.empty() && std::find(std::begin(names), std::end(names), item.text) == std::end(names);
                     if (Obj image = eng::Get(item.iconPicture)) {
                         if (OwnPicture(item.text)) {

@@ -1564,12 +1564,12 @@ JobResult RunJobHere(uint64_t id, bool background) {
         hostlog::Write("info", "re-encoder", "Re-encode cancelled");
         history::Source of;
         if (history::Find(sourceId, of)) DeleteTries(of.path, id);
-        // Cancelled for a faster run: its source goes as it would have after the re-encode, without reaching the disk.
+        // The player wants the source gone too (history::CancelRules): one in memory never reaches the disk.
         const bool dropped = history::TakeDropped(sourceId);
         if (history::Needed(sourceId)) return result;
         if (dropped && history::MayDrop(sourceId)) {
             result.error = RemoveSource(sourceId);
-            if (result.error.empty()) hostlog::Write("info", "recorder", "The slower run's source was discarded with its re-encode" + (of.path.empty() ? "" : ": " + Utf8(of.path)));
+            if (result.error.empty()) hostlog::Write("info", "recorder", "The source of the cancelled re-encode was discarded" + (of.path.empty() ? "" : ": " + Utf8(of.path)));
         } else result.error = KeepSource(sourceId, saved);
         return result;
     };
@@ -1644,7 +1644,7 @@ JobResult RunJobHere(uint64_t id, bool background) {
         if (!problem.empty()) result.error += (result.error.empty() ? "" : "; ") + problem;
         ForgetKeptFrames(id, FramesFile(JobStem(source.path.substr(0, source.path.find_last_of(L'.')), id)));
         history::JobEnded(id, result.error.empty(), result.outputs, result.error);
-        history::TakeDropped(job.source);       // (it was done before CancelSlower could stop it)
+        history::TakeDropped(job.source);       // (it was done before it could be cancelled)
         for (const std::wstring& file : result.outputs)
             if (result.error.empty())
                 hostlog::Write("info", "re-encoder", "Re-encode finished in " + LengthText(static_cast<int64_t>(GetTickCount64() - began - (turn ? turn->StoodStill() : 0)) * 10000) +
