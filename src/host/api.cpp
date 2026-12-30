@@ -1813,6 +1813,7 @@ void RegisterRecording() {
     Global("uint Playing()", asFUNCTION(RecordingPlaying));
     Global("string PlaybackProblem(uint source)", asFUNCTION(RecordingPlaybackProblem));
     Global("void SetPlaybackSound(bool duringRuns)", asFUNCTION(playback::SetSound));
+    Global("void SetPlaybackInRecordings(bool on)", asFUNCTION(playback::SetInRecordings));
     Global("void ShowHistoryFolder(uint source)", asFUNCTION(RecordingShowHistoryFolder));
     Global("bool DeleteSource(uint source, string &out error)", asFUNCTION(RecordingDeleteSource));
     Global("bool GameUserSettingsResolution(int &out width, int &out height)",

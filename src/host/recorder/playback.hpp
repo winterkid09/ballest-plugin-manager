@@ -15,6 +15,7 @@ uint64_t Playing(int owner);            // the source or re-encode in the window
 // drew fewer frames than on this map without it), or "".
 std::string Problem(uint64_t source);
 void SetSound(bool duringRuns);         // else it is silent while a race is on
+void SetInRecordings(bool on);          // recordings show the window where the player has it
 void Frame();                           // every frame, after recording::Frame
 void RemoveOwner(int owner);
 void Shutdown();

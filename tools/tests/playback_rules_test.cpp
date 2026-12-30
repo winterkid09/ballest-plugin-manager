@@ -87,10 +87,13 @@ int main() {
     assert((!Stutters({170, 20}) && !Stutters({1000, 900}) && Stutters({1000, 899})));
 
     FrameTimes with, without;
-    for (int k = 0; k < 1200; ++k) without.Add(1 / 240.0);
+    for (int k = 0; k < 2500; ++k) without.Add(1 / 240.0);
     for (int k = 0; k < 600; ++k) with.Add(1 / 200.0);
     assert(!SlowsGame(with, without));                          // 3 s is too little to go by
     for (int k = 0; k < 600; ++k) with.Add(1 / 200.0);
+    FrameTimes little;
+    for (int k = 0; k < 1200; ++k) little.Add(1 / 215.0);
+    assert(!SlowsGame(little, without));                        // a tenth more isn't worth a word
     assert(SlowsGame(with, without) && !SlowsGame(without, without) && !SlowsGame(with, {}));
 
     assert(std::string(TextOf(-5).text) == "00:00.000" && std::string(TextOf(123459999).text) == "00:12.345");

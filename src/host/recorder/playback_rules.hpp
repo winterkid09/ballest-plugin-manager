@@ -152,7 +152,7 @@ struct FrameTimes {
     double Each() const { return frames ? seconds / static_cast<double>(frames) : 0; }
 };
 inline bool SlowsGame(const FrameTimes& with, const FrameTimes& without) {
-    return with.seconds >= 5 && without.seconds >= 5 && with.Each() > without.Each() * 1.1;
+    return with.seconds >= 5 && without.seconds >= 10 && with.Each() > without.Each() * 1.15;
 }
 
 // "00:12.345", a time before the race clock's start as 00:00.000.

@@ -31,7 +31,7 @@ host_without() {
 }
 HOST=$(host_without)
 CAPTURE=$(for part in native_capture capture_loop reencode frame_scaler video_encoder game_audio capture_check window_capture \
-  capture_format_utils svt_av1 audio_encoder buffered_stream mkv pyrowave_mkv_reader history kept_frames history_preview json; do echo "$O/$part.o"; done | tr '\n' ' ')
+  capture_format_utils svt_av1 audio_encoder buffered_stream mkv pyrowave_mkv_reader history kept_frames history_preview json input_overlay playback_inlay; do echo "$O/$part.o"; done | tr '\n' ' ')
 
 # Runs a Windows program: as it is on Windows, under Wine elsewhere. Wine gets an environment of its own, since a
 # large one (a CI runner's) can crash it.
@@ -69,12 +69,13 @@ program close_guard_test "$(host_without log)"
 program intro_test "$(host_without reencode)"
 program reencode_pause_test "$(host_without reencode log)"
 program recording_test "$O/history.o $O/kept_frames.o $O/json.o $O/audio_encoder.o"
-program capture_stop_test "src/host/recorder/capture_loop.cpp $O/history.o $O/kept_frames.o $O/json.o $O/buffered_stream.o $O/capture_format_utils.o $O/input_overlay.o"
+program capture_stop_test "src/host/recorder/capture_loop.cpp $O/history.o $O/kept_frames.o $O/json.o $O/buffered_stream.o $O/capture_format_utils.o $O/input_overlay.o $O/playback_inlay.o"
 program buffered_stream_test "$O/buffered_stream.o"
 program capture_format_utils_test "$O/capture_format_utils.o"
 program input_overlay_test "$O/input_overlay.o $O/capture_format_utils.o"
 program placement_test ""
 program playback_rules_test ""
+program playback_inlay_test "$O/playback_inlay.o $O/capture_format_utils.o"
 program run_time_test ""
 program record_check_test "$O/record_check.o"
 program status_window_test "$(host_without status_window)"
@@ -92,7 +93,7 @@ printf '%s\0' "${BUILDS[@]}" | xargs -0 -P "$(nproc)" -I{} sh -c '{}'
 # --- run -------------------------------------------------------------------------------------------------------------
 TESTS="codec_test models_test modcontainer_test reencode_segments_test pyrowave_capability_test pyrowave_mkv_reader_test
   audio_encoder_test history_test close_guard_test intro_test reencode_pause_test recording_test capture_stop_test buffered_stream_test
-  capture_format_utils_test input_overlay_test placement_test playback_rules_test run_time_test record_check_test status_window_test hitch_watch_test left_behind_test reencode_plan_test reencode_search_test encoder_support_test"
+  capture_format_utils_test input_overlay_test placement_test playback_rules_test playback_inlay_test run_time_test record_check_test status_window_test hitch_watch_test left_behind_test reencode_plan_test reencode_search_test encoder_support_test"
 # One at a time: some of them check that something waits only so long.
 for name in $TESTS; do
   code=0; run_exe $OUT/$name.exe > $OUT/log/$name.txt 2>&1 || code=$?

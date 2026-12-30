@@ -28,7 +28,8 @@ Shown in the game as 0.40.7.6.
   cancelled re-encode deleted with it.
 - `Recording::Play`: a window that plays a recording or re-encode over the game. It can be dragged, snaps to edges and corners,
   resizes in the video's shape, and has a bar to scrub. During a run on the same map it starts over with the run and keeps to the
-  race clock, silent unless `Recording::SetPlaybackSound` allows sound. Recordings show and hear nothing of it.
+  race clock, silent unless `Recording::SetPlaybackSound` allows sound. Recordings hear nothing of it, and show
+  it only with `Recording::SetPlaybackInRecordings`. While the game is paused in the countdown the video plays on its own.
   `Recording::PlaybackProblem` says when it stuttered or slowed the game down. The icon `"watch"` for buttons.
 
 ### Changed

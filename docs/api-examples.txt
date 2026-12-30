@@ -727,6 +727,12 @@ of recordings. Requires a host newer than 0.40.7.
 --
 Recording::SetPlaybackSound(true);
 
+== Recording::SetPlaybackInRecordings
+Whether recordings show the playback window, where the player has it over the game: its picture, without the controls. Without this
+they don't have it, and other programs that capture the screen never do. Requires a host newer than 0.40.7.
+--
+Recording::SetPlaybackInRecordings(true);
+
 == Recording::ShowHistoryFolder
 Opens the folder a recording is in, or the one its re-encodes are in when that is gone, in File Explorer. Every map has a
 folder of its own. Returns at once. Requires a host newer than 0.40.2.

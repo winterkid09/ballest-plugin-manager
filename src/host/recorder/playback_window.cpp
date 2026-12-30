@@ -2,6 +2,8 @@
 
 #include "../log.hpp"
 #include "capture_check.hpp"
+#include "input_overlay.hpp"
+#include "playback_inlay.hpp"
 #include "video_encoder.hpp"
 
 #include <d2d1.h>
@@ -11,7 +13,9 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <cwchar>
 #include <initializer_list>
 #include <memory>
@@ -54,6 +58,7 @@ class Player {
 public:
     explicit Player(std::shared_ptr<Shared> shared, const Box& box, bool muted) : shared_(std::move(shared)), box_(box), muted_(muted) {}
     ~Player() {
+        TheInlay().Show(Clock(), nullptr);
         sound_.reset();
         video_.reset();
         if (window_) {
@@ -98,7 +103,8 @@ private:
         playing_ = show_.playing;
         waiting_ = true;
         scrubbing_ = false;
-        follows_ = followed_ = false;
+        follows_ = followed_ = idles_ = false;
+        letGo_ = -1;
         pace_ = {};
         // One already under way is let go by: the player wants to see this now. It follows from the next start on.
         run_ = game_.phase == Phase::Racing || game_.phase == Phase::Finished ? game_.run : -1;
@@ -106,6 +112,7 @@ private:
     }
 
     int64_t Position(int64_t now) const {
+        if (follows_ && idles_) return std::min(show_.zero + now - since_, facts_.length);
         if (follows_) return show_.zero + (game_.phase == Phase::Racing ? race_.At(now) : 0);
         if (scrubbing_ || !playing_ || waiting_) return base_;
         return std::min(base_ + now - since_, facts_.length);
@@ -120,9 +127,11 @@ private:
     void LetGo(int64_t now) {
         followed_ = false;
         if (!follows_) return;
+        // (before the clock runs it is only let go until then)
+        if (game_.phase == Phase::Countdown) run_ = -1, letGo_ = game_.run;
         base_ = std::clamp<int64_t>(Position(now), 0, facts_.length);
         since_ = now;
-        follows_ = false;
+        follows_ = idles_ = false;
         EndPace();
     }
     void EndPace() {
@@ -135,18 +144,26 @@ private:
     }
 
     void FollowGame(int64_t now) {
-        const bool racing = game_.phase == Phase::Countdown || game_.phase == Phase::Racing;
-        if (racing && game_.run != run_) {
+        const bool counts = game_.phase == Phase::Countdown, racing = counts || game_.phase == Phase::Racing;
+        if (racing && game_.run != run_ && !(counts && game_.run == letGo_)) {
             // A new run: back to where the clock starts, and there until it does.
             EndPace();
             run_ = game_.run;
+            letGo_ = -1;
             follows_ = followed_ = true;
-            scrubbing_ = false;
+            idles_ = scrubbing_ = false;
             race_.Reset();
             readAt_ = 0;
             video_->Seek(show_.zero);
         }
         if (!follows_) return;
+        // The game is paused before its clock runs: the video can be watched meanwhile, and is back at the start when the count goes on.
+        if (idles_ != (counts && game_.paused)) {
+            idles_ = !idles_;
+            since_ = now;
+            if (!idles_) video_->Seek(show_.zero);
+            dirty_ = true;
+        }
         if (game_.phase == Phase::Racing && game_.at != readAt_) {
             readAt_ = game_.at;
             race_.Read(game_.at, game_.elapsed);
@@ -158,6 +175,7 @@ private:
             waiting_ = false;
             playing_ = game_.phase == Phase::Finished;
             follows_ = false;
+            if (!race_.Known()) run_ = -1;          // (its clock never ran: it may still)
             EndPace();
         }
     }
@@ -187,6 +205,10 @@ private:
             FollowGame(now);
         }
         KeepOnTop();
+        // A recording that should have this window in it: from its first frame on.
+        const auto recorded = visible_ && !cannotRecord_ ? TheInlay().Wanted(now) : std::nullopt;
+        if (recorded != recorded_) recorded_ = recorded, dirty_ = true;
+        if (!recorded_) HideRecorded(now);
         const int64_t period = Period();
         int64_t next = kSecond / 10;
         if (facts_.open && facts_.error.empty()) {
@@ -227,13 +249,14 @@ private:
         } else if (dirty_ && shown_) {
             next = std::min(next, period / 2);
         }
+        if (HandOver()) next = std::min(next, kSecond / 1000);
         return next;
     }
     // Of the frames that went by, how many a screen with this `period` had time for.
     double FramesPerShown(int64_t period) const {
         return facts_.fps > 0 && period > 0 ? 1e7 / static_cast<double>(period) / facts_.fps : 1;
     }
-    bool Runs() const { return follows_ ? game_.phase == Phase::Racing : playing_ && !waiting_ && !scrubbing_; }
+    bool Runs() const { return follows_ ? game_.phase == Phase::Racing || idles_ : playing_ && !waiting_ && !scrubbing_; }
 
     void Voice(int64_t at, int64_t now, bool runs) {
         if (!runs || muted_ || game_.quiet || at >= facts_.length) {
@@ -498,7 +521,7 @@ private:
         }
         if (box_ == before) return;
         SetWindowPos(window_, nullptr, box_.x, box_.y, box_.width, box_.height, SWP_NOZORDER | SWP_NOACTIVATE);
-        if (box_.width != before.width || box_.height != before.height) dirty_ = true;
+        if (box_.width != before.width || box_.height != before.height || recorded_) dirty_ = true;
         periodAt_ = 0;
     }
     void LetUp(int x, int y) {
@@ -568,49 +591,55 @@ private:
               "draw the playback controls");
     }
 
-    void MakeProcessor() {
-        if (processor_ && madeFor_ == std::tuple{picture_.width, picture_.height, drawnWidth_, drawnHeight_}) return;
-        processor_.Reset();
-        enumerator_.Reset();
+    // The graphics card's video unit, for one size of picture and of target.
+    struct Scaler {
+        ComPtr<ID3D11VideoProcessorEnumerator> enumerator;
+        ComPtr<ID3D11VideoProcessor> processor;
+        std::tuple<unsigned, unsigned, unsigned, unsigned> madeFor{};
+    };
+    void MakeProcessor(Scaler& scaler, unsigned width, unsigned height) {
+        if (scaler.processor && scaler.madeFor == std::tuple{picture_.width, picture_.height, width, height}) return;
+        scaler.processor.Reset();
+        scaler.enumerator.Reset();
         D3D11_VIDEO_PROCESSOR_CONTENT_DESC content{};
         content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
         content.InputWidth = picture_.width, content.InputHeight = picture_.height;
-        content.OutputWidth = drawnWidth_, content.OutputHeight = drawnHeight_;
+        content.OutputWidth = width, content.OutputHeight = height;
         content.InputFrameRate = content.OutputFrameRate = {60, 1};
         content.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
-        Check(videoDevice_->CreateVideoProcessorEnumerator(&content, &enumerator_), "scale the video");
-        Check(videoDevice_->CreateVideoProcessor(enumerator_.Get(), 0, &processor_), "scale the video");
-        videoContext_->VideoProcessorSetStreamFrameFormat(processor_.Get(), 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+        Check(videoDevice_->CreateVideoProcessorEnumerator(&content, &scaler.enumerator), "scale the video");
+        Check(videoDevice_->CreateVideoProcessor(scaler.enumerator.Get(), 0, &scaler.processor), "scale the video");
+        videoContext_->VideoProcessorSetStreamFrameFormat(scaler.processor.Get(), 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
         // The driver's own sharpening, noise reduction and the like stay off: the picture as it is, only scaled.
-        videoContext_->VideoProcessorSetStreamAutoProcessingMode(processor_.Get(), 0, FALSE);
-        D3D11_VIDEO_PROCESSOR_COLOR_SPACE screen{};     // RGB, 0 to 255
-        videoContext_->VideoProcessorSetOutputColorSpace(processor_.Get(), &screen);
-        madeFor_ = {picture_.width, picture_.height, drawnWidth_, drawnHeight_};
+        videoContext_->VideoProcessorSetStreamAutoProcessingMode(scaler.processor.Get(), 0, FALSE);
+        scaler.madeFor = {picture_.width, picture_.height, width, height};
     }
 
-    void DrawPicture(ID3D11Texture2D* target) {
-        MakeProcessor();
+    // `colours`: those of the target; all zero is RGB, 0 to 255.
+    void DrawPicture(Scaler& scaler, ID3D11Texture2D* target, unsigned width, unsigned height, const D3D11_VIDEO_PROCESSOR_COLOR_SPACE& colours) {
+        MakeProcessor(scaler, width, height);
+        videoContext_->VideoProcessorSetOutputColorSpace(scaler.processor.Get(), &colours);
         D3D11_VIDEO_PROCESSOR_COLOR_SPACE yuv{};
         yuv.YCbCr_Matrix = 1;                           // BT.709
         yuv.Nominal_Range = picture_.fullRange ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255 : D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
-        videoContext_->VideoProcessorSetStreamColorSpace(processor_.Get(), 0, &yuv);
+        videoContext_->VideoProcessorSetStreamColorSpace(scaler.processor.Get(), 0, &yuv);
         const RECT from{0, 0, static_cast<LONG>(picture_.width), static_cast<LONG>(picture_.height)};
-        const RECT to{0, 0, static_cast<LONG>(drawnWidth_), static_cast<LONG>(drawnHeight_)};
-        videoContext_->VideoProcessorSetStreamSourceRect(processor_.Get(), 0, TRUE, &from);
-        videoContext_->VideoProcessorSetStreamDestRect(processor_.Get(), 0, TRUE, &to);
+        const RECT to{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+        videoContext_->VideoProcessorSetStreamSourceRect(scaler.processor.Get(), 0, TRUE, &from);
+        videoContext_->VideoProcessorSetStreamDestRect(scaler.processor.Get(), 0, TRUE, &to);
         D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC in{};
         in.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
         in.Texture2D.ArraySlice = picture_.slice;
         ComPtr<ID3D11VideoProcessorInputView> input;
-        Check(videoDevice_->CreateVideoProcessorInputView(picture_.texture.Get(), enumerator_.Get(), &in, &input), "draw a picture of the video");
+        Check(videoDevice_->CreateVideoProcessorInputView(picture_.texture.Get(), scaler.enumerator.Get(), &in, &input), "draw a picture of the video");
         D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC out{};
         out.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
         ComPtr<ID3D11VideoProcessorOutputView> output;
-        Check(videoDevice_->CreateVideoProcessorOutputView(target, enumerator_.Get(), &out, &output), "draw a picture of the video");
+        Check(videoDevice_->CreateVideoProcessorOutputView(target, scaler.enumerator.Get(), &out, &output), "draw a picture of the video");
         D3D11_VIDEO_PROCESSOR_STREAM stream{};
         stream.Enable = TRUE;
         stream.pInputSurface = input.Get();
-        Check(videoContext_->VideoProcessorBlt(processor_.Get(), output.Get(), 0, 1, &stream), "draw a picture of the video");
+        Check(videoContext_->VideoProcessorBlt(scaler.processor.Get(), output.Get(), 0, 1, &stream), "draw a picture of the video");
     }
 
     struct Pen {
@@ -727,7 +756,7 @@ private:
         ComPtr<ID3D11Texture2D> target;
         Check(chain_->GetBuffer(0, IID_PPV_ARGS(&target)), "draw the playback window");
         if (picture_.texture && facts_.error.empty()) {
-            DrawPicture(target.Get());
+            DrawPicture(screen_, target.Get(), w, h, {});
         } else {
             ComPtr<ID3D11RenderTargetView> view;
             Check(device_->CreateRenderTargetView(target.Get(), nullptr, &view), "draw the playback window");
@@ -739,9 +768,109 @@ private:
             if (SUCCEEDED(target.As(&surface))) DrawControls(surface.Get(), Position(now));
             barAt_ = now;
         }
+        if (recorded_) Record(now);
         // (while it is resized the size counts, not the screen's beat)
         const HRESULT hr = chain_->Present(resizing_ ? 0 : 1, 0);
         Check(hr, "show the playback window");
+    }
+
+    // --- the recording's picture of it ---------------------------------------------------------------------------------------
+    // The captured window of the game: Windows captures it with its frame.
+    std::optional<Box> Captured() const {
+        using Attribute = HRESULT(WINAPI*)(HWND, DWORD, void*, DWORD);
+        static const auto attribute = [] {
+            const HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+            return dwm ? reinterpret_cast<Attribute>(reinterpret_cast<void*>(GetProcAddress(dwm, "DwmGetWindowAttribute"))) : nullptr;
+        }();
+        constexpr DWORD kExtendedFrameBounds = 9;       // DWMWA_EXTENDED_FRAME_BOUNDS: without the shadow
+        RECT frame{};
+        if (!game_.window || IsIconic(game_.window)) return std::nullopt;
+        if ((!attribute || FAILED(attribute(game_.window, kExtendedFrameBounds, &frame, sizeof frame))) && !GetWindowRect(game_.window, &frame)) return std::nullopt;
+        return AsBox(frame);
+    }
+    // One copy on its way from the graphics card.
+    struct Copy {
+        ComPtr<ID3D11Texture2D> output, staging;
+        unsigned width = 0, height = 0;
+        bool fullRange = false, busy = false;
+        int64_t at = 0;
+        int x = 0, y = 0;
+    };
+    ComPtr<ID3D11Texture2D> Plane(unsigned width, unsigned height, D3D11_USAGE usage, UINT bind, UINT access) const {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = width, desc.Height = height;
+        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_NV12;
+        desc.Usage = usage, desc.BindFlags = bind, desc.CPUAccessFlags = access;
+        ComPtr<ID3D11Texture2D> texture;
+        Check(device_->CreateTexture2D(&desc, nullptr, &texture), "copy the playback window for the recording");
+        return texture;
+    }
+    // The picture without the controls, at the size and place the window has on the recorded video.
+    void Record(int64_t now) {
+        const auto captured = Captured();
+        const auto on = captured ? recording::inputoverlay::PlaceOnVideo(captured->width, captured->height, recorded_->width, recorded_->height)
+                                 : recording::inputoverlay::Placed{};
+        const auto even = [](double v) { return static_cast<int>(std::lround(v / 2)) * 2; };
+        const int width = even(box_.width * on.scale), height = even(box_.height * on.scale);
+        const int x = captured ? even(on.x + (box_.x - captured->x) * on.scale) : 0, y = captured ? even(on.y + (box_.y - captured->y) * on.scale) : 0;
+        if (!picture_.texture || !facts_.error.empty() || width < 16 || height < 16 || x >= static_cast<int>(recorded_->width) ||
+            y >= static_cast<int>(recorded_->height) || x + width <= 0 || y + height <= 0) {
+            HideRecorded(now);
+            return;
+        }
+        const auto free = std::find_if(copies_.begin(), copies_.end(), [](const Copy& one) { return !one.busy; });
+        if (free == copies_.end()) return;                  // (the graphics card is behind: the one before stays)
+        const auto w = static_cast<unsigned>(width), h = static_cast<unsigned>(height);
+        try {
+            if (free->width != w || free->height != h) {
+                free->width = free->height = 0;
+                free->output = Plane(w, h, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0);
+                free->staging = Plane(w, h, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ);
+                free->width = w, free->height = h;
+            }
+            D3D11_VIDEO_PROCESSOR_COLOR_SPACE colours{};
+            colours.YCbCr_Matrix = 1;                       // BT.709
+            colours.Nominal_Range = recorded_->fullRange ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255 : D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+            DrawPicture(forVideo_, free->output.Get(), w, h, colours);
+        } catch (const Failure& failure) {
+            // The window itself goes on.
+            if (!std::exchange(cannotRecord_, true)) hostlog::Write("warn", "playback", "The playback window can't be put into recordings: " + failure.message);
+            HideRecorded(now);
+            return;
+        }
+        context_->CopyResource(free->staging.Get(), free->output.Get());
+        context_->Flush();
+        free->busy = true;
+        free->fullRange = recorded_->fullRange;
+        free->at = now;
+        free->x = x, free->y = y;
+        inRecording_ = true;
+    }
+    void HideRecorded(int64_t now) {
+        if (std::exchange(inRecording_, false)) TheInlay().Show(now, nullptr), hiddenAt_ = now;
+    }
+    // Hands over the copies that have arrived, oldest first; whether some are still on their way.
+    bool HandOver() {
+        for (;;) {
+            Copy* next = nullptr;
+            for (Copy& one : copies_)
+                if (one.busy && (!next || one.at < next->at)) next = &one;
+            if (!next) return false;
+            D3D11_MAPPED_SUBRESOURCE from{};
+            const HRESULT hr = context_->Map(next->staging.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &from);
+            if (hr == DXGI_ERROR_WAS_STILL_DRAWING) return true;
+            next->busy = false;
+            Check(hr, "copy the playback window for the recording");
+            auto shot = std::make_shared<Shot>();
+            shot->width = next->width, shot->height = next->height;
+            shot->fullRange = next->fullRange;
+            shot->nv12.resize(static_cast<size_t>(next->width) * next->height * 3 / 2);
+            for (size_t row = 0; row < static_cast<size_t>(next->height) * 3 / 2; ++row)
+                std::memcpy(&shot->nv12[row * next->width], static_cast<const BYTE*>(from.pData) + row * from.RowPitch, next->width);
+            context_->Unmap(next->staging.Get(), 0);
+            if (next->at > hiddenAt_) TheInlay().Show(next->at, std::move(shot), next->x, next->y);
+        }
     }
 
     // --- the rest ----------------------------------------------------------------------------------------------------------
@@ -777,14 +906,18 @@ private:
     ComPtr<ID3D11DeviceContext> context_;
     ComPtr<ID3D11VideoDevice> videoDevice_;
     ComPtr<ID3D11VideoContext> videoContext_;
-    ComPtr<ID3D11VideoProcessorEnumerator> enumerator_;
-    ComPtr<ID3D11VideoProcessor> processor_;
-    std::tuple<unsigned, unsigned, unsigned, unsigned> madeFor_{};
+    Scaler screen_;
     ComPtr<IMFDXGIDeviceManager> manager_;
     ComPtr<IDXGISwapChain1> chain_;
     ComPtr<ID2D1Factory> shapes_;
     ComPtr<IDWriteFactory> letters_;
     unsigned drawnWidth_ = 0, drawnHeight_ = 0;
+    // For the recording.
+    std::optional<Inlay::Video> recorded_;
+    Scaler forVideo_;
+    std::array<Copy, 3> copies_;
+    bool inRecording_ = false, cannotRecord_ = false;
+    int64_t hiddenAt_ = 0;
 
     std::unique_ptr<Video> video_;
     std::unique_ptr<Sound> sound_;
@@ -798,7 +931,8 @@ private:
     bool exact_ = false;                        // that place itself was asked for, not just a picture near it
     // With it.
     bool follows_ = false, followed_ = false;
-    int run_ = -1, tried_ = -1;
+    bool idles_ = false;                        // it plays on its own while the game is paused in the countdown
+    int run_ = -1, tried_ = -1, letGo_ = -1;    // letGo_: the run whose countdown the player took over in
     int64_t readAt_ = 0;
     RaceClock race_;
     Pace pace_;
@@ -877,7 +1011,7 @@ void Tell(const Game& game) {
     if (!gShared) return;
     std::lock_guard lock(gShared->mutex);
     const Game& was = gShared->game;
-    const bool now = was.phase != game.phase || was.run != game.run || was.cursor != game.cursor || was.quiet != game.quiet || was.inFront != game.inFront;
+    const bool now = was.phase != game.phase || was.run != game.run || was.cursor != game.cursor || was.quiet != game.quiet || was.paused != game.paused || was.inFront != game.inFront;
     gShared->game = game;
     if (now) gShared->bell->Ring();
 }

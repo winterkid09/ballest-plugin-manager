@@ -1,6 +1,6 @@
 // The playback window: a run's video in a window of its own over the game, which the player drags, resizes and scrubs, and which
 // follows the race clock while they race the same map. Like the recorder's status bar (status_window.hpp) it is not part of the
-// game's window, so the game-window capture never holds it, and it is marked as excluded from any capture.
+// game's window, so the game-window capture never holds it, and it is marked as excluded from any capture. Recordings can still have it (playback_inlay.hpp).
 //
 // It draws and decodes on threads of its own, below the game's priority. A picture is only drawn when the video has a new one, and never
 // more often than its screen shows them; the graphics card's video unit scales it, with every enhancement of the driver off.
@@ -31,6 +31,7 @@ struct Game {
     HWND window = nullptr;
     bool inFront = false, cursor = false;       // the player is in the game; with the mouse
     bool quiet = false;                         // no sound now
+    bool paused = false;                        // the game's pause menu is up
     bool unrecorded = false;                    // the sound may not get into a recording
     Phase phase = Phase::None;                  // of a run on the map the video is of; None on any other
     int run = -1;                               // which run

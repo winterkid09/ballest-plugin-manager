@@ -10,6 +10,7 @@
 #include "common.hpp"
 #include "history.hpp"
 #include "intro.hpp"
+#include "playback_inlay.hpp"
 #include "playback_window.hpp"
 #include "recording.hpp"
 
@@ -169,38 +170,39 @@ void KeepCurrent(const News& news) {
 }
 
 // --- whether it slows the game down ---------------------------------------------------------------------------------------
-// The game's time per frame in races on this map, by whether they were recorded: without the window, and the run under way with it.
+// The game's time per frame in races on this map: without the window, and the run under way with it. Recording a run and a re-encode in
+// the background take time of their own, so only runs with the same of them are compared.
 struct Usual {
     std::string map;
-    FrameTimes without[2];
+    FrameTimes without[4];
 } gUsual;
 FrameTimes gWith;
-bool gWithRecorded = false;
+int gWithLoad = 0;
 double gLastFrame = 0;
 
-bool Recorded() {
+int Load() {
     recording::Status status;
-    return recording::CurrentStatus(status) && status.active;
+    return (recording::CurrentStatus(status) && status.active ? 1 : 0) + (history::Busy() ? 2 : 0);
 }
 void Measure(bool open, bool racing) {
     const double now = game::Seconds(), took = now - std::exchange(gLastFrame, now);
     if (!racing || race::Paused() || !game::InFront() || took <= 0 || took > 0.25) return;       // (a hang says nothing of the usual)
     const std::string& map = race::CurrentTrack().key;
     if (gUsual.map != map) gUsual = {map, {}};
-    const bool recorded = Recorded();
+    const int load = Load();
     if (!open) {
-        gUsual.without[recorded].Add(took);
+        gUsual.without[load].Add(took);
         return;
     }
-    if (recorded != gWithRecorded) gWith = {};
-    gWithRecorded = recorded;
+    if (load != gWithLoad) gWith = {};
+    gWithLoad = load;
     gWith.Add(took);
 }
 void Judge(const News& news) {
     if (!news.paceId) return;
     const FrameTimes with = std::exchange(gWith, {});
     if (news.paceId != gFile || news.pace.due < 180) return;
-    const bool stutters = Stutters(news.pace), slows = SlowsGame(with, gUsual.without[gWithRecorded]);
+    const bool stutters = Stutters(news.pace), slows = SlowsGame(with, gUsual.without[gWithLoad]);
     const std::string now = slows ? "slow" : stutters ? "stutter" : "";
     if (gProblems[gSource] == now) return;
     gProblems[gSource] = now;
@@ -208,7 +210,7 @@ void Judge(const News& news) {
         hostlog::Write("info", "playback",
                        stutters ? "The video showed " + std::to_string(news.pace.shown) + " of " + std::to_string(news.pace.due) + " pictures during the run"
                                 : "The game took " + std::to_string(with.Each() * 1000) + " ms a frame with the playback window, " +
-                                      std::to_string(gUsual.without[gWithRecorded].Each() * 1000) + " ms without");
+                                      std::to_string(gUsual.without[gWithLoad].Each() * 1000) + " ms without");
     history::Changed();                 // (the list says it)
 }
 
@@ -254,6 +256,7 @@ std::string Problem(uint64_t source) {
     return it != gProblems.end() ? it->second : "";
 }
 void SetSound(bool duringRuns) { gSound = duringRuns; }
+void SetInRecordings(bool on) { TheInlay().Enable(on); }
 
 void Frame() {
     if (gGone) return;
@@ -282,10 +285,14 @@ void Frame() {
         now.run = race::RunId();
         now.phase = race::Complete() ? Phase::Finished : race::Active() ? Phase::Racing : race::Countdown() ? Phase::Countdown : Phase::None;
         // A respawn may take the ball away for a moment: that is not the end of the run.
+        // Nor is pausing the game in the countdown.
         static int lastRun = -1;
+        static Phase lastPhase = Phase::None;
         static double gone = 0;
-        if (now.run >= 0 && now.phase != Phase::None) lastRun = now.run, gone = game::Seconds();
-        else if (lastRun >= 0 && game::Seconds() - gone < 0.5) now.run = lastRun, now.phase = Phase::Racing;
+        now.paused = (race::Countdown() || lastPhase == Phase::Countdown) && race::PauseMenuOpen();
+        if (now.run >= 0 && now.phase != Phase::None) lastRun = now.run, lastPhase = now.phase, gone = game::Seconds();
+        else if (lastRun >= 0 && (game::Seconds() - gone < 0.5 || (now.paused && lastPhase == Phase::Countdown)))
+            now.run = lastRun, now.phase = lastPhase;
         else lastRun = -1;
         now.elapsed = std::llround(std::max(0.0, race::RaceElapsed()) * 1e7);
         now.at = Clock();
