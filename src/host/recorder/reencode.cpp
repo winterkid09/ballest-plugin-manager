@@ -810,6 +810,11 @@ void WriteTimeline(InputSource& source, Sink& encoder, unsigned fps, intro::Over
                 emit();
             }
         }
+        // With no lead nothing is held yet, and the first frame may come later than the first slot: it stands in for it.
+        if (held.empty()) {
+            held = first;
+            opening->Fade(held, 0, timing.fade);
+        }
     };
     std::vector<AudioChunk> early;                  // sound the file has before its first frame
     const auto sound = [&](AudioChunk chunk) {

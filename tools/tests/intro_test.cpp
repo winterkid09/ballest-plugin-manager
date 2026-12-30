@@ -283,6 +283,7 @@ void TestVideo() {
 // A recording of `frames` frames at 60 fps whose sound comes a little ahead, as recordings have it.
 struct FakeSource final : InputSource {
     int frames, sent = 0, sounds = 0;
+    int64_t late = 0;               // how long after its slot each picture comes
     explicit FakeSource(int count) : frames(count) { width = 16; height = 8; }
     void Seek(int64_t, int64_t) override {}
     int64_t Span() const override { return frames * 10000000LL / 60; }
@@ -295,7 +296,7 @@ struct FakeSource final : InputSource {
             item = {false, audio, 100000, Bytes(480 * 4, 0x11)};
             ++sounds;
         } else {
-            item = {true, video, 166666, Bytes(16 * 8 * 3 / 2, 50)};
+            item = {true, video + late, 166666, Bytes(16 * 8 * 3 / 2, 50)};
             ++sent;
         }
         return true;
@@ -306,7 +307,10 @@ struct FakeEncoder {
     std::vector<Shown> frames;
     std::vector<AudioChunk> sound;
     int64_t furthest = 0;           // the most sound and picture were apart
-    void Frame(const Bytes& pixels, int64_t at, int64_t) { frames.push_back({at, pixels[0]}); }
+    void Frame(const Bytes& pixels, int64_t at, int64_t) {
+        assert(pixels.size() == 16 * 8 * 3 / 2);
+        frames.push_back({at, pixels[0]});
+    }
     void Audio(AudioChunk chunk) {
         if (!sound.empty()) assert(chunk.at == sound.back().at + static_cast<int64_t>(sound.back().data.size()) / 4 * 10000000 / 48000);
         else assert(chunk.at == 0);
@@ -363,6 +367,14 @@ void TestTimeline() {
             }
             assert(std::all_of(out.sound[0].data.begin(), out.sound[0].data.begin() + 4, [](uint8_t b) { return b == 0; }));
             assert(out.furthest <= 2000000);                // never far apart: the MP4 writer waits for both
+        }
+        // A recording whose first picture comes after its first slot begins with that picture all the same.
+        for (const int64_t countdown : {3000000LL, 9331234LL}) {
+            FakeSource source(300);
+            source.late = 10000000 / fps;
+            FakeEncoder out;
+            WriteTimeline(source, out, fps, &card, intro::TimingFor(countdown), fit, [](int64_t, int64_t) {});
+            assert(out.frames[0].at == 0 && out.frames[0].luma == 255 && out.frames.back().luma == 50);
         }
     }
 }

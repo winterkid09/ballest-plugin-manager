@@ -22,6 +22,8 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 ### Fixed
 
 - A source recording saved with `Recording::SaveSource` was still deleted when its re-encode finished. It is now kept.
+- A re-encode with the intro failed with "video frame has the wrong size for the encoder" when the recording's first picture
+  came a few milliseconds late.
 - A recording at a frame rate the computer can't manage nearly stood still: every missed frame was encoded again as a copy of
   the one before, which put the recorder further behind. Missed frames are now left out.
 - A recorder that can't keep up goes straight down to a frame rate it managed, instead of one step a run.
