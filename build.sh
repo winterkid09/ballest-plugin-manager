@@ -74,7 +74,7 @@ fi
 printf '%s\n' src/host/*.cpp src/host/recorder/*.cpp src/proxy/exports.cpp | xargs -P "$(nproc)" -I{} sh -c \
   "$CXX $FLAGS -isystem $SVT/src/Source/API -isystem $FLAME/include -isystem $OPUS/src/include -c {} -o build/host/\$(basename {} .cpp).o"
 $CXX -c src/proxy/exports.S -o build/host/exports_stubs.o
-$CXX -shared -static -o build/version.sym.dll build/host/*.o build/as/*.o $SVT/libSvtAv1Enc.a build/flame/libflame.a $OPUS/libopus.a src/proxy/version.def -lkernel32 -luser32 -lws2_32 -lshell32 -lole32 -luuid -lwindowscodecs -lbcrypt -ld3d11 -lmfplat -lmfreadwrite -lmfuuid -lwmcodecdspuuid -lmmdevapi -lruntimeobject -lgdi32
+$CXX -shared -static -o build/version.sym.dll build/host/*.o build/as/*.o $SVT/libSvtAv1Enc.a build/flame/libflame.a $OPUS/libopus.a src/proxy/version.def -lkernel32 -luser32 -lws2_32 -lshell32 -lole32 -luuid -lwindowscodecs -lbcrypt -ld3d11 -lmfplat -lmfreadwrite -lmfuuid -lwmcodecdspuuid -lmmdevapi -lruntimeobject -lgdi32 -ld2d1 -ldwrite -ldxgi
 tools/llvm-mingw/bin/llvm-strip -o build/version.dll build/version.sym.dll
 echo "built build/version.dll ($(stat -c %s build/version.dll) bytes)"
 if [ "${1:-}" = "install" ]; then

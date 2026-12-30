@@ -310,6 +310,9 @@ void Test()
         || ShowsLine(kWarning, kBothFilter) || !ShowsLine(kWarning, 3) || !ShowsLine(0, kEverythingFilter))
         Fail("What the log's dropdown shows");
 
+    if (PlaybackHint("") != "" || PlaybackHint("stutter") == "" || PlaybackHint("slow") == "" || PlaybackHint("slow") == PlaybackHint("stutter"))
+        Fail("The hint under a run whose video was too much");
+
     // The History tab's texts.
     if (RunTime(27.184) != "00:27.184" || RunTime(65.007) != "01:05.007" || RunTime(3723.05) != "1:02:03.050" || RunTime(0) != "00:00.000")
         Fail("A run's time in the history");

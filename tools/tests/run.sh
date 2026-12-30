@@ -18,7 +18,7 @@ cd "$(dirname "$0")/../.."
 export CXX=tools/llvm-mingw/bin/x86_64-w64-mingw32-clang++
 AS=third_party/angelscript
 O=build/host T=tools/tests OUT=build/tests
-LIBS="build/svtav1/libSvtAv1Enc.a build/flame/libflame.a build/opus/libopus.a -lkernel32 -luser32 -lws2_32 -lshell32 -lole32 -luuid -lwindowscodecs -lbcrypt -ld3d11 -lmfplat -lmfreadwrite -lmfuuid -lwmcodecdspuuid -lmmdevapi -lruntimeobject -lgdi32"
+LIBS="build/svtav1/libSvtAv1Enc.a build/flame/libflame.a build/opus/libopus.a -lkernel32 -luser32 -lws2_32 -lshell32 -lole32 -luuid -lwindowscodecs -lbcrypt -ld3d11 -lmfplat -lmfreadwrite -lmfuuid -lwmcodecdspuuid -lmmdevapi -lruntimeobject -lgdi32 -ld2d1 -ldwrite -ldxgi"
 INCLUDES="-isystem $AS/include -isystem $AS/add_on -isystem build/svtav1/src/Source/API -isystem build/opus/src/include"
 mkdir -p $OUT/log
 
@@ -74,6 +74,7 @@ program buffered_stream_test "$O/buffered_stream.o"
 program capture_format_utils_test "$O/capture_format_utils.o"
 program input_overlay_test "$O/input_overlay.o $O/capture_format_utils.o"
 program placement_test ""
+program playback_rules_test ""
 program run_time_test ""
 program record_check_test "$O/record_check.o"
 program status_window_test "$(host_without status_window)"
@@ -91,7 +92,7 @@ printf '%s\0' "${BUILDS[@]}" | xargs -0 -P "$(nproc)" -I{} sh -c '{}'
 # --- run -------------------------------------------------------------------------------------------------------------
 TESTS="codec_test models_test modcontainer_test reencode_segments_test pyrowave_capability_test pyrowave_mkv_reader_test
   audio_encoder_test history_test close_guard_test intro_test reencode_pause_test recording_test capture_stop_test buffered_stream_test
-  capture_format_utils_test input_overlay_test placement_test run_time_test record_check_test status_window_test hitch_watch_test left_behind_test reencode_plan_test reencode_search_test encoder_support_test"
+  capture_format_utils_test input_overlay_test placement_test playback_rules_test run_time_test record_check_test status_window_test hitch_watch_test left_behind_test reencode_plan_test reencode_search_test encoder_support_test"
 # One at a time: some of them check that something waits only so long.
 for name in $TESTS; do
   code=0; run_exe $OUT/$name.exe > $OUT/log/$name.txt 2>&1 || code=$?

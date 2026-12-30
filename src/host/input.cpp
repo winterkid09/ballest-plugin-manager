@@ -14,7 +14,7 @@ namespace {
 
 bool gDown[kKeyCount] = {}, gWasDown[kKeyCount] = {};
 int gSimulated = 0;
-bool gCovered = false, gCoverHeld = false;
+unsigned gCovered = 0, gCoverHeld = 0;           // CoveredBy bits
 bool gHeld[kKeyCount] = {};             // test hook: keys reported as held whatever the keyboard says
 
 bool GameHasFocus() {
@@ -116,7 +116,7 @@ void Frame() {
         HookWheel();
     }
     bool& click = now[PrimaryButton()];
-    gCoverHeld = click && (gCoverHeld || (gCovered && !gDown[PrimaryButton()]));
+    gCoverHeld = !click ? 0 : gCoverHeld ? gCoverHeld : gDown[PrimaryButton()] ? 0 : gCovered;
     if (gCoverHeld) click = false;
     gWheel = gWheelDelta.exchange(0) / static_cast<double>(WHEEL_DELTA);
     if (!focus) gWheel = 0;
@@ -141,8 +141,8 @@ void SimulateHeld(int key, bool held) {
     if (Valid(key)) gHeld[key] = held;
 }
 
-void Cover(bool on) { gCovered = on; }
-bool CoverHeld() { return gCoverHeld; }
+void Cover(CoveredBy what, bool on) { gCovered = on ? gCovered | what : gCovered & ~static_cast<unsigned>(what); }
+bool CoverHeld(CoveredBy what) { return gCoverHeld & what; }
 
 int AnyPressed() {
     // Shift, Ctrl and Alt are reported as their left/right keys too (0xA0..0xA5); only the generic ones count here.

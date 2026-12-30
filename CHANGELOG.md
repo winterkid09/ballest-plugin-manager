@@ -25,6 +25,10 @@ Shown in the game as 0.40.7.5.
 - A new personal best cancels the re-encodes of slower runs on the same map and leaderboard that a personal best had started. Those
   the player asked for, clips and locked ones go on. `Recording::SetCancelRules` turns this off, and can have the source of any
   cancelled re-encode deleted with it.
+- `Recording::Play`: a window that plays a recording or re-encode over the game. It can be dragged, snaps to edges and corners,
+  resizes in the video's shape, and has a bar to scrub. During a run on the same map it starts over with the run and keeps to the
+  race clock, silent unless `Recording::SetPlaybackSound` allows sound. Recordings show and hear nothing of it.
+  `Recording::PlaybackProblem` says when it stuttered or slowed the game down. The icon `"watch"` for buttons.
 
 ### Changed
 

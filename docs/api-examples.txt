@@ -686,6 +686,40 @@ A run's time as the game shows it, `00:27.184`, with what is left after the thou
 UI::Text@ time = window.AddText(Recording::TimeText(seconds));
 time.SetTooltip(Recording::TimeText(seconds, true));
 
+== Recording::Play
+Shows a recording or a finished re-encode in the playback window: a window of its own over the game, which the player can drag
+(it snaps to edges and corners), resize in the video's shape, pause and scrub, and which stays open while they play. On the map
+the video is of, it starts over with every run and keeps to the race clock, both at 00:00.000 at the same moment, until the player
+pauses or scrubs it. Recordings don't show it. A recording that is only in memory plays too. One window is shared by all plugins:
+another call changes what it shows. False, with the reason in `error`, when the file is gone. Requires a host newer than 0.40.7.
+--
+string error;
+if (watch.Clicked() && !Recording::Play(source, error)) Log::Warn(error);
+
+== Recording::StopPlaying
+Closes the playback window, if this plugin opened it. Requires a host newer than 0.40.7.
+--
+Recording::StopPlaying();
+
+== Recording::Playing
+The recording or re-encode in the playback window, as the id in `Play`, or 0 when it is closed. The window can change to a faster
+run on the same map by itself. Requires a host newer than 0.40.7.
+--
+watch.enabled = Recording::Playing() != source;
+
+== Recording::PlaybackProblem
+How playing a recording, or a re-encode of it, went during the last run it was open for: `"stutter"` when the computer could not
+show all of it, `"slow"` when the game itself drew fewer frames than in runs without the window, else `""`. A re-encode at a lower
+resolution helps with both. Forgotten when the game closes. Requires a host newer than 0.40.7.
+--
+if (Recording::PlaybackProblem(source) != "") window.AddText("A lower resolution would play more smoothly");
+
+== Recording::SetPlaybackSound
+Whether the playback window has sound during runs. Without this it is silent then. Its sound is played so that Windows leaves it out
+of recordings. Requires a host newer than 0.40.7.
+--
+Recording::SetPlaybackSound(true);
+
 == Recording::ShowHistoryFolder
 Opens the folder a recording is in, or the one its re-encodes are in when that is gone, in File Explorer. Every map has a
 folder of its own. Returns at once. Requires a host newer than 0.40.2.
@@ -1542,7 +1576,7 @@ Adds a button that shows a drawn icon: `"play"`, `"pause"`, `"down"` or `"up"` (
 more of a window). Change it with `icon`. From host 0.31.0 the icon can also be a picture file (a full path to a PNG,
 tinted by `SetTextColor`), or `""` for a plain button of its `SetSize`. `"trash"`, a trash can,
 `"plus"` and `"folder"` require a host newer than 0.40.2; `"lock"` and `"unlock"`,
-a closed and an open padlock, one newer than 0.40.7.
+a closed and an open padlock, and `"watch"`, a screen with a play sign, one newer than 0.40.7.
 --
 UI::Button@ playButton = window.AddIconButton("pause");
 // later: playButton.icon = paused ? "play" : "pause";

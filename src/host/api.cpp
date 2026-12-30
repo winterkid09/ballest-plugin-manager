@@ -47,6 +47,7 @@
 #include "recorder/history_preview.hpp"
 #include "recorder/map_spot.hpp"
 #include "recorder/recorder_status.hpp"
+#include "recorder/playback.hpp"
 #include "recorder/recording.hpp"
 #include "recorder/run_time.hpp"
 #include "splitref.hpp"
@@ -1697,6 +1698,13 @@ void RecordingShowInputOverlay(bool duringGameplay, bool inRecordings) {
     recording::ShowInputOverlay(plugins::Current(), duringGameplay, inRecordings);
 }
 void RecordingSetReencodeFit(bool size, bool rate) { recording::SetReencodeFit(plugins::CurrentId(), size, rate); }
+bool RecordingPlay(unsigned id, std::string& error) { return playback::Play(plugins::Current(), plugins::CurrentId(), id, error); }
+void RecordingStopPlaying() { playback::Stop(plugins::Current()); }
+unsigned RecordingPlaying() { return static_cast<unsigned>(playback::Playing(plugins::Current())); }
+std::string RecordingPlaybackProblem(unsigned id) {
+    history::Source source;
+    return OwnSource(id, source) ? playback::Problem(id) : "";
+}
 void RegisterRecording() {
     e->SetDefaultNamespace("Recording");
     Global("bool Enable(int width, int height, int fps, int megabits, int audioKbps, const string &in directory, "
@@ -1790,6 +1798,11 @@ void RegisterRecording() {
     Global("bool PauseReencode(uint reencode, string &out error)", asFUNCTION(RecordingPauseReencode));
     Global("bool ReencodesBusy()", asFUNCTION(history::Busy));
     Global("int ReencodeStoppedAt(uint reencode)", asFUNCTION(RecordingReencodeStoppedAt));
+    Global("bool Play(uint sourceOrReencode, string &out error)", asFUNCTION(RecordingPlay));
+    Global("void StopPlaying()", asFUNCTION(RecordingStopPlaying));
+    Global("uint Playing()", asFUNCTION(RecordingPlaying));
+    Global("string PlaybackProblem(uint source)", asFUNCTION(RecordingPlaybackProblem));
+    Global("void SetPlaybackSound(bool duringRuns)", asFUNCTION(playback::SetSound));
     Global("void ShowHistoryFolder(uint source)", asFUNCTION(RecordingShowHistoryFolder));
     Global("bool DeleteSource(uint source, string &out error)", asFUNCTION(RecordingDeleteSource));
     Global("bool GameUserSettingsResolution(int &out width, int &out height)",

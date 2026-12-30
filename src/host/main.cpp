@@ -36,6 +36,7 @@
 #include "plugins.hpp"
 #include "race.hpp"
 #include "recorder/hitch_watch.hpp"
+#include "recorder/playback.hpp"
 #include "recorder/recording.hpp"
 #include "recorder/overlay_window.hpp"
 #include "recorder/recorder_status.hpp"
@@ -100,6 +101,7 @@ void AfterFault() {
     recording::Shutdown();
     recstatus::Shutdown();
     overlaywindow::Shutdown();
+    playback::Shutdown();
     hostlog::Error("the host crashed (" + where + "); plugins are off until the game restarts");
 }
 std::wstring gGameDir, gPluginsDir;
@@ -132,6 +134,8 @@ void HostFrame(float dt) {
     part("the game's state");
     recording::Frame();
     part("the recorder");
+    playback::Frame();              // the playback window goes by the run (after race and recording)
+    part("the playback window");
     closeguard::Frame();            // asks before the game closes with a recording unsaved
     recstatus::Frame();             // the recorder's status icon (its own window; a status change shows at once)
     part("the recorder's icon");

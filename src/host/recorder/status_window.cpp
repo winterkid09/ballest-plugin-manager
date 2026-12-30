@@ -327,8 +327,8 @@ Grab Drag(bool allowed, HWND game, double scale, double* x, double* y) {
               client.right > 0 && client.bottom > 0 && ClientToScreen(game, &origin);
     const RECT on{gAt.x, gAt.y, gAt.x + gImage.width, gAt.y + gImage.height};
     const bool over = allowed && PtInRect(&on, mouse);
-    input::Cover(over);
-    const bool held = allowed && input::CoverHeld() && (over || gPressed);
+    input::Cover(input::kRecorderStatus, over);
+    const bool held = allowed && input::CoverHeld(input::kRecorderStatus) && (over || gPressed);
     TakeClicks(over || held);
     if (!held) {
         const bool pressed = gPressed, dragged = gDragging;
@@ -350,7 +350,7 @@ Grab Drag(bool allowed, HWND game, double scale, double* x, double* y) {
 }
 
 void Shutdown() {
-    input::Cover(false);
+    input::Cover(input::kRecorderStatus, false);
     if (!gWindow) return;
     if (GetWindowThreadProcessId(gWindow, nullptr) == GetCurrentThreadId()) DestroyWindow(gWindow);
     else ShowWindow(gWindow, SW_HIDE);          // another thread cannot destroy it

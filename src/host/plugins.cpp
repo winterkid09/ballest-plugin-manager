@@ -27,6 +27,7 @@
 #include "leaderboard.hpp"
 #include "pluginnet.hpp"
 #include "screen.hpp"
+#include "recorder/playback.hpp"
 #include "recorder/recording.hpp"
 #include "steam.hpp"
 #include "tracks.hpp"
@@ -201,6 +202,7 @@ void Stop(Plugin& p, const std::string& why) {
     const int index = static_cast<int>(&p - gPlugins.data());
     gStoppedToUndo.insert(index);
     recording::RemoveOwner(index);
+    playback::RemoveOwner(index);
     recording::ShowInputOverlay(index, false, false);
     ui::HideOwner(index);
     game::RequestCursor(index, false);
@@ -578,6 +580,7 @@ void Release(size_t i) {
     pluginnet::RemoveOwner(static_cast<int>(i));
     screen::RemoveOwner(static_cast<int>(i));
     recording::RemoveOwner(static_cast<int>(i));
+    playback::RemoveOwner(static_cast<int>(i));
     recording::ShowInputOverlay(static_cast<int>(i), false, false);
     steam::ForgetWebTicket(static_cast<int>(i));
     splitref::Clear(static_cast<int>(i));
