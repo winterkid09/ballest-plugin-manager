@@ -3350,8 +3350,15 @@ double Step() { return gRowH + (gNoteTips ? 0 : 8); }
 void Tip(Layer& pane, const std::string& key, const Rect& hit, const std::string& text, const Color* ink, double width,
          bool alignRight);
 
+// How tall a Para of this text is in `width`: as last laid out (not wrapped yet while it is wider than its place), else an
+// estimate from its length.
+double WrappedHeight(Layer& pane, const std::string& key, const std::string& text, double px, const char* face, double width) {
+    const pmui::Entry* e = pmui::Find(pane, key);
+    return e && e->height > 0 && e->width <= width + 1 ? e->height : px * 4 / 3 * std::ceil(pmui::Width(text, px, face) / std::max(80.0, width));
+}
+
 // A setting's grey label box, its description wrapped under its name (the row grows a line at a time); returns where
-// its control goes, right of it.
+// its control goes, right of it. A name too long for the box is wrapped too, clear of the reset button in its corner.
 Rect SettingLabel(Layer& pane, const std::string& key, double y, double w, const std::string& label, const std::string& note) {
     const double lw = LabelW(w);
     double h = kRowH, noteH = 0;
@@ -3368,21 +3375,23 @@ Rect SettingLabel(Layer& pane, const std::string& key, double y, double w, const
         Tip(pane, key, row, note);
         return {cx, y, kTightCtlW, h};
     }
+    constexpr double kNamePx = 18, kNotePx = 13.5, kNameLine = 24, kResetRoom = 56;
+    const double nameW = std::max(80.0, lw - 20 - kResetRoom);
+    const bool wrapped = pmui::Width(label, kNamePx, "Regular") > nameW;
+    const double nameH = wrapped ? std::max(kNameLine, WrappedHeight(pane, key + ".lw", label, kNamePx, "Regular", nameW)) : kNameLine;
+    const double more = nameH - kNameLine;      // what a wrapped name adds
     if (!note.empty()) {
-        // its wrapped height as last laid out (not wrapped yet while wider than its place), else an estimate from its length
-        const pmui::Entry* e = pmui::Find(pane, key + ".n");
-        noteH = e && e->height > 0 && e->width <= lw - 39 ? e->height : 18 * std::ceil(pmui::Width(note, 13.5, "Semilight") / std::max(80.0, lw - 40));
+        noteH = WrappedHeight(pane, key + ".n", note, kNotePx, "Semilight", lw - 40);
         h = std::max(kRowH, 34 + noteH + 11);
     }
+    h += more;
     gRowH = h;
     const Rect r{0, y, lw, h};
     pmui::Box(pane, key + ".bg", 1, r, kSetRow, 12);
-    if (note.empty()) {
-        pmui::Text(pane, key + ".l", 3, label, 18, "Regular", kRowLabel, 20, y + kRowH / 2);
-    } else {
-        pmui::Text(pane, key + ".l", 3, label, 18, "Regular", kRowLabel, 20, y + 19);
-        pmui::Para(pane, key + ".n", 3, note, 13.5, "Semilight", kVer, {20, y + 31, lw - 40, std::max(20.0, noteH)});
-    }
+    const double nameY = note.empty() ? y + h / 2 : y + 19 + more / 2;      // the middle of the name
+    if (wrapped) pmui::Para(pane, key + ".lw", 3, label, kNamePx, "Regular", kRowLabel, {20, nameY - nameH / 2, nameW, nameH});
+    else pmui::Text(pane, key + ".l", 3, label, kNamePx, "Regular", kRowLabel, 20, nameY);
+    if (!note.empty()) pmui::Para(pane, key + ".n", 3, note, kNotePx, "Semilight", kVer, {20, y + 31 + more, lw - 40, std::max(20.0, noteH)});
     return {lw + 20, y, kCtlW, h};
 }
 
@@ -4436,7 +4445,8 @@ double PluginSection(Layer& pane, Layer& overlay, double w, const std::string& i
             });
         }
         if (!settings::IsDefault(i)) {
-            if (IconButton(pane, key + ".reset", 4, {LabelW(w) - 46, y + 11, 34, 34}, "pm-refresh.png", 0, 10)) settings::Reset(i);
+            // (in the corner, above the description, whose lines reach under it)
+            if (IconButton(pane, key + ".reset", 4, {LabelW(w) - 38, y + 4, 28, 28}, "pm-refresh.png", 0, 9)) settings::Reset(i);
         }
         y += Step();
     }
