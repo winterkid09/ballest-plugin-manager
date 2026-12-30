@@ -436,7 +436,7 @@ void End(bool pb, double time = 0, const std::string& why = "") {     // why: th
     hostlog::Write("info", gPlugin.empty() ? "recording" : gPlugin,
                    pb ? (gActive.clip ? "Clip kept for saving" : "PB attempt kept for saving") : why.empty() ? "Attempt discarded: it ended without a finish" : why);
     if (pb) {
-        const bool best = gUndecided > 0;       // (only a clip is kept without being a personal best)
+        const bool best = gUndecided > 0 && !gNoPB;     // (only a clip is kept without being a personal best)
         if (best) mapspot::Raced(gActive.map, gActive.daily);
         gActive.target = Target(gActive, time > 0 ? time : gClock);
         gActive.achievement = best ? Achieved(time, gKeptMedals) : Achievement::None;
@@ -741,7 +741,10 @@ std::string NotKeptText(double seconds) {
 // saved as far as it got, and anything else is discarded.
 void EndPending() {
     if (gHoldUntil >= 0) End(true, gHoldElapsed);
-    else if (gActive.clip) End(true, gUndecided);
+    else if (gActive.clip) {
+        if (gUndecided > 0) Judge(gUndecided, true);    // (kept anyway: only whether it is a Daily's PB)
+        End(true, gUndecided);
+    }
     else if (gUndecided > 0) End(Judge(gUndecided, true) == Verdict::Keep, gUndecided, NotKeptText(gUndecided));
     else End(false);
 }

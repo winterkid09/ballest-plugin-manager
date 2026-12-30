@@ -1447,6 +1447,38 @@ int main() {
         assert(capture->commands.size() == 1 && capture->commands.front().pb);
         capture->finished = true;
         recording::gRetiring.clear();
+        // A clip there is kept either way, but only one that beats the player's time in the Daily is a personal best, also when
+        // it is judged as the next run begins.
+        for (const bool best : {true, false})
+            for (const bool early : {true, false}) {
+                fresh();
+                Start();
+                recording::gFetch = recording::Fetch::None;     // not Start's answer
+                recording::gCapture->options.save = "pb";
+                fixture::board = full;
+                fixture::own = best ? 1300000 : 1200000;
+                fixture::complete = false;
+                fixture::active = true;
+                fixture::run = 2;
+                recording::gCapture->commands.clear();
+                recording::Frame();
+                assert(recording::gActive.id && recording::RequestClip(1));
+                recording::gCapture->commands.clear();
+                recording::gOwnFetch = early ? recording::Fetch::Loading : recording::gOwnFetch;
+                fixture::acceptedAttempt = 2;
+                fixture::active = false;
+                fixture::complete = true;
+                recording::Frame();
+                if (early) {
+                    assert(recording::gCapture->commands.empty() && recording::gUndecided > 0 && recording::gHoldUntil < 0);
+                    recording::gOwnFetch = recording::Fetch::Ready;
+                    recording::EndPending();
+                } else {
+                    fixture::seconds += recording::kResultsHoldSeconds;
+                    recording::Frame();
+                }
+                assert(Kept().achievement == (best ? Achievement::PersonalBest : Achievement::None) && Kept().time == fixture::elapsed);
+            }
         // The leaderboard has no name or can't be found: never the map's instead. WR falls back to the author time.
         for (const bool named : {true, false}) {
             fresh();
