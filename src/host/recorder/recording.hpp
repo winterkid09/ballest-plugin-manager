@@ -64,6 +64,11 @@ bool HardwareEncoderSupported(int width, int height, int fps, const std::string&
 // while the recorder is turned off and on. False (and nothing changes) for values it doesn't know.
 bool SetStopRules(int owner, int pausedSeconds, int freeCamSeconds, const std::string& timeLimit, double customSeconds,
                   bool atDeath, int unfocusedSeconds = -1);
+// Makes the attempt being recorded a clip: from now on no stop rule drops it, and its recording is kept when the run ends,
+// by crossing the goal, a reset or leaving the map, whatever Enable's save criterion and the sizes of KeepSources say. If it
+// can't be recorded any further (the game's resolution changes, say) what there is of it is kept. False when no attempt is being
+// recorded.
+bool RequestClip(int owner);
 // The time a `timeLimit` of SetStopRules stands for on the current map, in seconds; 0 when it is no limit, or isn't known
 // (yet), or no map is on, and for "custom". `save` is Enable's criterion, for "save".
 double StopTimeLimit(const std::string& timeLimit, const std::string& save);
@@ -128,8 +133,8 @@ bool CancelReencode(const std::string& plugin, uint64_t job, std::string& error)
 bool SwitchToReencode(const std::string& plugin, uint64_t job, std::string& error);
 // The re-encode under way stands still, and the queue with it, until one is started with SwitchToReencode (history::Pause).
 bool PauseReencode(const std::string& plugin, uint64_t job, std::string& error);
-// Before the game closes, on the game thread: whether a finished run is not saved yet because its clip is still being
-// recorded or handed over, and ending such a clip now, so that history::SaveEverything can wait for it.
+// Before the game closes, on the game thread: whether a finished run, or one the player asked to keep (RequestClip), is not
+// saved yet because it is still being recorded or handed over, and ending such a one now, so that history::SaveEverything can wait for it.
 bool ClipUnfinished();
 bool ClipHandover();                                    // the second of those alone; any thread, while the game's waits
 void EndClip();
@@ -147,6 +152,7 @@ bool FrozenEncoder(int owner, std::string& codec);
 // counts as blocked; one recording an attempt that will not be clean (frames repeated, audio glitching) is degraded.
 struct Status {
     bool ready = false, active = false, blocked = false, degraded = false;
+    bool clip = false;                  // the attempt being recorded is a clip (RequestClip)
     std::string text;
 };
 bool CurrentStatus(Status& status);

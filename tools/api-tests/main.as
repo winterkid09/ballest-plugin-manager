@@ -727,7 +727,7 @@ void RegisterCore()
     Add("core", "Open full log", "Log::OpenFile", function() {
         return "SKIP: opens the player's external log viewer; checked by hand";
     });
-    Add("core", "Recording history", "Recording::HistoryVersion,Recording::HistorySources,Recording::HistoryReencodes,Recording::HistorySource,Recording::HistoryAchievement,Recording::HistoryRank,Recording::HistoryDaily,Recording::HistoryPreview,Recording::HistorySlides,Recording::HistoryReencode,Recording::HistorySettings,Recording::ReencodeProgress,Recording::Reencode,Recording::RetryReencode,Recording::ResumeReencodes,Recording::SaveSource,Recording::DeleteSource,Recording::DeleteReencode,Recording::CancelReencode,Recording::SwitchToReencode,Recording::PauseReencode,Recording::ReencodesBusy,Recording::ReencodeStoppedAt,Recording::KeepSources", function() {
+    Add("core", "Recording history", "Recording::HistoryVersion,Recording::HistorySources,Recording::HistoryReencodes,Recording::HistorySource,Recording::HistoryAchievement,Recording::HistoryRank,Recording::HistoryDaily,Recording::HistoryClip,Recording::HistoryPreview,Recording::HistorySlides,Recording::HistoryReencode,Recording::HistorySettings,Recording::ReencodeProgress,Recording::Reencode,Recording::RetryReencode,Recording::ResumeReencodes,Recording::SaveSource,Recording::DeleteSource,Recording::DeleteReencode,Recording::CancelReencode,Recording::SwitchToReencode,Recording::PauseReencode,Recording::ReencodesBusy,Recording::ReencodeStoppedAt,Recording::KeepSources", function() {
         // This plugin never records, and another plugin's recordings are not its to see.
         if (Recording::HistoryVersion() == 0) return "Recording::HistoryVersion returned 0";
         if (Recording::HistorySources().length() != 0 || Recording::HistoryReencodes(1).length() != 0)
@@ -744,6 +744,7 @@ void RegisterCore()
             if (Recording::HistoryAchievement(id) != "" || Recording::HistoryPreview(id) != "" || Recording::HistorySlides(id).length() != 0)
                 return "Recording::HistoryAchievement, HistoryPreview or HistorySlides told of a recording that is not this plugin's";
             if (Recording::HistoryDaily(id) != "") return "Recording::HistoryDaily told of a recording that is not this plugin's";
+            if (Recording::HistoryClip(id)) return "Recording::HistoryClip told of a recording that is not this plugin's";
             if (Recording::HistoryRank(id) != 0) return "Recording::HistoryRank told of a recording that is not this plugin's";
             if (Recording::HistoryReencode(id, state, path, files, megabytes, error) || files != 0 || path != "")
                 return "Recording::HistoryReencode gave a re-encode that is not this plugin's";
@@ -778,7 +779,7 @@ void RegisterCore()
     Add("core", "Show the folder of a history entry", "Recording::ShowHistoryFolder", function() {
         return "SKIP: opens File Explorer; checked by hand";
     });
-    Add("core", "Recording paths and re-encode validation", "Recording::DefaultFolder,Recording::ResolveFolder,Recording::Enable,Recording::PlanReencode,Recording::SetStopRules,Recording::StopTimeLimit,Recording::SetSingleFolder,Recording::FilesToMove,Recording::MoveFiles,Recording::SetIntro,Recording::ShowInputOverlay,Recording::ShowStatusDuringGameplay,Recording::SetReencodeFit,Recording::FitReencode,Recording::ExpectedSeconds,Recording::Disable,Recording::State,Recording::Error,Recording::Problem,Recording::LastSaved,Recording::LastReencoded,Recording::ShowInFolder,Recording::GameSize,Recording::Memory,Recording::LoweredSize,Recording::LoweredFps,Recording::FrozenEncoder,Recording::DisplayRefreshRate,Recording::GameUserSettingsFps,Recording::GameUserSettingsResolution,Recording::HardwareEncoderSupported", function() {
+    Add("core", "Recording paths and re-encode validation", "Recording::DefaultFolder,Recording::ResolveFolder,Recording::Enable,Recording::PlanReencode,Recording::SetStopRules,Recording::RequestClip,Recording::StopTimeLimit,Recording::SetSingleFolder,Recording::FilesToMove,Recording::MoveFiles,Recording::SetIntro,Recording::ShowInputOverlay,Recording::ShowStatusDuringGameplay,Recording::SetReencodeFit,Recording::FitReencode,Recording::ExpectedSeconds,Recording::Disable,Recording::State,Recording::Error,Recording::Problem,Recording::LastSaved,Recording::LastReencoded,Recording::ShowInFolder,Recording::GameSize,Recording::Memory,Recording::LoweredSize,Recording::LoweredFps,Recording::FrozenEncoder,Recording::DisplayRefreshRate,Recording::GameUserSettingsFps,Recording::GameUserSettingsResolution,Recording::HardwareEncoderSupported", function() {
         Recording::Disable();
         string base = Recording::DefaultFolder();
         if (base == "" || Recording::ResolveFolder("") != base
@@ -791,6 +792,7 @@ void RegisterCore()
         double total = 0, available = 0;
         if (!Recording::Memory(total, available) || total <= 0 || available < 0 || available > total)
             return "Recording::Memory returned invalid physical-memory totals";
+        if (Recording::RequestClip()) return "Recording::RequestClip kept a run without a recorder";
         if (!Recording::SetStopRules(0, 86400, "custom", 12.5, true, 60) || !Recording::SetStopRules(-1, -1, "save") || !Recording::SetStopRules())
             return "Recording::SetStopRules refused valid rules";
         if (Recording::SetStopRules(-2) || Recording::SetStopRules(-1, 86401) || Recording::SetStopRules(-1, -1, "never", 0, false, -2) || Recording::SetStopRules(-1, -1, "platinum")

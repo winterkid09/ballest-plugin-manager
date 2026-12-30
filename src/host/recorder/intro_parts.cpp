@@ -388,7 +388,7 @@ std::shared_ptr<const Parts> Now() {
 }
 
 std::shared_ptr<const Parts> WithRun(const Parts& parts, recording::Achievement achievement, int rank, double seconds,
-                                     int64_t at) {
+                                     int64_t at, bool clip) {
     static constexpr struct { const char *name, *icon; } kRuns[] = {
         {}, {"Personal Best", "achievement-pb-256.png"}, {"Bronze Medal", "achievement-bronze-256.png"},
         {"Silver Medal", "achievement-silver-256.png"}, {"Gold Medal", "achievement-gold-256.png"},
@@ -397,14 +397,15 @@ std::shared_ptr<const Parts> WithRun(const Parts& parts, recording::Achievement 
     auto whole = std::make_shared<Parts>(parts);
     Writing writing;
     const auto& run = kRuns[static_cast<size_t>(achievement)];
-    if (run.name) {
+    if (run.name || clip) {
         const bool placed = achievement == recording::Achievement::Top10 && rank >= 2 && rank <= 10;
-        writing.Add(placed ? "TOP " + std::to_string(rank) : run.name, L"Semilight", whole->achievement);
-        if (achievement == recording::Achievement::WorldRecord) writing.Add("Former WR", L"Semilight", whole->former);
-        const unsigned char* data = nullptr;
+        const auto label = [clip](std::string name) { return !clip ? name : name.empty() ? "Clip" : name + " Clip"; };
+        writing.Add(label(placed ? "TOP " + std::to_string(rank) : run.name ? run.name : ""), L"Semilight", whole->achievement);
+        if (achievement == recording::Achievement::WorldRecord) writing.Add(label("Former WR"), L"Semilight", whole->former);
         size_t size = 0;
-        std::string icon = run.icon;
-        if (placed) icon = "achievement-top10-" + std::to_string(rank) + "-256.png";
+        const unsigned char* data = nullptr;
+        std::string icon = clip ? "achievement-clip-256.png" : run.icon;
+        if (placed && !clip) icon = "achievement-top10-" + std::to_string(rank) + "-256.png";
         if (ux::PictureBytes(icon.c_str(), &data, &size)) {
             whole->icon = data;
             whole->iconSize = size;
@@ -413,7 +414,7 @@ std::shared_ptr<const Parts> WithRun(const Parts& parts, recording::Achievement 
     const auto add = [&](const std::wstring& text, recording::intro::Text& words) {
         writing.Add(eng::Narrow(text.c_str(), static_cast<int>(text.size())), L"Semilight", words);
     };
-    add(recording::intro::TimeText(seconds), whole->time);
+    if (seconds > 0) add(recording::intro::TimeText(seconds), whole->time);
     add(recording::intro::DateText(at), whole->date);
     writing.Draw();
     return whole;

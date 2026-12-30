@@ -41,6 +41,7 @@ struct Source {
     std::string daily;                  // Clip::daily; also "" for one recorded before it was kept
     int64_t countdown = -1;             // Clip::countdown
     bool keep = false;                  // the player asked for its file (Keep)
+    bool clip = false;                  // Clip::clip: `keep` is set too, and `time` is 0 for a run that never finished
     uint64_t frames = 0, dropped = 0;   // Clip::frames; 0 for one recorded before they were kept
 };
 // A finished try at a file that has to get under the cap: `size` is what the search goes by, `bytes` the size of its file
@@ -258,6 +259,7 @@ std::wstring MoveUnique(const std::wstring& from, const std::wstring& stem, cons
 // The encoder: SW (the processor, and PyroWave) or HW (the graphics card's video encoder), then the codec ("HW_AV1").
 std::wstring EncoderTag(Codec codec, bool hardware);
 std::wstring SourceTag(const Options& options);         // the one a recording is made with
+// A clip's (Clip::clip) has `_Clip` after the player.
 // `run`, a path without what follows the player, or that with " (2)", " (3)"... when an earlier run has it: the same time twice.
 std::wstring FreeRunName(const std::wstring& run);
 std::wstring SourceName(const std::wstring& run, const Options& options);       // no extension

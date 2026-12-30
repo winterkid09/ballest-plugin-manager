@@ -257,6 +257,17 @@ Returns false, changing nothing, for values it doesn't know and while another pl
 Recording::SetStopRules(10, 600, "pb");                 // 10 s paused, 10 min in the free camera, or slower than the best
 Recording::SetStopRules(10, 600, "pb", 0, false, 60);   // or a minute in another program
 
+== Recording::RequestClip
+Keeps the run being recorded, for a moment worth showing. From then on none of `SetStopRules`' rules drops it, and when it
+ends, by crossing the goal, a reset or leaving the map, its whole recording is saved and re-encoded like a kept run's,
+whatever `Enable`'s `save` criterion says. `KeepSources` never deletes its source. If it can't be recorded any further, for
+example because the game's resolution changes, what there is of it is saved. `HistoryClip` tells such a run from the others.
+False, and nothing changes, when no run of the plugin's is being recorded. Asking again for the same run changes nothing.
+Requires a host newer than 0.40.7.
+--
+if (Input::Pressed(Input::F8) && !Recording::RequestClip())
+    Log::Warn("This run is not being recorded");
+
 == Recording::StopTimeLimit
 The time a `timeLimit` of `SetStopRules` stands for on the map that is on, in seconds: the medal's time for `gold`, your
 best for `pb`, the slowest time the `save` criterion (as in `Enable`) keeps for `save`. 0 when it is no limit, isn't known or
@@ -443,6 +454,12 @@ such a run are the Daily's own leaderboard's. Requires a host newer than 0.40.7.
 --
 const string day = Recording::HistoryDaily(sources[0]);
 if (day != "") window.AddText("Daily challenge of " + day);
+
+== Recording::HistoryClip
+Whether a recording was kept because of `RequestClip`. Such a run needn't be a personal best (`HistoryAchievement` is `none`
+then), nor finished: the seconds `HistorySource` gives are 0 for one that ended with a reset. Requires a host newer than 0.40.7.
+--
+if (Recording::HistoryClip(sources[0])) window.AddImage("host:achievement-clip.png", 20, 20);
 
 == Recording::HistoryDropped
 How many frames are missing from a recording because the recorder came too late for them, and how many it would have with
@@ -1747,7 +1764,7 @@ for (uint i = 0; i < Settings::Count(); i++)
 == UI::Window.AddImage
 Adds an image from a PNG file (full path), shown `width` by `height` pixels. `host:` and a name shows one of the host's
 own pictures instead, such as `host:achievement-gold.png` (also `pb`, `bronze`, `silver`, `author`,
-`top10`, `top10-2` to `top10-10` for one place, and `wr`; 64x64, or 256x256 as `host:achievement-gold-256.png`), or `host:info.png`, a round (i).
+`top10`, `top10-2` to `top10-10` for one place, `wr`, and `clip`; 64x64, or 256x256 as `host:achievement-gold-256.png`), or `host:info.png`, a round (i).
 --
 window.AddImage(Plugins::Icon(i), 48, 48);
 window.AddImage("host:achievement-gold.png", 26, 26);

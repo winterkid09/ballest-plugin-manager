@@ -1,7 +1,7 @@
 #pragma once
 #include <string>
 
-// The recorder's status: a small picture and a one-word line ("ready", "recording", "warning" or "not recording") while a
+// The recorder's status: a small picture and a one-word line ("ready", "recording", "saving clip", "warning" or "not recording") while a
 // recorder is enabled. Red: it cannot record. Yellow: it records at a lower resolution than asked, or its encoder cannot
 // keep up. Active: an attempt is being captured. Ready: enabled, healthy and idle. The actual reason behind
 // "warning"/"not recording" is never shown here (it goes to the debug log instead).

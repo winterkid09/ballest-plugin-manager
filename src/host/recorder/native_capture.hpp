@@ -112,6 +112,7 @@ struct Clip {
     uint64_t frames = 0, dropped = 0;                       // how many it should have, and how many of those are missing
     double expected = 0;    // the longest the recording is expected to get, in seconds (ExpectedSeconds), 0: unknown
     std::string board = {}; // its map's leaderboard, by its name on Steam; "" when there was none
+    bool clip = false;      // the player asked for this run (RequestClip): always kept. `time` is 0 if it never finished
 };
 struct Command {
     enum Kind { Begin, Finish } kind;
@@ -138,6 +139,10 @@ struct CaptureState {
     // Counts up as the worker works, and what it is doing: the game thread replaces a worker that hangs (StallWatch).
     std::atomic<uint64_t> beats{0};
     std::atomic<const char*> doing{"starting"};
+    // The attempt the player asked to keep, whatever happens (RequestClip), 0: none. When it can't be recorded any further the
+    // worker holds on to what there is and says why in `cutShort` (under the mutex); the game thread then ends and saves it.
+    std::atomic<uint64_t> clipId{0};
+    std::string cutShort;
     std::atomic<bool> watched{true};    // false while the worker does something that may take any length of time
     std::atomic<bool> slowStep{true};   // it opens an encoder or the capture, or finishes a video: that may take seconds
     bool abandoned = false;             // it hung and was replaced (game thread only)

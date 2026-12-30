@@ -218,6 +218,19 @@ void CaptureLoop::checkDisk(int64_t now) {
     state->recordingNote = note;
 }
 
+bool CaptureLoop::isClip() const { return active.id && state->clipId == active.id; }
+
+// The attempt can't be recorded any further. A clip (recording::RequestClip) is never thrown away: nothing is added to it from
+// here on, and the game thread is told to end it, which saves what there is. False for any other attempt.
+bool CaptureLoop::holdClip(const std::string& why) {
+    if (!isClip()) return false;
+    if (cutAt) return true;
+    cutAt = CaptureClock();
+    std::lock_guard lock(state->mutex);
+    state->cutShort = why;
+    return true;
+}
+
 void CaptureLoop::abandonAttempt(const std::string& error) {
     dropRecording();
     active = {};
@@ -338,7 +351,7 @@ void CaptureLoop::rebuildWindow() {
 // The window capture is destroyed whole (its frame signal, held frame and size with it) and built again by the same
 // path as any rebuild, no sooner than 10 seconds after the last build.
 void CaptureLoop::captureFailed(const std::string& why, bool encoderBehind) {
-    const bool lost = active.id != 0;
+    const bool clip = holdClip(why), lost = active.id != 0 && !clip;
     if (lost) {
         dropRecording();
         active = {};
@@ -355,6 +368,7 @@ void CaptureLoop::captureFailed(const std::string& why, bool encoderBehind) {
     window.reset();
     newFrame = gotFrame = false;
     retryAt = std::max(CaptureClock(), lastBuildAt + kRetryInterval);
+    if (clip) return;                   // (a step down would drop it)
     if (encoderBehind) lowerFramerateOrResolution();
     else noteFailure();
 }
@@ -537,6 +551,7 @@ void CaptureLoop::Run() {
                         continue;
                     }
                     active = command.clip;
+                    cutAt = 0;
                     spilling = haveHeld = false;
                     accelerated = false;
                     dropped = droppedSinceLog = 0;
@@ -569,9 +584,10 @@ void CaptureLoop::Run() {
                         }
                     } const finished{*state, command.pb};
                     if (!encoder || active.id != command.clip.id) continue;
+                    const int64_t endedAt = cutAt ? std::min(cutAt, command.at) : command.at;
                     // (every slot of the grid up to now has a frame or was left out)
                     const uint64_t frames = grid.slot, missing = std::min<uint64_t>(frames, dropped);
-                    hostlog::Write(ManyDropped(missing, frames) ? "warn" : "info", "recorder", "Recording ended: " + LengthText(std::max<int64_t>(0, command.at - start)) + ", " +
+                    hostlog::Write(ManyDropped(missing, frames) ? "warn" : "info", "recorder", "Recording ended: " + LengthText(std::max<int64_t>(0, endedAt - start)) + ", " +
                                                            std::to_string(frames - missing) + " frames, " + std::to_string(missing) + " dropped" +
                                                            (missing ? " (" + DroppedShare(missing, frames) + "), " : ", ") +
                                                            SizeText(uint64_t{buffer->MemoryBytes() + buffer->FlushedBytes()}) +
@@ -583,7 +599,7 @@ void CaptureLoop::Run() {
                     } else if (command.pb) {
                         state->slowStep = true;
                         // The last frame is held until the attempt ends, on the same grid as the rest.
-                        if (newFrame && window && window->latest) {
+                        if (newFrame && window && window->latest && !cutAt) {
                             try {
                                 readBack();
                             } catch (const WindowLost& lost) {
@@ -591,7 +607,7 @@ void CaptureLoop::Run() {
                                 continue;
                             }
                         }
-                        const int64_t end = command.at - start;
+                        const int64_t end = endedAt - start;
                         try {
                             do {
                                 writeFrame(held, grid.Time(), grid.Duration(), true);
@@ -638,10 +654,12 @@ void CaptureLoop::Run() {
                     active = {};
                     std::lock_guard lock(state->mutex);
                     state->recording = state->ready = false;
+                    state->cutShort.clear();
+                    cutAt = 0;
                 }
             }
             if (stopping) break;
-            if (window && window->resized && active.id) {
+            if (window && window->resized && active.id && !holdClip("The game resolution changed during the attempt")) {
                 dropRecording();
                 active = {};
                 std::lock_guard lock(state->mutex);
@@ -677,9 +695,9 @@ void CaptureLoop::Run() {
             }
             endStep("taking the game's newest frame");
             doing("taking the game's sound");
-            for (auto& chunk : audio.Poll()) if (active.id) encoder->Audio(std::move(chunk));
+            for (auto& chunk : audio.Poll()) if (active.id && !cutAt) encoder->Audio(std::move(chunk));
             endStep("taking the game's sound");
-            if (active.id && window) {
+            if (active.id && window && !cutAt) {
                 if (!spilling) spilling = buffer->Spilling();
                 const int64_t checkedAt = CaptureClock();
                 if (checkedAt >= nextMemoryCheckAt) {      // often enough: a recording takes a few MB between two checks
@@ -701,8 +719,9 @@ void CaptureLoop::Run() {
                 }
                 if (exhausted && spilling && buffer->MemoryBytes() >= kHeldMemoryLimit) {
                     // Only reached when the disk cannot empty the memory this recording holds; only this attempt ends.
-                    abandonAttempt("recording stopped because the computer is low on physical memory (" +
-                                   std::to_string(memory.ullAvailPhys >> 20) + " MB free)");
+                    const std::string why = "recording stopped because the computer is low on physical memory (" +
+                                            std::to_string(memory.ullAvailPhys >> 20) + " MB free)";
+                    if (!holdClip(why)) abandonAttempt(why);
                 } else try {
                     const int64_t now = checkedAt;
                     Check(buffer->Status(), "write temporary recording");
@@ -757,11 +776,13 @@ void CaptureLoop::Run() {
                     checkKeepingUp(CaptureClock());
                     checkDisk(CaptureClock());
                     endStep("checking the drive");
+                    // (a clip goes on however rough it gets; the next attempt is lowered as after any that fell behind)
+                    if (isClip()) behindFailure = false;
                     if (behindFailure)
                         captureFailed("recording cannot keep up; lower the resolution, frame rate or video bitrate", true);
                     else if (!window->latest && elapsed >= 20000000)
                         captureFailed("Game-window capture produced no frames");
-                    else if (CaptureClock() - loopStart >= 30000000)
+                    else if (CaptureClock() - loopStart >= 30000000 && !isClip())
                         captureFailed("recording cannot keep up; lower the resolution, frame rate or video bitrate", true);
                 } catch (const WindowLost& lost) {
                     captureFailed(lost.message);
@@ -776,7 +797,7 @@ void CaptureLoop::Run() {
             // Sleep until Windows sends a frame or the slot (or its wait for a frame) is due; at most 5 ms, for audio
             // (a 20 ms buffer) and commands.
             int64_t wait = 50000;
-            if (active.id && window && haveHeld) {
+            if (active.id && window && haveHeld && !cutAt) {
                 const int64_t due = grid.Time() + (CaptureClock() - start >= grid.Time() ? grid.Duration() / 2 : 0);
                 wait = std::min(wait, start + due - CaptureClock());
             }

@@ -183,11 +183,13 @@ std::shared_ptr<const recording::intro::Parts> Now() { return parts; }
 recording::Achievement shown = recording::Achievement::None;
 int shownRank = -1;
 double shownTime = 0;
-std::shared_ptr<const recording::intro::Parts> WithRun(const recording::intro::Parts& of, recording::Achievement achievement, int rank, double seconds, int64_t at) {
+bool shownClip = false;
+std::shared_ptr<const recording::intro::Parts> WithRun(const recording::intro::Parts& of, recording::Achievement achievement, int rank, double seconds, int64_t at, bool clip) {
     assert(&of == parts.get() && at > 1700000000);
     shown = achievement;
     shownRank = rank;
     shownTime = seconds;
+    shownClip = clip;
     return parts;
 }
 }
@@ -636,6 +638,113 @@ void TestStopRules() {
     std::puts("recording_test: runs dropped on pause, free camera, timer and death: ok");
 }
 }
+// A clip: the attempt under way, asked for by the player, that nothing discards any more.
+const recording::Clip& Kept() {
+    const auto& commands = recording::gCapture->commands;
+    assert(!commands.empty() && commands.front().kind == recording::Command::Finish && commands.front().pb);
+    assert(commands.front().clip.clip && introparts::shownClip);
+    return commands.front().clip;
+}
+void TestClips() {
+    using recording::Achievement;
+    const auto clip = [] {
+        assert(recording::RequestClip(1) && recording::RequestClip(1) && recording::ClipUnfinished());
+        recording::Status status;
+        assert(recording::CurrentStatus(status) && status.clip && !status.blocked);
+    };
+    // Every stop rule at once.
+    StartWithRules(0, 0, "custom", 5, true, 0);
+    assert(!recording::RequestClip(2) && !recording::ClipUnfinished());
+    clip();
+    fixture::paused = true;
+    fixture::inFront = false;
+    fixture::falls += 3;
+    fixture::clock = 500;
+    assert(Goes());
+    fixture::seconds += 1e6;
+    fixture::freeCam = true;
+    assert(Goes());
+    fixture::paused = fixture::freeCam = false;
+    fixture::inFront = true;
+    // Reset: saved as far as it got, with no time, and the next run is an ordinary one.
+    fixture::clock = 0;
+    fixture::run = 2;
+    recording::Frame();
+    {
+        const recording::Clip& kept = Kept();
+        assert(kept.time == 0 && kept.achievement == Achievement::None && kept.rank == 0 && introparts::shownTime == 0);
+        assert(kept.target.find(L"_0-08-20.") != std::wstring::npos && kept.target.find(L"_Player_Clip_Src00_") != std::wstring::npos);
+    }
+    assert(recording::gCapture->commands.size() == 2 && !recording::gActive.clip && recording::gActive.id);
+    assert(recording::SetStopRules(1, -1, -1, "never", 0, false));
+    const auto finish = [&](auto change) {
+        StartWithRules(-1, -1, "never", 0, false);
+        fixture::clock = 12;
+        recording::Frame();
+        clip();
+        fixture::active = false;
+        fixture::complete = true;
+        change();
+    };
+    // Finished, but no PB: the results are recorded as after a PB.
+    finish([] { fixture::pb = false; });
+    ExpectFinish(true);
+    assert(Kept().achievement == Achievement::None && introparts::shownTime == fixture::elapsed);
+    // One that doesn't count (the game says so, or a plugin helped).
+    finish([] { fixture::valid = false; });
+    ExpectFinish(true);
+    Kept();
+    // A PB the output criteria doesn't keep is still one.
+    finish([] {
+        recording::gSave = recording::Save::Gold;
+        fixture::gold = 5;
+        fixture::silver = 20;
+        recording::gFetch = recording::Fetch::Ready;
+    });
+    ExpectFinish(true);
+    assert(Kept().achievement == Achievement::Silver);
+    recording::gSave = recording::Save::PersonalBest;
+    // The game never says how it ended.
+    finish([] { fixture::prepared = false; });
+    assert(Goes());
+    fixture::seconds += recording::kResultSeconds + 1;
+    recording::Frame();
+    assert(Kept().time == 12);
+    // Asked for while the results are recorded; the game closes.
+    Start();
+    recording::Frame();
+    assert(recording::gHoldUntil >= 0 && recording::RequestClip(1));
+    recording::EndClip();
+    assert(Kept().time == fixture::elapsed && recording::ClipHandover());
+    // The recorder is turned off, or hangs.
+    StartWithRules(-1, -1, "never", 0, false);
+    clip();
+    auto capture = recording::gCapture;
+    recording::RemoveOwner(1);
+    assert(capture->commands.size() == 1 && capture->commands.front().pb && capture->stop);
+    recording::gRetiring.clear();
+    StartWithRules(-1, -1, "never", 0, false);
+    clip();
+    capture = recording::gCapture;
+    recording::ReplaceHungWorker();
+    assert(capture->commands.size() == 1 && capture->commands.front().pb);
+    recording::gRetiring.clear();
+    recording::gReplaced = 0;
+    // It can't be recorded any further: saved up to there, and the rest of the run isn't begun again.
+    StartWithRules(-1, -1, "never", 0, false);
+    clip();
+    recording::gCapture->cutShort = "The game resolution changed";
+    recording::Frame();
+    recording::Frame();
+    Kept();
+    assert(recording::gCapture->commands.size() == 1 && recording::gCapture->attemptLost && recording::Problem(1) == "error");
+    // Nothing is being recorded: no clip.
+    assert(!recording::RequestClip(1));
+    StartWithRules(-1, -1, "never", 0, false);
+    recording::gCapture->attemptLost = true;
+    assert(!recording::RequestClip(1));
+    std::puts("recording_test: clips are kept however their run ends: ok");
+}
 // A worker that hangs is replaced, with the settings chosen last; after a few of them the recorder stops.
 void TestHungWorker() {
     recording::StallWatch watch;
@@ -744,6 +853,7 @@ void TestHungWorker() {
 int main() {
     TestProblem();
     TestStopRules();
+    TestClips();
     TestHungWorker();
     assert(recording::PyrowaveApiVersionSupported(1, 0, 0));
     assert(!recording::PyrowaveApiVersionSupported(1, 0, 1) &&

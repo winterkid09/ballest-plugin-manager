@@ -24,6 +24,17 @@ void TestAtLaunch(bool setting, bool left)
     if (RecorderEnabled != setting) Fail("Start recorder at game launch " + setting + ", left " + left + ": the recorder is " + RecorderEnabled);
 }
 
+// Any key or controller button may be the clip key, but for the two that leave it as it was.
+void TestClipKey()
+{
+    if (!CanBeClipKey(Input::F8) || !CanBeClipKey(Input::PadL3) || !CanBeClipKey(Input::MouseBack)) Fail("A key that can't be the clip key");
+    if (CanBeClipKey(Input::None) || CanBeClipKey(Input::Escape) || CanBeClipKey(Input::MouseLeft)) Fail("Escape or a click as the clip key");
+    if (ClipKeyText() != "Not set") Fail("Without a clip key the button says " + ClipKeyText());
+    clipKey = Input::F8;
+    if (ClipKeyText() != "F8") Fail("The clip key shows as " + ClipKeyText());
+    clipKey = Input::None;
+}
+
 void Test()
 {
     TestAutoBoxes();
@@ -31,6 +42,7 @@ void Test()
     TestAtLaunch(false, false);
     TestAtLaunch(true, false);
     TestAtLaunch(true, true);
+    TestClipKey();
     width = 1920;
     height = 1080;
     fps.value = 60;

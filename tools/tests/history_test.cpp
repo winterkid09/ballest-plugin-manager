@@ -816,9 +816,18 @@ void KeepSizes() {
     fourth.daily = "2026-12-30";
     const uint64_t placed = history::AddSource(kPlugin, fourth, Settings());
     history::SourceOnDisk(placed, fourth.target, 1);
+    // A clip is kept whatever its size, in a later session too.
+    Clip clip;
+    clip.target = kDir + L"\\clip.mkv";
+    clip.achievement = A::None;
+    clip.clip = true;
+    const uint64_t scissors = history::AddSource(kPlugin, clip, Settings());
+    history::SourceOnDisk(scissors, clip.target, 1000);
+    assert(!history::MayDelete(scissors) && !SourceOf(gold).clip);
     std::string file = Read(kDir + L"\\recordings.json");
     history::ReloadForTest();
     history::SetKeepSizes(kPlugin, sizes);
+    assert(!history::MayDelete(scissors) && SourceOf(scissors).clip && !SourceOf(gold).clip);
     assert(SourceOf(gold).achievement == A::Gold && history::MayDelete(gold) && SourceOf(gold).rank == 0);
     assert(!history::MayDelete(asked) && SourceOf(asked).keep && !SourceOf(gold).keep);
     assert(SourceOf(placed).board == "Map_\"Test\"_01" && SourceOf(gold).board.empty());

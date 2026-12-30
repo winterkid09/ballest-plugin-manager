@@ -1391,6 +1391,7 @@ bool RecordingSetStopRules(int pausedSeconds, int freeCamSeconds, const std::str
     return recording::SetStopRules(plugins::Current(), pausedSeconds, freeCamSeconds, timeLimit, customSeconds, atDeath,
                                    unfocusedSeconds);
 }
+bool RecordingRequestClip() { return recording::RequestClip(plugins::Current()); }
 void RecordingDisable() { recording::RemoveOwner(plugins::Current()); }
 std::string RecordingState() { return recording::State(plugins::Current()); }
 std::string RecordingError() { return recording::Error(plugins::Current()); }
@@ -1484,6 +1485,10 @@ int RecordingHistoryRank(unsigned id) {
 std::string RecordingHistoryDaily(unsigned id) {
     history::Source source;
     return OwnSource(id, source) ? source.daily : "";
+}
+bool RecordingHistoryClip(unsigned id) {
+    history::Source source;
+    return OwnSource(id, source) && source.clip;
 }
 std::string RecordingHistoryPreview(unsigned id) {
     history::Source source;
@@ -1648,6 +1653,7 @@ void RegisterRecording() {
            "const string &in reencodeAudioCodec = \"auto\")", asFUNCTION(RecordingPlanReencode));
     Global("bool SetStopRules(int pausedSeconds = -1, int freeCamSeconds = -1, const string &in timeLimit = \"never\", "
            "double customSeconds = 0, bool atDeath = false, int unfocusedSeconds = -1)", asFUNCTION(RecordingSetStopRules));
+    Global("bool RequestClip()", asFUNCTION(RecordingRequestClip));
     Global("double StopTimeLimit(const string &in timeLimit, const string &in save = \"pb\")", asFUNCTION(recording::StopTimeLimit));
     Global("void SetSingleFolder(bool on)", asFUNCTION(RecordingSetSingleFolder));
     Global("int FilesToMove(const string &in directory, bool single)", asFUNCTION(RecordingFilesToMove));
@@ -1686,6 +1692,7 @@ void RegisterRecording() {
     Global("string HistoryAchievement(uint source)", asFUNCTION(RecordingHistoryAchievement));
     Global("int HistoryRank(uint source)", asFUNCTION(RecordingHistoryRank));
     Global("string HistoryDaily(uint source)", asFUNCTION(RecordingHistoryDaily));
+    Global("bool HistoryClip(uint source)", asFUNCTION(RecordingHistoryClip));
     Global("bool HistoryDropped(uint source, int &out dropped, int &out frames)", asFUNCTION(RecordingHistoryDropped));
     Global("void ShowHistoryFile(uint sourceOrReencode)", asFUNCTION(RecordingShowHistoryFile));
     Global("string TimeText(double seconds, bool exact = false)", asFUNCTION(RecordingTimeText));

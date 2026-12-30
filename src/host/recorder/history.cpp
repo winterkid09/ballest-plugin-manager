@@ -220,7 +220,7 @@ void WriteFileLocked() {
                 Name(s.achievement) + "\",\"rank\":" + std::to_string(s.rank) +
                 (s.board.empty() ? "" : ",\"board\":" + Quote(s.board)) +
                 (s.frames ? ",\"frames\":" + std::to_string(s.frames) + ",\"dropped\":" + std::to_string(s.dropped) : "") +
-                (s.daily.empty() ? "" : ",\"daily\":" + Quote(s.daily)) + (s.keep ? ",\"keep\":1" : "") + (s.countdown < 0 ? "" : ",\"countdown\":" + std::to_string(s.countdown)) +
+                (s.daily.empty() ? "" : ",\"daily\":" + Quote(s.daily)) + (s.keep ? ",\"keep\":1" : "") + (s.clip ? ",\"clip\":1" : "") + (s.countdown < 0 ? "" : ",\"countdown\":" + std::to_string(s.countdown)) +
                 ",\"options\":" + Write(s.options) + "}";
     }
     text += "],\"reencodes\":[";
@@ -300,6 +300,7 @@ void LoadLocked() {
             s.countdown = static_cast<int64_t>(Number(v, "countdown", UINT64_MAX));     // (-1 without one)
             s.keep = Number(v, "keep") != 0;
             s.daily = v.Str("daily");
+            s.clip = Number(v, "clip") != 0;
             s.frames = Number(v, "frames");
             s.dropped = Number(v, "dropped");
             const std::string state = v.Str("state");
@@ -789,6 +790,7 @@ uint64_t AddSource(const std::string& plugin, const Clip& clip, const Options& o
     s.frames = clip.frames;
     s.dropped = clip.dropped;
     s.countdown = clip.countdown;
+    s.keep = s.clip = clip.clip;
     gSources.push_back(std::move(s));
     ForgetOldestLocked();
     ChangedLocked();

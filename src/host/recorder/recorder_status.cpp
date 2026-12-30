@@ -33,10 +33,13 @@ const char* PictureFor(const recording::Status& status) {
     return "recording_ready_256.png";
 }
 
-// While recording only one of these four words shows next to the icon; the full reason (status.text) goes to the debug log
+// Said from the clip key on until the run ends: that the key did something, and that this run is kept.
+constexpr const char* kClipLine = "saving clip";
+// While recording only one of these few words shows next to the icon; the full reason (status.text) goes to the debug log
 // instead (hostlog already logs it where it is set), not onto the overlay live during gameplay.
 std::string LineFor(const recording::Status& status) {
     if (status.blocked) return "not recording";
+    if (status.clip) return kClipLine;
     if (status.degraded) return "warning";
     if (status.active) return "recording";
     return "ready";
@@ -55,7 +58,7 @@ double gBaseline = 0, gCap = 0;
 void DrawWords(const std::string& extra) {
     if (gDraws >= 8 || game::Seconds() < gNextDraw || race::Active() || race::Countdown()) return;
     std::vector<std::string> missing;
-    for (const std::string& word : {std::string("ready"), std::string("recording"), std::string("warning"), std::string("not recording"), extra})
+    for (const std::string& word : {std::string("ready"), std::string("recording"), std::string("warning"), std::string("not recording"), std::string(kClipLine), extra})
         if (!word.empty() && !gWords.count(word)) missing.push_back(word);
     if (missing.empty()) return;
     ++gDraws;

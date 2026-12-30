@@ -20,6 +20,7 @@ std::atomic<int> gPictures{0}, gFrames{0}, gRepeated{0};   // read back from the
 std::atomic<unsigned> gLeftBehind{0};          // encoders that hang while closing
 std::atomic<bool> gHangClosing{false};        // whether the next ones do
 std::atomic<bool> gHang{false};               // the stand-in encoder does not return while this is set
+std::atomic<bool> gResize{false};             // the game window changes its size while this is set
 std::atomic<int> gFrameMs{0};                 // how long the stand-in encoder takes for every fourth frame
 int gFailed = 0;
 void Expect(bool ok, const char* what) {
@@ -74,7 +75,10 @@ WindowCapture::WindowCapture(const Options& settings) : options(settings) {
     latest.Attach(reinterpret_cast<ID3D11Texture2D*>(static_cast<winrt_abi::FramePoolHandler*>(new detail::FrameSignal)));
 }
 WindowCapture::~WindowCapture() {}
-bool WindowCapture::Poll() { return true; }
+bool WindowCapture::Poll() {
+    if (gResize) resized = true;
+    return true;
+}
 void WindowCapture::Pixels(bool, bool, Bytes& pixels) {
     pixels.assign(options.width * options.height * 3 / 2, 0);
     *reinterpret_cast<int*>(pixels.data()) = ++gPictures;
@@ -294,6 +298,48 @@ void HangsClosing(const recording::Command& keep, const recording::Command& disc
     Expect(WaitFor([&] { return state->saves == 0; }) && gSaved == 1, "a kept PB is saved although its encoder hangs closing");
 }
 
+// What ends an attempt early ends a clip (recording::RequestClip) with its recording kept: the game thread is told, and what
+// there is by then is saved. An ordinary attempt is lost.
+void Resized(const recording::Command& keep, bool clip) {
+    using namespace recording;
+    gSaved = 0;
+    auto state = std::make_shared<CaptureState>();
+    state->plugin = "test";
+    state->options.width = 256;
+    state->options.height = 144;
+    state->options.reencodeMemory = true;
+    std::thread worker([state] { CaptureLoop(state).Run(); });
+    const auto locked = [&](auto read) {
+        return WaitFor([&] { std::lock_guard lock(state->mutex); return read(); });
+    };
+    Expect(locked([&] { return state->ready; }), "the recorder gets ready before the window changes");
+    {
+        std::lock_guard lock(state->mutex);
+        state->commands.push_back({Command::Begin, Clip{1, L"unused.mkv", "map", 0, {}}, false, CaptureClock()});
+    }
+    Expect(locked([&] { return state->recording; }), "the attempt is recorded before the window changes");
+    if (clip) state->clipId = 1;
+    Sleep(200);
+    gResize = true;
+    Expect(locked([&] { return clip ? !state->cutShort.empty() : state->attemptLost; }), "a new window size ends the attempt");
+    gResize = false;
+    Sleep(50);
+    const int frames = gFrames;
+    Sleep(200);
+    Expect(!clip || gFrames == frames, "nothing is added to a clip that was cut short");
+    {
+        std::lock_guard lock(state->mutex);
+        Expect(state->recording == clip, "only a clip is held on to");
+        state->commands.push_back(keep);
+        ++state->finishing;
+    }
+    Expect(locked([&] { return state->ready && !state->recording && state->cutShort.empty() && state->finishing == 0; }),
+           "the recorder is ready for the next attempt");
+    Expect(WaitFor([&] { return state->saves == 0; }) && gSaved == (clip ? 1 : 0), "only a clip is saved");
+    state->stop = true;
+    worker.join();
+}
+
 int main() {
     CreateDirectoryW(L"build\\capture-stop-test", nullptr);
     DeleteFileW(L"build\\capture-stop-test\\recordings.json");
@@ -319,6 +365,8 @@ int main() {
     NeverStandsStill();
     Hangs(keep);
     HangsClosing(keep, discard);
+    Resized(keep, false);
+    Resized(keep, true);
     Expect(KeepSlow(256, 144, 600, nothing).fps <= 360, "falling behind for long lowers the next attempt's frame rate to one it manages");
     const recording::Options smaller = KeepSlow(1280, 720, 60, nothing);
     Expect(smaller.fps == 60 && smaller.width == 960 && smaller.height == 540, "at the lowest rate it lowers the resolution");

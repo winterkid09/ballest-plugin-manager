@@ -32,6 +32,8 @@ private:
     void dropRecording();
     // Ends the attempt now (its temporary recording is deleted) and keeps the recorder running for the next one.
     void abandonAttempt(const std::string& error);
+    bool isClip() const;                    // the player asked to keep the attempt under way (recording::RequestClip)
+    bool holdClip(const std::string& why);
     // True, with the error to show, when the failure that was just thrown came from the buffer hitting its memory limit
     // (the disk could not keep up): that attempt ends and the recorder goes on.
     bool memoryLimitFailure(std::string& error);
@@ -95,6 +97,7 @@ private:
     bool diskShort = false;                 // the drive may fill up: said once for the attempt
     bool degraded = false;                  // this attempt's video has dropped or repeated frames, and its audio glitches
     int64_t start = 0, retryAt = 0;
+    int64_t cutAt = 0;                      // where a clip that can't be recorded any further ends (holdClip), 0: it goes on
     FrameGrid grid;
     HANDLE timer = nullptr;
     bool blocked = false;                   // no attempt can be recorded; `blockedStatus` says why
