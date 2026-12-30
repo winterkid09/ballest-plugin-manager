@@ -41,8 +41,8 @@ std::string DailyOf(uint64_t source) {
     history::Source found;
     return history::Find(source, found) ? found.daily : "";
 }
-// Whether the Daily challenge of a day (UTC, "2026-12-30") is still going on: as the game says, or until the day is over when it
-// hasn't said yet.
+// Whether the Daily challenge of a day (UTC, "2026-12-30") is still going on: as the game says, or, when it hasn't said yet,
+// until 02:00 UTC on the next day (measured: the one of 2026-12-30 ran from 02:00 to 02:00).
 bool Running(const std::string& daily) {
     if (daily.empty()) return false;
     const std::time_t now = std::time(nullptr);
@@ -51,7 +51,8 @@ bool Running(const std::string& daily) {
     if (latest.day == daily && latest.ends) return now < latest.ends;
     std::tm utc{};
     char today[16] = "";
-    if (!gmtime_s(&utc, &now)) std::strftime(today, sizeof today, "%Y-%m-%d", &utc);
+    const std::time_t started = now - 2 * 3600;
+    if (!gmtime_s(&utc, &started)) std::strftime(today, sizeof today, "%Y-%m-%d", &utc);
     return daily >= today;
 }
 

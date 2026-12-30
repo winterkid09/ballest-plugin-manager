@@ -402,7 +402,7 @@ void ReadTrack() {
         }
         t.daily = g.inDaily && g.dailyId > 0 && id == std::to_string(g.dailyId);
         t.dailyBoard = t.daily ? g.dailyBoard : "";
-        t.dailyDate = !t.daily ? "" : g.dailyDate.empty() ? Day(std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())) : g.dailyDate;
+        t.dailyDate = !t.daily ? "" : g.dailyDate.empty() ? Day(std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now() - std::chrono::hours{2})) : g.dailyDate;
         static std::string told;
         if (const std::string now = t.key + "|" + g.dailyBoard + (t.daily ? "|1" : "|0"); g.inDaily && now != told) {
             told = now;
