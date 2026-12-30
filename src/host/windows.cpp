@@ -121,7 +121,7 @@ Obj BuildIconButton(Obj tree, Widget& item) {
     const Color ink = item.colorSet ? item.color : kWhite;
     const bool arrow = item.text == "down" || item.text == "up";
     const bool sized = item.iconW > 0 && item.iconH > 0;
-    eng::Call(frame, "SetWidthOverride", sized ? item.iconW : (arrow || item.text == "trash" ? 30.0f : 56.0f));
+    eng::Call(frame, "SetWidthOverride", sized ? item.iconW : (arrow || item.text == "trash" || item.text == "plus" ? 30.0f : 56.0f));
     eng::Call(frame, "SetHeightOverride", sized ? item.iconH : 22.0f);
     const float scale = sized ? item.iconH / 40.0f : 18.0f / 18.0f;   // icons drawn for a 40 px tall button when sized
     const float barW = sized ? 6.0f * scale : 5.0f, barH = sized ? 18.0f * scale : 18.0f, gap = sized ? 6.0f * scale : 5.0f;
@@ -145,7 +145,7 @@ Obj BuildIconButton(Obj tree, Widget& item) {
             if (Obj slot = eng::Call(box, "AddChildToVerticalBox", w::Block(tree, 2.0f + 2.5f * static_cast<float>(step), 2, ink)).ReturnObj())
                 eng::Call(slot, "SetHorizontalAlignment", w::kAlignCenter);
         }
-    // the cog (the classic menu's way into its settings) and the trash can: the plugin manager's own pictures
+    // the cog (the classic menu's way into its settings), the trash can and the plus: the plugin manager's own pictures
     Obj cogBox = w::Spawn("SizeBox", tree), cog = w::Spawn("Image", tree);
     if (cogBox && cog) {
         // a picture of the plugin's own (a .png file named as the icon) is as tall as the play icon
@@ -1108,13 +1108,13 @@ void Sync(Widget& item) {
                 } else {
                     const std::string names[5] = {"play", "pause", "down", "up", "cog"};
                     const eng::Weak* icons[5] = {&item.iconA, &item.iconB, &item.iconC, &item.iconD, &item.iconE};
-                    // "trash" or any other name, a picture file, is shown where the cog is; "" shows no icon (a plain button)
+                    // "trash", "plus" or any other name, a picture file, is shown where the cog is; "" shows no icon (a plain button)
                     const bool picture = !item.text.empty() && std::find(std::begin(names), std::end(names), item.text) == std::end(names);
                     if (Obj image = eng::Get(item.iconPicture)) {
-                        if (item.text == "cog" || item.text == "trash") {
-                            if (Obj texture = ux::Picture(item.text == "cog" ? "pm-cog.png" : "pm-trash.png"))
+                        if (item.text == "cog" || item.text == "trash" || item.text == "plus") {
+                            if (Obj texture = ux::Picture(item.text == "cog" ? "pm-cog.png" : item.text == "trash" ? "pm-trash.png" : "pm-plus.png"))
                                 eng::Call(image, "SetBrushFromTexture", texture, uint8_t{0});
-                            if (item.text == "trash") eng::Call(image, "SetColorAndOpacity", item.colorSet ? item.color : kWhite);
+                            if (item.text != "cog") eng::Call(image, "SetColorAndOpacity", item.colorSet ? item.color : kWhite);
                         } else if (picture) {
                             ShowImage(image, item.text);
                             if (item.colorSet) eng::Call(image, "SetColorAndOpacity", item.color);

@@ -1499,6 +1499,8 @@ bool RecordingHistoryReencode(unsigned id, std::string& state, std::string& path
     state = states[static_cast<int>(job.state)];
     const history::Progress& now = history::Current();
     if (now.job == id && now.paused) state = "paused";
+    if (job.state == history::JobState::Queued && now.job != id &&
+        (job.paused || job.reached >= 0 || !job.tries.empty() || !job.partsDone.empty())) state = "stopped";
     path = history::Utf8(job.there);
     files = static_cast<int>(job.outputs.size());
     megabytes = Megabytes(job.outputBytes);
@@ -1580,6 +1582,15 @@ bool RecordingCancelReencode(unsigned reencode, std::string& error) {
 }
 bool RecordingSwitchToReencode(unsigned reencode, std::string& error) {
     return recording::SwitchToReencode(plugins::CurrentId(), reencode, error);
+}
+bool RecordingPauseReencode(unsigned reencode, std::string& error) {
+    return recording::PauseReencode(plugins::CurrentId(), reencode, error);
+}
+int RecordingReencodeStoppedAt(unsigned id) {
+    history::Job job;
+    history::Source source;
+    if (!history::FindJob(id, job) || !OwnSource(static_cast<unsigned>(job.source), source)) return -1;
+    return job.reached < 0 ? -1 : job.reached / 10;
 }
 void RecordingShowHistoryFolder(unsigned id) {
     history::Source source;
@@ -1670,6 +1681,9 @@ void RegisterRecording() {
     Global("bool DeleteReencode(uint reencode, string &out error)", asFUNCTION(RecordingDeleteReencode));
     Global("bool CancelReencode(uint reencode, string &out error)", asFUNCTION(RecordingCancelReencode));
     Global("bool SwitchToReencode(uint reencode, string &out error)", asFUNCTION(RecordingSwitchToReencode));
+    Global("bool PauseReencode(uint reencode, string &out error)", asFUNCTION(RecordingPauseReencode));
+    Global("bool ReencodesPaused()", asFUNCTION(history::StandsStill));
+    Global("int ReencodeStoppedAt(uint reencode)", asFUNCTION(RecordingReencodeStoppedAt));
     Global("void ShowHistoryFolder(uint source)", asFUNCTION(RecordingShowHistoryFolder));
     Global("bool DeleteSource(uint source, string &out error)", asFUNCTION(RecordingDeleteSource));
     Global("bool GameUserSettingsResolution(int &out width, int &out height)",

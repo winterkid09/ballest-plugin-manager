@@ -247,11 +247,16 @@ Question About(const State& s, bool cancel) {
         q.title = "A re-encode is in progress";
         if (const std::string progress = Progress(); !progress.empty()) q.title += " (" + progress + ")";
         if (s.left.queued) q.title += ", " + Count(s.left.queued, " is", " are") + " waiting";
+    } else if (s.left.reached >= 0) {
+        q.title = "A re-encode is paused (" + std::to_string(s.left.reached / 10) + "%)";
+        if (s.left.queued > 1) q.title += ", " + Count(s.left.queued - 1, " more is", " more are") + " waiting";
     } else if (s.left.queued) q.title = Count(s.left.queued, " re-encode is", " re-encodes are") + " waiting";
     q.text = cancel ? "Finish first: the game stays open and closes by itself when the re-encoding is done."
                      : "Finish first: the game's window stands still until the re-encoding is done. Close it again to stop waiting.";
     q.text += "\nClose now: re-encoding goes on the next time you start the game.";
-    if (s.left.running) q.text += " Only the try it is making now is started over.";
+    if (s.left.running || s.left.reached >= 0)
+        q.text += s.left.running && s.left.reached < 0 ? " Only the try it is making now is started over."
+                                                       : " Only the tries under way, also of paused ones, are started over.";
     if (s.Unsaved()) {
         // Written, being written, or only in memory: whatever the re-encodes are doing.
         const history::Unfinished& left = s.left;
@@ -281,7 +286,7 @@ void WINAPI OnQuit(int code) {
             const Choice choice = s.Encoding() ? Ask(window, About(s, false)) : Choice::Close;
             if (choice == Choice::Finish) {
                 recording::EndClip();
-                history::FinishingUp() = true;
+                history::FinishUp();
                 gHolding = true;
                 gStopHolding = false;
                 std::string title;
@@ -371,7 +376,7 @@ bool KeepOpen(HWND window) {
         if (choice == Choice::Finish && !gClosing) {
             gClosing = window;
             gWasRacing = history::RunActive();
-            history::FinishingUp() = true;
+            history::FinishUp();
             hostlog::Info("recording: the game closes by itself once the re-encodes are done");
         }
         if (choice == Choice::Close && !SaveAll(error)) {

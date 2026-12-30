@@ -1,0 +1,195 @@
+#undef NDEBUG
+// Pausing, switching and cancelling in the middle of an encode, with real AV1 encoders: the file of one that stood still is
+// the same as that of one that didn't, and who runs meanwhile. (Reading a recording and writing an MP4 need the game's Windows.)
+#include "../../src/host/recorder/reencode.cpp"
+
+#include <cassert>
+#include <cstdio>
+#include <functional>
+
+namespace {
+using namespace recording;
+namespace history = recording::history;
+using JS = history::JobState;
+const std::wstring kDir = L"build\\pause-test";
+const std::string kPlugin = "test";
+constexpr int kFrames = 60;
+std::string gLogged;
+
+history::Job JobOf(uint64_t id) {
+    history::Job job;
+    assert(history::FindJob(id, job));
+    return job;
+}
+void Until(const std::function<bool()>& done) {
+    for (int i = 0; i < 2000 && !done(); ++i) Sleep(5);
+    assert(done());
+}
+
+// Encodes a moving picture as this job, calling `at` before each frame; the file, or nothing when it was given up.
+Bytes Encode(uint64_t job, const std::function<void(int)>& at = {}) {
+    const Runtime runtime;
+    history::Turn turn(job);
+    if (history::Cancelled(job)) return {};
+    history::FollowRunPolicy(job);
+    const RunGate gate{job, &turn};
+    const RunGateScope gated(gate);
+    assert(history::JobStarted(job));
+    Options options;
+    options.width = 320;
+    options.height = 180;
+    options.fps = 30;
+    options.mp4 = false;
+    options.codec = Codec::AV1;
+    options.audioCodec = AudioCodec::Mp3;
+    options.audioBitrate = 128000;
+    options.encoderThreads = 2;
+    ComPtr<BufferedStream> out;
+    out.Attach(new BufferedStream(1000000, 0, 0, true));
+    try {
+        {
+            Encoder encoder(options, out.Get(), 0, SvtAv1Mode::Offline, 40, true);
+            for (int i = 0; i < kFrames; ++i) {
+                history::Current().permille = static_cast<unsigned>(i * 1000 / kFrames);
+                if (at) at(i);
+                YieldToRun(encoder);
+                assert(history::Current().job == job && JobOf(job).state == JS::Running && JobOf(job).reached == -1);
+                assert(history::Current().permille == static_cast<unsigned>(i * 1000 / kFrames));
+                Bytes frame(320 * 180 * 3 / 2, 128);
+                for (int y = 0; y < 180; ++y)
+                    for (int x = 0; x < 320; ++x) frame[static_cast<size_t>(y * 320 + x)] = static_cast<uint8_t>(16 + (x * 3 + y * 5 + i * 7) % 200);
+                encoder.Audio({i * 333333LL, Bytes(1600 * 4, 0)});
+                encoder.Frame(frame, i * 333333LL, 333333);
+            }
+            encoder.Finish();
+        }
+        ComPtr<IStream> made;
+        Check(out->OpenMemory(&made), "open the file");
+        STATSTG stat{};
+        Check(made->Stat(&stat, STATFLAG_NONAME), "measure the file");
+        Bytes file(static_cast<size_t>(stat.cbSize.QuadPart));
+        ULONG read = 0;
+        Check(made->Read(file.data(), static_cast<ULONG>(file.size()), &read), "read the file");
+        assert(read == file.size() && !file.empty());
+        history::JobEnded(job, true, {}, "");
+        return file;
+    } catch (const Stopped&) {
+        out->Discard();
+        history::JobStopped(job);
+        if (!history::Cancelled(job)) turn.StayQueued();
+        return {};
+    }
+}
+}
+
+namespace hostlog {
+std::wstring DataDir() { return kDir; }
+void Open() {}
+void Write(const char*, const std::string&, const std::string& text) { gLogged += text + "\n"; }
+std::string Hex(unsigned long long) { return {}; }
+size_t LineCount() { return 0; }
+std::string Line(size_t) { return {}; }
+void OpenFile() {}
+}
+
+int main() {
+    CreateDirectoryW(kDir.c_str(), nullptr);
+    DeleteFileW((kDir + L"\\recordings.json").c_str());
+    Clip clip;
+    clip.target = kDir + L"\\clip.mkv";
+    Options options;
+    options.reencodeDuringRun = RunPolicy::Pause;
+    const uint64_t source = history::AddSource(kPlugin, clip, options);
+    history::SourceOnDisk(source, clip.target, 1);
+    const auto add = [&] { return history::AddJob(source, options); };
+    std::string error;
+    const Bytes whole = Encode(add());
+
+    // Paused in the middle: nothing starts by itself, another only when asked to, and it goes on where it was.
+    {
+        const uint64_t first = add(), second = add();
+        Bytes made, other;
+        std::thread one([&] { made = Encode(first, [&](int i) { if (i == 30) assert(history::Pause(first, error)); }); });
+        std::thread two([&] { other = Encode(second); });
+        Until([&] { return JobOf(first).reached == 500; });
+        Sleep(300);
+        assert(JobOf(first).state == JS::Queued && JobOf(first).paused && history::StandsStill() && history::Current().job == 0);
+        assert(JobOf(second).state == JS::Queued && !history::Pause(second, error) && !error.empty());
+        assert(history::Pending().queued == 2 && history::Pending().reached == 500);
+        assert(history::SwitchTo(second, error));
+        two.join();
+        Sleep(200);
+        assert(other == whole && !history::StandsStill() && JobOf(first).paused && JobOf(first).reached == 500);
+        assert(history::SwitchTo(first, error));
+        one.join();
+        assert(made == whole && JobOf(first).state == JS::Finished && !JobOf(first).paused && history::Current().job == 0);
+        assert(gLogged.find("Re-encode paused at 50%\n") != std::string::npos && gLogged.find("Re-encode goes on at 50%") != std::string::npos);
+    }
+    // Switched away from: it goes on by itself after the other. Paused and started again before it noticed: as if nothing was.
+    {
+        const uint64_t first = add(), second = add();
+        Bytes made, other;
+        std::thread one([&] {
+            made = Encode(first, [&](int i) {
+                if (i == 20) assert(history::SwitchTo(second, error));
+                if (i == 40) assert(history::Pause(first, error) && history::SwitchTo(first, error));
+            });
+        });
+        std::thread two([&] {
+            other = Encode(second, [&](int i) {
+                if (i == 5) Until([&] { return JobOf(first).reached == 333 && JobOf(first).state == JS::Queued && !JobOf(first).paused; });
+            });
+        });
+        one.join();
+        two.join();
+        assert(made == whole && other == whole);
+    }
+    // Paused while a race holds it. The race over, it stays paused; with nothing paused left the others go on.
+    {
+        const uint64_t first = add(), second = add();
+        Bytes made, other;
+        std::thread one([&] { made = Encode(first, [&](int i) { if (i == 10) history::RunActive() = true; }); });
+        std::thread two([&] { other = Encode(second); });
+        Until([&] { return history::Current().paused.load(); });
+        assert(history::Pause(first, error));
+        Until([&] { return JobOf(first).reached >= 0; });
+        history::RunActive() = false;
+        Sleep(300);
+        assert(JobOf(first).reached >= 0 && history::Current().job == 0 && !history::Current().paused);
+        assert(history::Cancel(first, error));
+        one.join();
+        two.join();
+        assert(made.empty() && other == whole && !history::StandsStill());
+    }
+    // Memory running short: the try is given up, the job keeps its place and is still paused.
+    {
+        const uint64_t first = add();
+        Bytes made;
+        std::thread one([&] { made = Encode(first, [&](int i) { if (i == 10) assert(history::Pause(first, error)); }); });
+        Until([&] { return JobOf(first).reached >= 0; });
+        history::LetGoOfMemory();
+        one.join();
+        assert(made.empty() && JobOf(first).state == JS::Queued && JobOf(first).paused && JobOf(first).reached == -1);
+        assert(history::StandsStill() && history::Pending().queued == 0);       // nothing to lose by closing the game
+        // Paused in the next session too, and the rest of the queue with it.
+        const uint64_t second = add();
+        history::ReloadForTest();
+        assert((history::TakeUnfinished(kPlugin) == std::vector<uint64_t>{first, second}));
+        assert(history::StandsStill() && JobOf(first).paused && history::Pending().queued == 0);
+        assert(history::SwitchTo(first, error) && !history::StandsStill() && history::Pending().queued == 2);
+        assert(Encode(first) == whole && Encode(second) == whole);
+    }
+    // "Finish first" when the game closes starts one that was paused in the middle.
+    {
+        const uint64_t first = add();
+        Bytes made;
+        std::thread one([&] { made = Encode(first, [&](int i) { if (i == 10) assert(history::Pause(first, error)); }); });
+        Until([&] { return JobOf(first).reached >= 0; });
+        history::FinishUp();
+        one.join();
+        history::FinishingUp() = false;
+        assert(made == whole);
+    }
+    std::printf("reencode_pause_test: paused, switched away from and cancelled in the middle of an encode (%zu bytes): ok\n", whole.size());
+    return 0;
+}

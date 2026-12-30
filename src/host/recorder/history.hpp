@@ -66,6 +66,8 @@ struct Job {
     uint64_t sooner = 0;                // the one with the highest goes first; among equals the one asked for first
     std::vector<Try> tries;             // of the file being made, in order
     unsigned crashes = 0;               // times the game ended without closing normally while it ran
+    bool paused = false;                // by the player (Pause): it waits until they start it again, also in a later session
+    int reached = -1;                   // how far its try was, in thousandths, while it stands still (Turn::GiveWay); else -1
 };
 // A re-encode stopped this many times by the game crashing is not started by itself again: it may be the cause.
 constexpr unsigned kMostCrashes = 3;
@@ -80,7 +82,7 @@ std::wstring IntroFile(uint64_t source);
 // Adds a re-encode of `source` with `options` to the end of the queue; its id.
 uint64_t AddJob(uint64_t source, const Options& options);
 bool JobStarted(uint64_t job);          // false when it was cancelled: it must not run
-void JobStopped(uint64_t job);          // it gave way to another (SwitchTo): queued again, its finished parts kept
+void JobStopped(uint64_t job);          // its encoding was given up (see Turn::GiveWay): queued again, what it finished kept
 void JobParts(uint64_t job, uint64_t parts);
 void JobFitted(uint64_t job, unsigned width, unsigned height, unsigned fps);    // the picture and rate it settled on (Options::fitSize)
 void JobPartDone(uint64_t job, const std::wstring& file);     // forgets its tries
@@ -166,11 +168,16 @@ public:
     explicit Turn(uint64_t job);
     ~Turn();
     void StayQueued() { stay_ = true; }     // the job keeps its place when this is destroyed: it will take another turn
+    // The job was asked to stop (Progress::stop) in the middle of its encoding: lets the others go first and returns when
+    // it is this one's turn again, so the encoding goes on with the next frame. False when it has to be given up instead:
+    // the job was cancelled, or another one needs the memory (LetGoOfMemory).
+    bool GiveWay();
+    uint64_t StoodStill() const { return stoodStill_; }     // for how long that was, in milliseconds
     Turn(const Turn&) = delete;
     Turn& operator=(const Turn&) = delete;
 private:
-    uint64_t job_;
-    bool stay_ = false;
+    uint64_t job_, stoodStill_ = 0;
+    bool stay_ = false, has_ = false;       // has: it is this job's turn
 };
 // The re-encode of `source` waiting last in the queue takes over deleting the source: true when there is one, and then
 // the caller must leave the source alone.
@@ -182,9 +189,15 @@ void SkipQueue(uint64_t job);           // it runs without waiting for its turn
 // out by Cancelled, and must then see to a source that is only in memory. False, with the reason, when it isn't queued.
 bool Cancel(uint64_t job, std::string& error);
 bool Cancelled(uint64_t job);
-// Makes a queued re-encode the next one, before all others, and asks the one whose turn it is to stop and wait right
-// behind it (Progress::stop). False, with the reason, when `job` isn't queued.
+// Makes a queued or paused re-encode the next one, before all others, and asks the one whose turn it is to stand still and
+// wait right behind it (Progress::stop). The queue moves again if it stood still. False, with the reason, when `job` isn't queued.
 bool SwitchTo(uint64_t job, std::string& error);
+// The player wants quiet: the re-encode whose turn it is stands still where it is, and nothing else starts either, until
+// SwitchTo starts one or no paused one is left. False, with the reason, when it isn't this one's turn.
+bool Pause(uint64_t job, std::string& error);
+bool StandsStill();                     // the queue does, because of that
+// A re-encode has waited long for memory: those that stand still in the middle of a try give that try up.
+void LetGoOfMemory();
 // Queued re-encodes left by an earlier session that nothing runs yet, oldest first; each is given out once. Those whose
 // source is gone are marked as failed instead.
 std::vector<uint64_t> TakeUnfinished(const std::string& plugin);
@@ -195,7 +208,7 @@ void FollowRunPolicy(uint64_t job);     // Progress::policy is this job's from n
 // What the running re-encode is doing (there is one at a time).
 struct Progress {
     std::atomic<uint64_t> job{0};
-    std::atomic<uint64_t> stop{0};      // the job that is to stop: cancelled, or another was switched to
+    std::atomic<uint64_t> stop{0};      // the job that is to stop: cancelled, paused, or another was switched to
     std::atomic<unsigned> part{0}, parts{0}, attempt{0}, permille{0};
     std::atomic<bool> paused{false};    // waiting for a race to end
     std::atomic<RunPolicy> policy{RunPolicy::Pause};    // see SetRunPolicy: it may change while the job runs
@@ -206,6 +219,8 @@ Progress& Current();
 std::atomic<bool>& RunActive();
 // The game closes once the re-encodes are done (close_guard.hpp): they no longer make way for a race.
 std::atomic<bool>& FinishingUp();
+// The player lets the re-encodes finish before the game closes: sets that, and starts what was paused in the middle.
+void FinishUp();
 bool MakeWay();                         // a race is on, and re-encodes pause or slow down for it
 
 // --- closing the game ---------------------------------------------------------------------------------------------------
@@ -214,7 +229,10 @@ struct Unfinished {
     unsigned writing = 0;               // those of them being written now
     uint64_t bytes = 0;                 // of the ones in memory
     std::string unsavedNames;           // "Park (0:27.184), ..." of the first few
-    unsigned running = 0, queued = 0;   // re-encodes
+    // Re-encodes. One the player paused only counts, as queued, when closing loses its unfinished try; while the queue stands
+    // still for it, the others only count along with such a one.
+    unsigned running = 0, queued = 0;
+    int reached = -1;                   // Job::reached of the furthest of the queued ones
 };
 Unfinished Pending();
 bool Used();                            // there is anything in the history

@@ -124,8 +124,10 @@ bool DeleteSource(const std::string& plugin, uint64_t source, std::string& error
 bool DeleteReencode(const std::string& plugin, uint64_t job, std::string& error);
 // Takes a re-encode that is still queued out of the queue and the history (history::Cancel).
 bool CancelReencode(const std::string& plugin, uint64_t job, std::string& error);
-// Starts a queued re-encode now; the one under way waits right behind it, and goes on after it (history::SwitchTo).
+// Starts a queued or paused re-encode now; the one under way waits right behind it, and goes on after it (history::SwitchTo).
 bool SwitchToReencode(const std::string& plugin, uint64_t job, std::string& error);
+// The re-encode under way stands still, and the queue with it, until one is started with SwitchToReencode (history::Pause).
+bool PauseReencode(const std::string& plugin, uint64_t job, std::string& error);
 // Before the game closes, on the game thread: whether a finished run is not saved yet because its clip is still being
 // recorded or handed over, and ending such a clip now, so that history::SaveEverything can wait for it.
 bool ClipUnfinished();

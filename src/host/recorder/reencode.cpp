@@ -601,14 +601,21 @@ VideoFrame FirstFrame(const std::wstring& path, IStream* memory, const Options& 
 
 namespace {
 // Re-encodes run one at a time (each is a thread of its own; history::Turn is the queue). A background one also yields to a
-// race that is on (see YieldToRun), and stops when the player cancels it or switches to another.
+// race that is on (see YieldToRun), stands still when the player pauses it or switches to another, and stops when they cancel it.
 struct RunGate {
     uint64_t job = 0;       // in the history, which keeps its tries
+    history::Turn* turn = nullptr;
 };
 thread_local const RunGate* tRunGate = nullptr;
 bool StopWanted() { return tRunGate && tRunGate->job && history::Current().stop == tRunGate->job; }
 void ThrowIfStopped() {
     if (StopWanted()) throw Stopped{};
+}
+// Between two frames, where everything can stay as it is until it is this re-encode's turn again. True when it stood still.
+bool StandStillIfAsked() {
+    if (!StopWanted()) return false;
+    if (!tRunGate->turn || !tRunGate->turn->GiveWay()) throw Stopped{};
+    return true;
 }
 
 // The one re-encode search, whatever parameter it corrects: `run` encodes the original, `describe` names the parameter
@@ -686,9 +693,12 @@ thread_local std::chrono::steady_clock::time_point tLastFrame;
 thread_local bool tBackground = false;     // the encoder was last told a race is on
 thread_local bool tGoverned = false;       // and it took that on itself (see YieldToRun)
 
-// Waits as long as it takes: the recording may exist only in memory, so giving up would lose it.
+// Waits as long as it takes: the recording may exist only in memory, so giving up would lose it. After a while, re-encodes
+// that stand still have to let go of theirs, or this one and they could wait for each other.
 HRESULT WaitForMemory(uint64_t needed, uint64_t held = 0) {
+    constexpr ULONGLONG kPatienceMs = 30000;
     bool waiting = false;
+    ULONGLONG patience = 0;
     for (;;) {
         if (StopWanted()) return E_ABORT;
         MEMORYSTATUSEX memory{};
@@ -707,6 +717,11 @@ HRESULT WaitForMemory(uint64_t needed, uint64_t held = 0) {
         if (!waiting) {
             hostlog::Write("warn", "re-encoder", "The re-encode is waiting for free memory (it needs " + SizeText(needed) + ")");
             waiting = true;
+            patience = GetTickCount64() + kPatienceMs;
+        }
+        if (GetTickCount64() > patience) {
+            history::LetGoOfMemory();
+            patience = GetTickCount64() + kPatienceMs;
         }
         Sleep(500);
     }
@@ -727,7 +742,7 @@ void WaitForQuietRun() {
     if (!tRunGate || history::Current().policy != RunPolicy::Pause) return;
     bool said = false;
     while (history::Current().policy == RunPolicy::Pause && history::MakeWay()) {
-        ThrowIfStopped();
+        if (StandStillIfAsked()) continue;
         history::Current().paused = true;
         if (!said) hostlog::Write("info", "re-encoder", "Re-encode paused until the run ends");
         said = true;
@@ -746,7 +761,7 @@ void WaitForQuietRun() {
 // re-encode with no gate (the lab, the tests, a save the capture thread itself runs).
 void YieldToRun(Encoder& encoder) {
     if (!tRunGate) return;
-    ThrowIfStopped();
+    if (StandStillIfAsked()) tLastFrame = {};
     using namespace std::chrono;
     const auto now = steady_clock::now();
     WaitForQuietRun();
@@ -1468,7 +1483,10 @@ void EncodeJob(const history::Job& job, const history::Source& source, IStream* 
     // The source goes once every file made from it is there and fits, unless another re-encode of it is waiting: that one
     // deletes it then. The sizes to delete from may have changed since the recording: it takes both, those it was saved
     // under (options.deleteOriginal, see SavePb) and those set now.
-    if (result.error.empty() && options.deleteOriginal && AllOnDisk(made) && history::MayDelete(source.id) && !history::PassDeletionOn(source.id)) {
+    // (Asked of the history again: another re-encode may have passed the deletion on while this one stood still.)
+    history::Job latest;
+    const bool mayGo = options.deleteOriginal || (history::FindJob(job.id, latest) && latest.options.deleteOriginal);
+    if (result.error.empty() && mayGo && AllOnDisk(made) && history::MayDelete(source.id) && !history::PassDeletionOn(source.id)) {
         history::Release(source.id);            // (waits for it to be written to disk, if that is going on)
         history::Source now;
         const bool onDisk = history::Find(source.id, now) && now.state == history::SourceState::Disk;
@@ -1496,7 +1514,7 @@ std::string KeepSource(uint64_t id, bool& saved) {
 }
 
 // Runs a job of the history on this thread, `background` when its turn comes, and says in the history how it ended. One that
-// has to give way to another waits for its next turn here, and goes on then. One that is cancelled ends with no result.
+// has to give way in the middle of a frame's work, or lost its try to a lack of memory, waits for its next turn here. One that is cancelled ends with no result.
 JobResult RunJobHere(uint64_t id, bool background) {
     const ReencoderLogScope scope;
     JobResult result;
@@ -1513,18 +1531,19 @@ JobResult RunJobHere(uint64_t id, bool background) {
         if (!history::Needed(sourceId)) result.error = KeepSource(sourceId, saved);
         return result;
     };
-    const RunGate gate{id};
     history::Source source;
     const std::string of = history::Find(sourceId, source) ? " of " + Utf8(source.path) : std::string();
     hostlog::Write("info", "re-encoder", "Re-encode queued" + of + ": " + DescribeReencode(job.options));
     ULONGLONG began = 0;
     for (;;) {
         std::optional<history::Turn> turn;
+        RunGate gate{id};
         std::optional<RunGateScope> gated;
         if (background) {
             turn.emplace(id);
             if (history::Cancelled(id)) return cancelled();
             history::FollowRunPolicy(id);
+            gate.turn = &*turn;
             gated.emplace(gate);
         } else history::SkipQueue(id);
         ComPtr<IStream> memory;
@@ -1573,7 +1592,7 @@ JobResult RunJobHere(uint64_t id, bool background) {
         if (stopped) {
             result = {};
             if (history::Cancelled(id)) return cancelled();
-            hostlog::Write("info", "re-encoder", "Re-encode put back in the queue: another was switched to");
+            hostlog::Write("info", "re-encoder", "Re-encode put back in the queue: it goes on after what it finished so far");
             history::JobStopped(id);
             turn->StayQueued();
             continue;
@@ -1584,7 +1603,7 @@ JobResult RunJobHere(uint64_t id, bool background) {
         history::JobEnded(id, result.error.empty(), result.outputs, result.error);
         for (const std::wstring& file : result.outputs)
             if (result.error.empty())
-                hostlog::Write("info", "re-encoder", "Re-encode finished in " + LengthText(static_cast<int64_t>(GetTickCount64() - began) * 10000) +
+                hostlog::Write("info", "re-encoder", "Re-encode finished in " + LengthText(static_cast<int64_t>(GetTickCount64() - began - (turn ? turn->StoodStill() : 0)) * 10000) +
                                                          ": " + Utf8(file) + " (" + SizeText(FileBytes(file)) + ")");
         if (!history::Needed(job.source)) KeepSource(job.source, saved);     // (the last one waiting was cancelled meanwhile)
         return result;

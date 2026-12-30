@@ -1393,6 +1393,10 @@ bool SwitchToReencode(const std::string& plugin, uint64_t id, std::string& error
     history::Source source;
     return OwnReencode(plugin, id, source, error) && history::SwitchTo(id, error);
 }
+bool PauseReencode(const std::string& plugin, uint64_t id, std::string& error) {
+    history::Source source;
+    return OwnReencode(plugin, id, source, error) && history::Pause(id, error);
+}
 bool ClipUnfinished() {
     return gHoldUntil >= 0 || ClipHandover();
 }

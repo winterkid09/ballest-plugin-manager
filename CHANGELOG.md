@@ -13,6 +13,8 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 - `Recording::ShowInputOverlay`: the game's input overlay can show only while playing, only in recordings, or in both, whatever
   the player's own setting for it is.
 - `Recording::FrozenEncoder`: tells a plugin that a video encoder hung again, so that it can choose another.
+- `Recording::PauseReencode`, `ReencodesPaused` and `ReencodeStoppedAt`: a re-encode can be paused, and goes on where it was. The icon
+  `"plus"` for buttons.
 - The log says after every recording how long the game's longest frame was.
 - `TextArea.SetLineColor` and `TextArea.ScrollToLine`: a scrolling text box can show lines in other colours and go to one.
 - The re-encoder's log lines have a source of their own, `re-encoder`, and what costs a run or a re-encode is an `error`, no
@@ -28,6 +30,8 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 
 ### Fixed
 
+- Switching to another re-encode started the file being made over. It now goes on where it was, unless the game was closed or
+  memory ran short in between.
 - A source recording saved with `Recording::SaveSource` was still deleted when its re-encode finished. It is now kept.
 - A re-encode with the intro failed with "video frame has the wrong size for the encoder" when the recording's first picture
   came a few milliseconds late.

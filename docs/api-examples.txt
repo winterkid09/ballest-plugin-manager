@@ -453,8 +453,8 @@ array<string>@ slides = Recording::HistorySlides(sources[0]);
 if (slides.length() > 0) window.SetCardSlideshow(card, slides, 0.2f);
 
 == Recording::HistoryReencode
-What became of a re-encode. `state` is `queued`, `running`, `paused` (its turn, waiting for a run to end), `finished` or
-`failed` (`error` says why). `path` is the file made, or the first one still there of `files` when it was cut into parts; empty
+What became of a re-encode. `state` is `queued`, `running`, `paused` (its turn, waiting for a run to end), `stopped` (begun, and
+paused by the player or waiting behind one that was switched to; see `ReencodeStoppedAt`), `finished` or `failed` (`error` says why). `path` is the file made, or the first one still there of `files` when it was cut into parts; empty
 when none is there any more. `megabytes` is the size they had together. False, with everything empty, for an id that is not this plugin's.
 --
 string state, path, error;
@@ -499,7 +499,8 @@ if (retry.Clicked()) Recording::RetryReencode(reencode, error);
 
 == Recording::ResumeReencodes
 Goes on with this plugin's re-encodes that were waiting or under way when the game last closed, and returns how many. Call it once
-at the start; until then they wait. Parts already finished are kept, but a file that was being made is started over. One during which the
+at the start; until then they wait. One the player paused stays paused. Parts already
+finished are kept, but a file that was being made is started over. One during which the
 game crashed three times is marked as failed instead. `duringRun` is `Enable`'s `reencodeDuringRun`. Calling it
 again changes that for the re-encodes queued or running, with the recorder off too.
 --
@@ -546,12 +547,34 @@ string error;
 if (cancel.Clicked() && !Recording::CancelReencode(reencode, error)) Log::Warn(error);
 
 == Recording::SwitchToReencode
-Starts a queued re-encode now, ahead of all the others. The one under way stops and waits right behind it: it keeps the files
-it had finished and goes on from there afterwards. False, with the reason in `error`, when the re-encode is not waiting any
+Starts a queued or stopped re-encode now, ahead of all the others; it also ends what `PauseReencode` did. The one under way stands
+still and waits right behind it, and then goes on where it was. Until then it keeps the memory it needs; if that runs short, or the
+game closes, the file it was making is started over. False, with the reason in `error`, when the re-encode is not waiting any
 more. Requires a host newer than 0.40.2.
 --
 string error;
 if (switchTo.Clicked() && !Recording::SwitchToReencode(reencode, error)) Log::Warn(error);
+
+== Recording::PauseReencode
+The re-encode under way stands still where it is, and no other starts by itself, until one is started with `SwitchToReencode` or
+no paused one is left (`CancelReencode`). It stays paused when another is started, and when the game is started again, but then
+the file it was making is started over. False, with the reason in `error`, when it is not under way. Requires a host newer than
+0.40.2.
+--
+string error;
+if (pause.Clicked() && !Recording::PauseReencode(reencode, error)) Log::Warn(error);
+
+== Recording::ReencodesPaused
+Whether the queue stands still because of `PauseReencode`: a new re-encode then waits too. Requires a host newer than 0.40.2.
+--
+start.label = Recording::ReencodesPaused() ? "Add to queue" : "Start re-encode";
+
+== Recording::ReencodeStoppedAt
+How far a re-encode that is `stopped` is, in percent of its current try, or -1 when it has none it can go on with. Requires a
+host newer than 0.40.2.
+--
+int percent = Recording::ReencodeStoppedAt(reencode);
+if (percent >= 0) window.AddText("Paused " + percent + "%");
 
 == Recording::DeleteReencode
 Deletes the files of a finished or failed re-encode for good, as `DeleteSource` does for a recording. Its `path` in
@@ -1415,7 +1438,8 @@ UI::Button@ resetButton = window.AddButton("reset");
 == UI::Window.AddIconButton
 Adds a button that shows a drawn icon: `"play"`, `"pause"`, `"down"` or `"up"` (arrows, for showing and hiding
 more of a window). Change it with `icon`. From host 0.31.0 the icon can also be a picture file (a full path to a PNG,
-tinted by `SetTextColor`), or `""` for a plain button of its `SetSize`. `"trash"`, a trash can, requires a host newer than 0.40.2.
+tinted by `SetTextColor`), or `""` for a plain button of its `SetSize`. `"trash"`, a trash can, and
+`"plus"` require a host newer than 0.40.2.
 --
 UI::Button@ playButton = window.AddIconButton("pause");
 // later: playButton.icon = paused ? "play" : "pause";

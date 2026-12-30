@@ -294,7 +294,8 @@ void Test()
         || DateText("") != "")
         Fail("A date in the history");
     if (Size(12.344) != "12.34 MB" || Size(1536) != "1.50 GB") Fail("A file's size in the history");
-    if (ReencodeStateText(1, "queued") != "Queued" || ReencodeStateText(1, "failed") != "Failed" || ReencodeStateText(1, "running") != "In progress") Fail("A re-encode's state in the history");
+    if (ReencodeStateText(1, "queued") != "Queued" || ReencodeStateText(1, "failed") != "Failed" || ReencodeStateText(1, "running") != "In progress"
+        || ReencodeStateText(1, "stopped") != "Paused") Fail("A re-encode's state in the history");
     const array<string> states = {"saving", "memory", "disk", "removed", "lost"};
     for (uint i = 0; i < states.length(); i++)
     {

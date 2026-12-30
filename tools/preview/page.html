@@ -162,10 +162,10 @@ function widget(it) {
     case "icon":
       el = document.createElement("button");
       el.className = "b icon";
-      el.textContent = {play: "▶", pause: "❚❚", down: "▼", up: "▲", trash: "\u{1F5D1}\uFE0E"}[it.text] || it.text;
+      el.textContent = {play: "▶", pause: "❚❚", down: "▼", up: "▲", trash: "\u{1F5D1}\uFE0E", plus: "+"}[it.text] || it.text;
       el.disabled = !it.enabled;
       el.style.background = css(it.background);
-      if (["down", "up", "trash"].includes(it.text)) el.style.width = "30px";
+      if (["down", "up", "trash", "plus"].includes(it.text)) el.style.width = "30px";
       if (it.icon) Object.assign(el.style, {width: it.icon[0] + "px", height: it.icon[1] + "px", padding: "0", boxSizing: "border-box"});
       if (it.icon && it.text.endsWith(".png")) {       // a picture: over the whole button (SetIconFill), or 0.6 of its height
         const part = it.iconFill ? 1 : 0.6;
