@@ -110,6 +110,9 @@ bool LowerFps(unsigned fps, unsigned& outFps) {
 
 void TestFramerateLadder() {
     unsigned fps = 0;
+    const auto after = [&](unsigned at, unsigned managed) { return LowerFramerateAfter(at, managed, fps) ? fps : 0; };
+    assert(after(240, 117) == 120 && after(240, 110) == 120 && after(240, 0) == 200 && after(240, 190) == 200);
+    assert(after(240, 100) == 90 && after(240, 40) == 60 && after(120, 85) == 90 && after(60, 30) == 0);
     assert(LowerFps(600, fps) && fps == 480);
     assert(LowerFps(480, fps) && fps == 360);
     assert(LowerFps(360, fps) && fps == 300);

@@ -21,6 +21,8 @@ std::shared_ptr<const recording::intro::Parts> WithRun(const recording::intro::P
 
 // Texts in the game's own semilight font, each as one line; an empty one where the game didn't draw it. Waits for the
 // graphics card: never during a race.
+// They are drawn at this font size (a word too long for that at a half or a quarter of it).
+constexpr int kTextPoints = 144;
 std::vector<recording::intro::Line> Lines(const std::vector<std::wstring>& texts);
 
 }  // namespace introparts

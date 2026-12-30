@@ -43,6 +43,10 @@ struct Placed { double x = 0, y = 0, scale = 0; };
 Placed PlaceOnVideo(int sourceWidth, int sourceHeight, unsigned videoWidth, unsigned videoHeight);
 
 // `count` pictures side by side in one of count * width x height, taken apart. One with nothing in it is null.
+// They come as the game's render target has them, whose colours are written with the sRGB curve after they were multiplied by
+// how opaque they are. The game's own overlay is mixed into a picture that already has the curve: the pictures returned are
+// made for that (the curve first, then the multiplying). Without it everything see-through is too bright, and with it the soft
+// edges, so round things look jagged and larger.
 std::vector<std::shared_ptr<const Picture>> Apart(const uint8_t* bgra, unsigned count, unsigned width, unsigned height);
 
 // The parts one over the other, as a picture of the part of the video (or screen) from x, y on, width x height.
@@ -73,9 +77,11 @@ private:
 // --- the game's part (game thread only) -------------------------------------------------------------------------------
 // Every frame: `video` while a recorder that should have the overlay is there, `screen` while the player should see it. Keeps
 // a copy of the game's overlay that nobody sees. Whenever the game would show its own but it is off or hidden, what the copy
-// shows goes on the timeline, and into a window over the game. hideGames keeps the game's own off the screen, and so out of
-// the recordings, while the player has it on; it is back as soon as that is false.
-void Frame(bool video, unsigned videoWidth, unsigned videoHeight, bool screen, bool hideGames);
+// shows goes on the timeline, and into a window over the game.
+// The game's own shows as the player's setting says, or is kept off the screen (and so out of the recordings) while that is on,
+// or shows while it is off. The setting itself is never touched.
+enum class Own { AsSet, Hidden, Shown };
+void Frame(bool video, unsigned videoWidth, unsigned videoHeight, bool screen, Own games);
 std::shared_ptr<const Timeline> GameTimeline();
 
 }

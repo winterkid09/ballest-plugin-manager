@@ -1,6 +1,6 @@
 #undef NDEBUG
-// What closing the game does while a re-encode is under way: the question's choices, waiting for the re-encodes and then
-// closing by itself, and what calls that off. The game's own quit button and the dialog itself need the game.
+// Closing the game with a re-encode under way, or a source not on disk yet: no question, the re-encode stands still, the source
+// is saved, and only one that can't be is asked about. The game's own quit button and the dialog itself need the game.
 #include "../../src/host/recorder/close_guard.hpp"
 #include "../../src/host/recorder/history.hpp"
 #include "../../src/host/log.hpp"
@@ -20,28 +20,18 @@ const std::wstring kDir = L"build\\close-guard-test";
 
 Choice gAnswer = Choice::Cancel;
 closeguard::Question gAsked;
-int gQuestions = 0, gCloses = 0;
+int gQuestions = 0;
 Choice Answer(const closeguard::Question& q) {
     gAsked = q;
     ++gQuestions;
     return gAnswer;
 }
 LRESULT CALLBACK Proc(HWND window, UINT message, WPARAM w, LPARAM l) {
-    if (message != WM_CLOSE) return DefWindowProcW(window, message, w, l);
-    if (!closeguard::KeepOpen(window)) ++gCloses;
-    return 0;
-}
-void Messages() {
-    MSG message;
-    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+    return DefWindowProcW(window, message, w, l);
 }
 bool Keep(HWND window, Choice answer) {
     gAnswer = answer;
     return closeguard::KeepOpen(window);
-}
-void Tick() {
-    closeguard::Frame();
-    Messages();
 }
 }
 
@@ -73,79 +63,64 @@ int main() {
     const uint64_t source = history::AddSource("test", clip, Options{});
     history::SourceOnDisk(source, clip.target, 1);
     const uint64_t first = history::AddJob(source, Options{}), second = history::AddJob(source, Options{});
-    history::JobStarted(first);
-    history::Progress& now = history::Current();
-    now.job = first;
-    now.part = 2;
-    now.parts = 3;
-    now.permille = 437;
+    using JS = history::JobState;
+    const auto job = [](uint64_t id) {
+        history::Job found;
+        assert(history::FindJob(id, found));
+        return found;
+    };
 
-    // Back to the game: nothing changes.
-    assert(Keep(window, Choice::Cancel));
-    assert(gAsked.finish && gAsked.cancel && gAsked.title.find("43% of part 2/3") != std::string::npos);
-    assert(gAsked.title.find("1 is waiting") != std::string::npos);
-    assert(closeguard::Closing().empty() && !history::FinishingUp());
-
-    // Finish first, in the middle of a race: the re-encode goes on through it.
-    history::RunActive() = true;
-    assert(history::MakeWay());
-    assert(Keep(window, Choice::Finish) && !history::MakeWay());
-    assert(closeguard::Closing().find("43%") != std::string::npos);
-    Tick();
-    assert(!closeguard::Closing().empty() && !gCloses);
-    // That race ending changes nothing; one started after it calls the closing off.
-    history::RunActive() = false;
-    Tick();
-    assert(!closeguard::Closing().empty());
-    history::RunActive() = true;
-    Tick();
-    assert(closeguard::Closing().empty() && history::MakeWay());
-    history::RunActive() = false;
-
-    // Asked for again and then taken back.
-    assert(Keep(window, Choice::Finish) && Keep(window, Choice::Finish) && !closeguard::Closing().empty());
-    assert(Keep(window, Choice::Cancel) && closeguard::Closing().empty() && !history::FinishingUp());
-
-    // A recording that is still being saved: the question says that it is safe.
-    const uint64_t unsaved = history::AddSource("test", clip, Options{});
-    assert(Keep(window, Choice::Cancel));
-    assert(gAsked.finish && gAsked.text.find("saved to disk first") != std::string::npos);
-    history::SourceOnDisk(unsaved, clip.target, 1);
-
-    // Waits for every re-encode, then closes once, without another question.
-    assert(Keep(window, Choice::Finish));
-    history::JobEnded(first, true, {}, "");
-    now.job = 0;
-    Tick();
-    assert(!gCloses && closeguard::Closing() == "closing after the re-encode");
-    history::JobEnded(second, false, {}, "failed");
-    const int questions = gQuestions;
-    Tick();
-    Tick();
-    assert(gCloses == 1 && gQuestions == questions && closeguard::Closing().empty());
-
-    // With no re-encode at all, a recording being written holds the closing up until it is there, without a question.
+    // In the middle of a re-encode, another one waiting: it stands still, neither goes on, and the game closes unasked.
+    bool resumed = false;
+    std::thread encoding([&] {
+        history::Turn turn(first);
+        assert(history::JobStarted(first));
+        history::Current().permille = 437;
+        while (history::Current().stop != first) Sleep(5);
+        resumed = turn.GiveWay();
+        history::JobEnded(first, true, {}, "");
+    });
+    while (job(first).state != JS::Running) Sleep(5);
+    assert(history::Pending().underWay == 1);
+    assert(!Keep(window, Choice::Cancel) && !gQuestions);
+    assert(!history::Running() && job(first).state == JS::Queued && job(first).reached == 437 && !job(first).paused);
+    assert(job(second).state == JS::Queued && !resumed);
+    // (the game did not close after all)
     closeguard::ResetForTest();
+    history::Resume();
+    encoding.join();
+    assert(resumed && job(first).state == JS::Finished);
+    assert(history::Cancel(second, gAsked.text));
+
+    // A recording being written holds the closing up until it is there, without a question.
     const uint64_t slow = history::AddSource("test", clip, Options{});
-    assert(history::Pending().writing == 1);
+    assert(history::Pending().unsaved == 1);
     std::thread disk([&] {
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
         history::SourceOnDisk(slow, clip.target, 1);
     });
-    assert(!Keep(window, Choice::Cancel) && gQuestions == questions && !history::Pending().unsaved);
+    assert(!Keep(window, Choice::Cancel) && !gQuestions && !history::Pending().unsaved);
     disk.join();
-    // Closing in the middle of a re-encode, its source only in memory: both the question and the disk know.
-    closeguard::ResetForTest();
+
+    // A source only in memory is saved. One that can't be is asked about, and the game can stay open.
+    const auto hold = [&](const std::wstring& target) {
+        closeguard::ResetForTest();
+        history::Resume();
+        clip.target = target;
+        const uint64_t held = history::AddSource("test", clip, Options{});
+        Microsoft::WRL::ComPtr<IStream> memory;
+        assert(SUCCEEDED(CreateStreamOnHGlobal(nullptr, TRUE, &memory)) && SUCCEEDED(memory->Write("the source", 10, nullptr)));
+        history::Hold(held, memory.Get());
+    };
     DeleteFileW((kDir + L"\\held.mkv").c_str());
-    clip.target = kDir + L"\\held.mkv";
-    const uint64_t held = history::AddSource("test", clip, Options{});
-    Microsoft::WRL::ComPtr<IStream> memory;
-    assert(SUCCEEDED(CreateStreamOnHGlobal(nullptr, TRUE, &memory)) && SUCCEEDED(memory->Write("the source", 10, nullptr)));
-    history::Hold(held, memory.Get());
-    history::JobStarted(history::AddJob(held, Options{}));
-    assert(Keep(window, Choice::Cancel) && gAsked.text.find("only in memory (1 MB)") != std::string::npos);
-    assert(GetFileAttributesW(clip.target.c_str()) == INVALID_FILE_ATTRIBUTES);     // staying writes nothing
-    assert(!Keep(window, Choice::Close) && GetFileAttributesW(clip.target.c_str()) != INVALID_FILE_ATTRIBUTES);
-    std::puts("close_guard_test: choices, waiting for re-encodes, a race calling it off, closing once, sources in memory or being written: ok");
+    hold(kDir + L"\\held.mkv");
+    assert(!Keep(window, Choice::Cancel) && !gQuestions && GetFileAttributesW(clip.target.c_str()) != INVALID_FILE_ATTRIBUTES);
+    hold(kDir + L"\\not there\\nor there\\held.mkv");
+    assert(Keep(window, Choice::Cancel) && gQuestions == 1 && gAsked.text.find("loses it") != std::string::npos);
+    const uint64_t after = history::AddJob(source, Options{});      // the game stays open: re-encodes run again
+    assert(history::Busy());
+    history::Drop(after, "");
+    assert(!Keep(window, Choice::Close) && gQuestions == 2);
+    std::puts("close_guard_test: closes unasked with a re-encode standing still and its sources saved, asks only about one that can't be: ok");
     return 0;
 }

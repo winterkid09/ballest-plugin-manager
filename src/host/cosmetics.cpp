@@ -1853,6 +1853,18 @@ void KeepAlive(Obj o) {
     eng::WriteBytes(instance, "ReferencedObjects", &array, sizeof array);
 }
 
+void LetGo(Obj o) {
+    Obj instance = GameInstance();
+    ArrayHeader array{nullptr, 0, 0};
+    if (!o || !instance || !eng::ReadBytes(instance, "ReferencedObjects", &array, sizeof array)) return;
+    for (int32_t i = 0; i < array.num; ++i) {
+        if (static_cast<Obj*>(array.data)[i] != o) continue;
+        static_cast<Obj*>(array.data)[i] = static_cast<Obj*>(array.data)[--array.num];
+        eng::WriteBytes(instance, "ReferencedObjects", &array, sizeof array);
+        return;
+    }
+}
+
 Obj LoadAsset(const std::wstring& path) {
     Obj library = Library("KismetSystemLibrary");
     const Params made = eng::Call(library, "MakeSoftObjectPath", Str(path));

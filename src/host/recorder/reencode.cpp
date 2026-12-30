@@ -736,12 +736,12 @@ public:
 };
 
 // Waits while a race is on, under the pause policy, whether or not the recorder is still on (the game thread keeps
-// history::RunActive current, and clears it when the host shuts down), unless the game is only waiting for the re-encodes
-// to close, or the player chooses to slow down instead. Said once in the log.
+// history::RunActive current, and clears it when the host shuts down), unless the player chooses to slow down instead. Said
+// once in the log.
 void WaitForQuietRun() {
     if (!tRunGate || history::Current().policy != RunPolicy::Pause) return;
     bool said = false;
-    while (history::Current().policy == RunPolicy::Pause && history::MakeWay()) {
+    while (history::Current().policy == RunPolicy::Pause && history::RunActive()) {
         if (StandStillIfAsked()) continue;
         history::Current().paused = true;
         if (!said) hostlog::Write("info", "re-encoder", "Re-encode paused until the run ends");
@@ -765,7 +765,7 @@ void YieldToRun(Encoder& encoder) {
     using namespace std::chrono;
     const auto now = steady_clock::now();
     WaitForQuietRun();
-    const bool slow = history::Current().policy == RunPolicy::Throttle && history::MakeWay();
+    const bool slow = history::Current().policy == RunPolicy::Throttle && history::RunActive();
     if (slow != tBackground) {
         tBackground = slow;
         tGoverned = encoder.Background(slow);

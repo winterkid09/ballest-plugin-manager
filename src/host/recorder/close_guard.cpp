@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <utility>
@@ -24,11 +25,8 @@ namespace history = recording::history;
 using PostQuitMessageFn = void(WINAPI*)(int);
 PostQuitMessageFn gPostQuitMessage = nullptr;
 bool gAsking = false, gAnswered = false;        // answered: the game is closing, with everything settled
-bool gQuitClicked = false;                      // the main menu's quit, kept from the game: asked about in the next frame
-HWND gClosing = nullptr;                        // the window to close once the re-encodes are done
+bool gQuitClicked = false;                      // the main menu's quit, kept from the game: seen to in the next frame
 ULONGLONG gLastFrame = 0;
-bool gWasRacing = false;                        // while gClosing: a race was on in the last frame
-bool gHolding = false, gStopHolding = false;    // OnQuit is waiting for the re-encodes; the player closed the window again
 DWORD gGameThread = 0;
 Choice (*gTestAnswer)(const Question&) = nullptr;
 
@@ -73,48 +71,27 @@ HRESULT CALLBACK OnDialog(HWND dialog, UINT message, WPARAM, LPARAM, LONG_PTR) {
 Choice Ask(HWND window, const Question& q) {
     if (gTestAnswer) return gTestAnswer(q);
     const FreePointer pointer;
-    struct Button {
-        Choice choice;
-        const wchar_t* label;
-    };
-    std::vector<Button> buttons;
-    if (q.finish) buttons.push_back({Choice::Finish, L"Finish first, then close the game"});
-    buttons.push_back({Choice::Close, q.finish ? L"Close now" : L"Close and lose it"});
-    if (q.cancel) buttons.push_back({Choice::Cancel, L"Back to the game"});
-    constexpr int kFirst = 100;
-    std::vector<TASKDIALOG_BUTTON> shown;
-    for (size_t i = 0; i < buttons.size(); ++i) shown.push_back({kFirst + static_cast<int>(i), buttons[i].label});
+    constexpr int kClose = 100, kStay = 101;
+    const TASKDIALOG_BUTTON shown[] = {{kClose, L"Close and lose it"}, {kStay, L"Back to the game"}};
     const std::wstring title = history::Wide(q.title), text = history::Wide(q.text);
     TASKDIALOGCONFIG config{};
     config.cbSize = sizeof config;
     config.hwndParent = window;
-    config.dwFlags = TDF_USE_COMMAND_LINKS | TDF_POSITION_RELATIVE_TO_WINDOW | (q.cancel ? TDF_ALLOW_DIALOG_CANCELLATION : 0);
+    config.dwFlags = TDF_USE_COMMAND_LINKS | TDF_POSITION_RELATIVE_TO_WINDOW | TDF_ALLOW_DIALOG_CANCELLATION;
     config.pszWindowTitle = kTitle;
     config.pszMainIcon = TD_WARNING_ICON;
     config.pszMainInstruction = title.c_str();
     config.pszContent = text.c_str();
-    config.cButtons = static_cast<UINT>(shown.size());
-    config.pButtons = shown.data();
-    config.nDefaultButton = kFirst + (q.finish ? 0 : static_cast<int>(buttons.size()) - 1);
+    config.cButtons = static_cast<UINT>(std::size(shown));
+    config.pButtons = shown;
+    config.nDefaultButton = kStay;
     config.pfCallback = &OnDialog;
     const HMODULE controls = LoadLibraryW(L"comctl32.dll");
     const auto dialog = controls ? reinterpret_cast<TaskDialogFn>(GetProcAddress(controls, "TaskDialogIndirect")) : nullptr;
     int pressed = 0;
-    if (dialog && SUCCEEDED(dialog(&config, &pressed, nullptr, nullptr))) {
-        const size_t index = static_cast<size_t>(pressed - kFirst);
-        if (pressed >= kFirst && index < buttons.size()) return buttons[index].choice;
-        return q.cancel ? Choice::Cancel : buttons.front().choice;
-    }
-    // The first choice as Yes, the last way of closing as No.
-    const Choice yes = buttons.front().choice;
-    const std::wstring what = yes == Choice::Finish ? L"Finish first, then close the game?" : L"Close now?";
-    const UINT kind = yes == Choice::Close ? (q.cancel ? MB_OKCANCEL : MB_OK) : (q.cancel ? MB_YESNOCANCEL : MB_YESNO);
-    switch (MessageBoxW(window, (title + L"\n\n" + text + L"\n\n" + what).c_str(), kTitle,
-                        kind | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST)) {
-        case IDYES: case IDOK: return yes;
-        case IDNO: return Choice::Close;
-        default: return q.cancel ? Choice::Cancel : yes;
-    }
+    if (dialog && SUCCEEDED(dialog(&config, &pressed, nullptr, nullptr))) return pressed == kClose ? Choice::Close : Choice::Cancel;
+    return MessageBoxW(window, (title + L"\n\n" + text + L"\n\nClose now?").c_str(), kTitle,
+                       MB_OKCANCEL | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST) == IDOK ? Choice::Close : Choice::Cancel;
 }
 
 // Handles the thread's window messages until `done`, so its window doesn't seem to hang. A quit among them is kept for
@@ -219,87 +196,30 @@ bool SaveAll(std::string& error) {
     return ok;
 }
 
-std::string Progress() {
-    const history::Progress& now = history::Current();
-    if (!now.job) return "";
-    std::string text = std::to_string(now.permille / 10) + "%";
-    if (now.parts > 1) text += " of part " + std::to_string(now.part) + "/" + std::to_string(now.parts);
-    if (now.attempt > 1) text += ", try " + std::to_string(now.attempt);
-    return text;
+bool Unfinished() {
+    const history::Unfinished left = history::Pending();
+    return left.unsaved || left.underWay || recording::ClipUnfinished();
 }
 
-std::string Count(unsigned n, const char* one, const char* more) { return std::to_string(n) + (n == 1 ? one : more); }
-
-struct State {
-    history::Unfinished left;
-    bool clip = false;
-    bool Unsaved() const { return left.unsaved || clip; }
-    bool Encoding() const { return left.running || left.queued; }
-    bool Any() const { return Unsaved() || Encoding(); }
-};
-State Now() { return {history::Pending(), recording::ClipUnfinished()}; }
-
-Question About(const State& s, bool cancel) {
-    Question q;
-    q.finish = s.Encoding();
-    q.cancel = cancel;
-    if (s.left.running) {
-        q.title = "A re-encode is in progress";
-        if (const std::string progress = Progress(); !progress.empty()) q.title += " (" + progress + ")";
-        if (s.left.queued) q.title += ", " + Count(s.left.queued, " is", " are") + " waiting";
-    } else if (s.left.reached >= 0) {
-        q.title = "A re-encode is paused (" + std::to_string(s.left.reached / 10) + "%)";
-        if (s.left.queued > 1) q.title += ", " + Count(s.left.queued - 1, " more is", " more are") + " waiting";
-    } else if (s.left.queued) q.title = Count(s.left.queued, " re-encode is", " re-encodes are") + " waiting";
-    q.text = cancel ? "Finish first: the game stays open and closes by itself when the re-encoding is done."
-                     : "Finish first: the game's window stands still until the re-encoding is done. Close it again to stop waiting.";
-    q.text += "\nClose now: re-encoding goes on the next time you start the game.";
-    if (s.left.running || s.left.reached >= 0)
-        q.text += s.left.running && s.left.reached < 0 ? " Only the try it is making now is started over."
-                                                       : " Only the tries under way, also of paused ones, are started over.";
-    if (s.Unsaved()) {
-        // Written, being written, or only in memory: whatever the re-encodes are doing.
-        const history::Unfinished& left = s.left;
-        q.text += left.unsaved + (s.clip ? 1u : 0u) > 1 ? "\nThe source recordings are" : "\nThe source recording is";
-        if (left.unsaved > left.writing && left.bytes) q.text += " only in memory (" + Size(left.bytes) + ") and";
-        else if (left.writing) q.text += " still being written and";
-        q.text += " saved to disk first; the game closes once that is done.";
-    }
-    return q;
-}
-
-void StopClosing(const char* why) {
-    if (!gClosing) return;
-    gClosing = nullptr;
-    history::FinishingUp() = false;
-    hostlog::Info(std::string("recording: the game no longer closes by itself: ") + why);
+// The re-encode under way stands still, so that it isn't stopped in the middle of writing something and counts as closed
+// normally; then everything goes to disk. One in the middle of something that can't be left takes a moment.
+constexpr ULONGLONG kStandStillMs = 5000;
+bool Settle(std::string& error) {
+    history::StopForClosing();
+    const ULONGLONG deadline = GetTickCount64() + kStandStillMs;
+    PumpUntil([&] { return !history::Running() || GetTickCount64() > deadline; });
+    if (history::Running()) hostlog::Info("recording: the re-encode did not stand still in time; it starts its file again at the next start");
+    return SaveAll(error);
 }
 
 // Before the engine's exit goes through. It can't be called off here, only held.
 void WINAPI OnQuit(int code) {
     if (!gAnswered && !gAsking && GetCurrentThreadId() == gGameThread && !Unattended()) {
         gAsking = gAnswered = true;
-        const State s = Now();
-        if (s.Any()) {
-            const auto window = static_cast<HWND>(game::WindowHandle());
+        if (Unfinished()) {
             hostlog::Info("recording: the game is quitting with a recording or re-encode unfinished");
-            const Choice choice = s.Encoding() ? Ask(window, About(s, false)) : Choice::Close;
-            if (choice == Choice::Finish) {
-                recording::EndClip();
-                history::FinishUp();
-                gHolding = true;
-                gStopHolding = false;
-                std::string title;
-                PumpUntil([&] {
-                    const std::string next = "Ballest: finishing the re-encode " + Progress();
-                    if (next != title && window) SetWindowTextW(window, history::Wide(title = next).c_str());
-                    return gStopHolding || (!Now().Encoding() && !recording::ClipHandover());
-                });
-                gHolding = false;
-            }
             std::string error;
-            if (!SaveAll(error))
-                Tell(window, "The recording could not be saved: " + error);
+            if (!Settle(error)) Tell(static_cast<HWND>(game::WindowHandle()), "The recording could not be saved: " + error);
         }
         gAsking = false;
     }
@@ -310,34 +230,11 @@ void WINAPI OnQuit(int code) {
 bool OnGameButton(eng::Obj button) {
     // (Without frames, after a fault in the host, nobody would act on a click kept from the game.)
     if (GetTickCount64() - gLastFrame > 1000) return false;
-    if (gAsking || gAnswered || Unattended() || !game::WindowHandle() || !Now().Any() || !gamebutton::IsMainMenuQuit(button)) return false;
+    if (gAsking || gAnswered || Unattended() || !game::WindowHandle() || !Unfinished() || !gamebutton::IsMainMenuQuit(button)) return false;
     gQuitClicked = true;
     return true;
 }
 
-// The game was told to close when the re-encodes are done.
-void CloseWhenDone() {
-    if (!IsWindow(gClosing)) return StopClosing("its window is gone");
-    const bool racing = history::RunActive();
-    if (racing && !gWasRacing) return StopClosing("a race began");
-    gWasRacing = racing;
-    const State s = Now();
-    if (s.Encoding() || s.clip) return;
-    const HWND window = gClosing;
-    std::string error;
-    gAsking = true;
-    const bool saved = !s.left.unsaved || SaveAll(error);
-    gAsking = false;
-    if (!saved) {
-        StopClosing("a recording could not be saved");
-        return Tell(window, "The game stays open: the recording could not be saved: " + error);
-    }
-    hostlog::Info("recording: the re-encodes are done; closing the game");
-    gClosing = nullptr;
-    gAnswered = true;
-    history::ClosingNormally();
-    PostMessageW(window, WM_CLOSE, 0, 0);
-}
 }
 
 void Frame() {
@@ -350,7 +247,7 @@ void Frame() {
         gamebutton::OnClick(&OnGameButton);
         if (!sandbox::ReplaceImport("USER32.dll", "PostQuitMessage", reinterpret_cast<void*>(&OnQuit),
                                     reinterpret_cast<void**>(&gPostQuitMessage)))
-            hostlog::Warn("recording: the game's quit can't be watched; quitting other than from the main menu or by closing the window won't ask");
+            hostlog::Warn("recording: the game's quit can't be watched; quitting other than from the main menu or by closing the window may lose a recording");
     }
     gamebutton::Watch();
     if (gQuitClicked) {
@@ -358,45 +255,27 @@ void Frame() {
         // The click was kept from the game, so the window is closed in its place.
         if (const auto window = static_cast<HWND>(game::WindowHandle()); window && !KeepOpen(window)) PostMessageW(window, WM_CLOSE, 0, 0);
     }
-    if (gClosing) CloseWhenDone();
 }
 
 bool KeepOpen(HWND window) {
-    if (gHolding) gStopHolding = true;
-    if (gAsking) return true;           // a second click while the question is up
+    if (gAsking) return true;           // a second click meanwhile
     if (gAnswered || Unattended()) return false;
-    const State s = Now();
     gAsking = true;
     bool keep = false;
-    if (s.Any()) {
-        const Choice choice = s.Encoding() ? Ask(window, About(s, true)) : Choice::Close;
-        keep = choice == Choice::Cancel || choice == Choice::Finish;
-        std::string error;
-        if (choice == Choice::Cancel) StopClosing("the player went back to it");
-        if (choice == Choice::Finish && !gClosing) {
-            gClosing = window;
-            gWasRacing = history::RunActive();
-            history::FinishUp();
-            hostlog::Info("recording: the game closes by itself once the re-encodes are done");
-        }
-        if (choice == Choice::Close && !SaveAll(error)) {
-            Question lost;
-            lost.title = "The recording could not be saved";
-            lost.text = error + "\n\nClosing now loses it.";
-            keep = Ask(window, lost) != Choice::Close;
-        }
+    if (std::string error; Unfinished() && !Settle(error)) {
+        keep = Ask(window, {"The recording could not be saved", error + "\n\nClosing now loses it."}) != Choice::Close;
+        if (keep) history::Resume();
     }
     gAsking = false;
     if (keep) return true;
     gAnswered = true;
-    gClosing = nullptr;
     history::ClosingNormally();
     return false;
 }
 
-// (Also while a question is up or the game is held: Windows doesn't wait for those.)
+// (Also while a question is up: Windows doesn't wait for those.)
 void SessionAsked(HWND window) {
-    if (!history::Used() || !Now().Any()) return;
+    if (!history::Used() || !Unfinished()) return;
     const bool asking = std::exchange(gAsking, true);
     // Windows shows the reason and waits; without one it ends a game that takes more than a few seconds.
     ShutdownBlockReasonCreate(window, L"Saving the source recording to disk");
@@ -409,14 +288,8 @@ void SessionAsked(HWND window) {
 void SessionEnding() {
     if (!history::Used()) return;
     std::string error;
-    if (Now().Unsaved() && !SaveAll(error)) hostlog::Warn("recording: a recording could not be saved before Windows closed: " + error);
+    if (Unfinished() && !SaveAll(error)) hostlog::Warn("recording: a recording could not be saved before Windows closed: " + error);
     history::ClosingNormally();
-}
-
-std::string Closing() {
-    if (!gClosing) return "";
-    const std::string progress = Progress();
-    return "closing after the re-encode" + (progress.empty() ? "" : " (" + progress + ")");
 }
 
 void AnswerForTest(Choice (*answer)(const Question&)) { gTestAnswer = answer; }

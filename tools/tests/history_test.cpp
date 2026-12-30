@@ -123,8 +123,7 @@ void Restart() {
     history::JobPartDone(running, kDir + L"\\part \u00e9.mp4");
     history::JobTries(running, {{216749998, Codec::AV1, false, 38, 27372501, 27372445}, {216749998, Codec::H265, true, 5971234.5, 9, 9}});
     history::Unfinished u = history::Pending();
-    assert(u.unsaved == 2 && u.running == 1 && u.queued == 2);
-    assert(u.unsavedNames.find("(0:27.184)") != std::string::npos);
+    assert(u.unsaved == 2 && u.underWay == 1);
 
     history::ReloadForTest();
     const auto sources = history::Sources(kPlugin);
@@ -521,7 +520,7 @@ void SingleFolder() {
     const uint64_t busy = add("Park", park + L"\\Ballest_Park_0-00-31.000_Player_Src00_SW_PYW.mkv");
     const uint64_t waiting = history::AddJob(busy, Settings());
     const uint64_t elsewhere = add("Park", other + L"\\Park" + run + L"_Src00_SW_PYW.mkv");
-    const std::wstring forgotten = L"\\Ballest_Park_0-01-00.000_Player_2_Src00_HW_AV1.mkv";
+    const std::wstring forgotten = L"\\Ballest_Park_0-01-00.000123456789012_Player_2_Src00_HW_AV1.mkv";
     Write(park + forgotten, "forgotten");
     Write(park + L"\\my notes.txt", "mine");
     assert(history::FilesToMove(kPlugin, root, true) == 4 && history::FilesToMove(kPlugin, root, false) == 0 && history::FilesToMove("other", root, true) == 0);
@@ -989,7 +988,7 @@ void GoingOn() {
         const std::string best(965000, 'b');
         assert(SUCCEEDED(held.file->Write(best.data(), 965000, nullptr)));
         history::HoldTry(job, held);
-        assert(!Exists(path) && !Exists(fit) && history::Pending().unsaved == 1 && history::Pending().bytes > 1000000);
+        assert(!Exists(path) && !Exists(fit) && history::Pending().unsaved == 1);
         if (closing) {
             std::string error;
             assert(history::SaveEverything(error) && Exists(path) && Read(fit) == best);

@@ -30,6 +30,7 @@ namespace w = ui::widgets;
 
 constexpr uint8_t kHidden = 2;                  // ESlateVisibility: hidden, but it keeps its place
 constexpr uint8_t kAlignRight = 3;              // EHorizontalAlignment, and EVerticalAlignment's bottom
+constexpr uint8_t kUserSpecified = 7;           // EStretch
 constexpr int kFramesToDraw = 12;               // the copies are laid out and drawn a few frames after they are made
 constexpr int kMostTries = 5;
 constexpr unsigned kMostParts = 12, kLargestTarget = 8192;
@@ -297,9 +298,14 @@ bool OpenStudio(Obj original, w::Vec2 size, double scale, Pictures& makes) {
     for (unsigned i = 0; i < count; ++i) {
         Obj copy = Copy(controller, original);
         if (!copy) return false;
-        w::AddToCanvas(canvas, copy, 0, 0, {0, 0}, {double(i) * studio.cellWidth + studio.margin, double(studio.margin)});
-        eng::Call(copy, "SetRenderTransformPivot", w::Vec2{0, 0});
-        eng::Call(copy, "SetRenderScale", w::Vec2{scale, scale});
+        // Made larger the way the game makes its interface larger, by laying it out at that size: a render scale only
+        // stretches what was drawn small.
+        Obj box = w::Spawn("ScaleBox", tree);
+        if (!box) return false;
+        eng::Call(box, "SetStretch", kUserSpecified);
+        eng::Call(box, "SetUserSpecifiedScale", static_cast<float>(scale));
+        eng::Call(box, "SetContent", copy);
+        w::AddToCanvas(canvas, box, 0, 0, {0, 0}, {double(i) * studio.cellWidth + studio.margin, double(studio.margin)});
         studio.copies.push_back(eng::MakeWeak(copy));
     }
 
@@ -573,22 +579,41 @@ void HideGames(Obj original, bool hide) {
         gHidden = {};
     }
 }
+eng::Weak gTurnedOn;                            // the game's overlay while it shows although the player's setting is off
+// Shows the game's overlay whatever the player's setting is, or gives it back to that. Only the widget's own switch is used, never
+// the setting. (The game sets the switch anew when settings are applied.)
+void ShowGames(Obj original, bool show) {
+    const bool on = eng::Call(original, "IsInputDisplayEnabled").ReturnBool();
+    if (show && !on) {
+        TurnOn(original, true);
+        gTurnedOn = eng::MakeWeak(original);
+        static bool said = false;
+        if (!std::exchange(said, true)) Say("info", "the recorder is off, so the game's own is shown");
+    } else if (!show && eng::Get(gTurnedOn) == original) {
+        TurnOn(original, false);
+        gTurnedOn = {};
+    }
+}
 }
 
 std::shared_ptr<const Timeline> GameTimeline() { return gTimeline; }
 
-void Frame(bool video, unsigned videoWidth, unsigned videoHeight, bool screen, bool hideGames) {
+void Frame(bool video, unsigned videoWidth, unsigned videoHeight, bool screen, Own games) {
     static bool wasOn = false;
     if (gGeneration != game::Generation()) {                    // a new map: what was made in the old one went with it
         gGeneration = game::Generation();
-        gOriginal = gLive = gHidden = {};
+        gOriginal = gLive = gHidden = gTurnedOn = {};
         gPieces.clear();
         gStudio = {};
         gNextLook = 0;
         HideWindow();
     }
-    if (hideGames || eng::Get(gHidden))
-        if (Obj original = race::OnTrack() ? Original() : nullptr) HideGames(original, hideGames);
+    if (games != Own::AsSet || eng::Get(gHidden) || eng::Get(gTurnedOn))
+        if (Obj original = race::OnTrack() ? Original() : nullptr) {
+            if (games != Own::Shown) ShowGames(original, false);
+            HideGames(original, games == Own::Hidden);
+            if (games == Own::Shown) ShowGames(original, true);
+        }
     if ((!video && !screen) || !race::OnTrack()) {
         if (wasOn) {
             RemoveLive();

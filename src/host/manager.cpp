@@ -5146,6 +5146,11 @@ void NavKeys() {
             SwitchTab(to);
             OpenOverlay("");
         }
+        // Nobody goes round this often: a trigger that reports being pressed over and over. The log then says what it was.
+        static double since = 0;
+        static int times = 0;
+        if (now - since > 2) since = now, times = 0;
+        if (++times == 8) hostlog::Write("warn", "host", "The controller's triggers switched the plugin manager's tabs 8 times within two seconds");
     }
     // LB / RB: the strip, plugins / cosmetics (as a click on it: the lime box glides over)
     if (const int bump = (Pressed(kPadRB) ? 1 : 0) - (Pressed(kPadLB) ? 1 : 0); bump != 0 && gS.overlay.empty())

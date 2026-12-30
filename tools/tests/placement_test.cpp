@@ -15,5 +15,11 @@ int main() {
     assert(Inside(-300, 1200, 1080) == 0);
 
     assert(kBar.top + kBar.height < 47);            // the recorder's bar ends above the game's timer
+    // A menu opens down from its bar where it fits, and up in the lower half of the screen where it doesn't.
+    assert(!OpensUpward(2, 36, 900, 1080));
+    assert(!OpensUpward(400, 36, 900, 1080));       // in the upper half: down, moved up as far as it takes
+    assert(OpensUpward(1044, 36, 900, 1080));
+    assert(!OpensUpward(700, 36, 300, 1080));
+    assert(OpensUpward(1044, 36, 0, 1080) && !OpensUpward(2, 36, 0, 1080));     // (its height isn't known before it was open)
     std::puts("menus stay on the screen, and the recorder's bar above the timer");
 }

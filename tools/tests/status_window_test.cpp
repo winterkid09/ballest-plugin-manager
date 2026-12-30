@@ -36,8 +36,17 @@ int main(int argc, char** argv) {
             if (x >= whole.width - 64) chevronLit += white;
         }
     assert(lit > 300 && chevronLit > 50);
+    const auto words = s.text;
     s.text = nullptr, s.chevronPx = 0;
     assert(Compose(s).width == 2 * 24 + 60);
+    // The text alone, and the two lines, each with the chevron.
+    s.iconPx = 0, s.chevronPx = 40, s.text = words;
+    assert(Compose(s).width == whole.width - 60 - 12);
+    s.text = nullptr, s.linesPx = 320, s.linePx = 2, s.lineGapPx = 6;
+    const Image lines = Compose(s);
+    assert(lines.width == 24 + 320 + 12 + 40 + 24);
+    const auto line = [&](int y) { return lines.pixels[static_cast<size_t>(y) * lines.width + 100] & 0xff; };
+    assert(line(30) == 0 && line(31) > 100 && line(32) > 100 && line(33) == 0 && line(38) == 0 && line(39) > 100 && line(40) > 100 && line(41) == 0);
     if (argc > 1) {
         recording::intro::Image out{static_cast<unsigned>(whole.width), static_cast<unsigned>(whole.height), {}};
         for (const uint32_t p : whole.pixels) {         // over the timer's blue

@@ -206,7 +206,7 @@ struct Window {
     int ordinal = 0;
     float defaultOffsetX = 0, defaultOffsetY = 0;
     bool defaultKept = false;            // the plugin's own place is kept (the first time the window became movable)
-    bool dragging = false;
+    bool dragging = false, pressed = false;     // pressed: held, but not moved far enough yet to be dragged
     double dragMouseX = 0, dragMouseY = 0, dragOffsetX = 0, dragOffsetY = 0;
     // A menu's handle (SetHandle): a strip along its top that drags it, with a chevron that shrinks the window to the
     // strip. How far the player moved it is kept apart from the plugin's own offset (Storage "window.<n>.movex/movey"),
@@ -217,7 +217,12 @@ struct Window {
     // on the game's screen: recorder_status.cpp shows it as a bar in a window of its own, which recordings don't have.
     bool statusHandle = false;
     std::string statusOff;                      // what the status says while no recorder is on
+    bool statusShown = true;                    // false: the lines in its place (or, where it can't be dragged, `statusOff`)
+    bool statusMovable = true;                  // false: it stays where its plugin put it, wherever it was dragged before
+    bool upward = false;                        // it opened upwards: its handle is along the bottom, and stays where the bar was
+    bool wasOnScreen = false;
     std::string shownStatus, shownStatusPicture;
+    double shownStatusWidth = 0, shownStatusShift = 0;
     bool listOpen = false, listWasOpen = false; // one of its dropdowns shows its list, which may reach past the window
     float moveX = 0, moveY = 0;
     float keepX = 0, keepY = 0;                 // what holding it inside the screen adds, as last applied
@@ -225,7 +230,7 @@ struct Window {
     float placedX = 0, placedY = 0;             // its slot's position as last set
     bool placed = false;
     bool chevronPressed = false, handleLit = false;
-    eng::Weak body, handleBox, handleGrip, handleLines, chevron, chevronIcon, statusIcon, statusText;
+    eng::Weak body, handleBox, handleGrip, handleLines, chevron, chevronIcon, statusIcon, statusText, statusRoom;
     float screenWidth = 0, screenHeight = 0;    // fraction of the screen covered, centred; 0 = fit the content
     float rectWidth = 0, rectHeight = 0;        // SetRect: a fixed size in pixels (0 = fit the content)
     bool rectPending = false;                   // SetRect on a built window: moved and sized in place, not rebuilt
@@ -316,7 +321,9 @@ void SetFoldOpen(Window* w, int fold, bool open);
 bool Folded(const Window& w, const Widget& item);       // it is in a closed fold
 void SetMovable(Window* w, bool movable, const std::string& pluginId);
 void SetHandle(Window* w, bool handle, const std::string& pluginId);
-void SetStatusHandle(Window* w, const std::string& whenOff, const std::string& pluginId);
+// `status` false: the drag lines instead of the recorder's status; `movable` false: it can't be dragged, and is back where the
+// plugin put it until it can.
+void SetStatusHandle(Window* w, const std::string& whenOff, bool status, bool movable, const std::string& pluginId);
 void SetCollapsed(Window* w, bool collapsed);
 // The visible window with the recorder's status in its handle, or null; where the middle of its top edge is (widget
 // units), as it was asked to be, for the bar it is while collapsed; and moving it there (`save`: for good).

@@ -97,6 +97,7 @@ bool ClickExtraTile(int index);                 // test: presses a tile on the s
 // Engine helpers the cosmetics need, usable elsewhere.
 eng::Obj LoadAsset(const std::wstring& path);      // an asset by object path, loaded if it is not in memory
 void KeepAlive(eng::Obj o);                        // never garbage collected (referenced by the game instance)
+void LetGo(eng::Obj o);                            // no longer, unless something else in the game uses it
 eng::Obj LoadTexture(const std::wstring& file);    // a PNG or JPEG file as a texture (kept alive), or null
 eng::Obj ImageMaterial(eng::Obj texture, const std::string& name);   // the LBall material showing the texture
 

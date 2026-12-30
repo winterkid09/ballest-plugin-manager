@@ -48,6 +48,7 @@ void ForEachObject(F&& f) {             // f(Obj) returns false to stop
 struct Weak {
     Obj o = nullptr;
     int32_t index = -1;
+    uint64_t name = 0;                  // (its FName: another object can get the address and the index of one that is gone)
 };
 Weak MakeWeak(Obj fresh);
 Obj Get(const Weak& w);                 // the object, or null once it is gone

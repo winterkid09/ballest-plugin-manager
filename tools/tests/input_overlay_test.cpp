@@ -115,6 +115,13 @@ int main() {
     Expect(apart.size() == 3 && !apart[0] && !apart[2], "empty pictures are none");
     Expect(apart[1] && apart[1]->width == 2 && apart[1]->bgra[2 * 4 + 3] == 9, "the right part of the strip");
 
+    // White at 40 % comes out of the render target as the curve makes it of 0.4 (170), but 102 is what goes over a picture.
+    uint8_t half[] = {170, 170, 0, 102, 200, 90, 3, 255, 255, 255, 255, 230};
+    const auto white = Apart(half, 1, 3, 1)[0];
+    Expect(white && Near(white->bgra[0], 102) && white->bgra[2] == 0 && white->bgra[3] == 102, "see-through white is no brighter than it is");
+    Expect(white && white->bgra[4] == 200 && white->bgra[5] == 90 && white->bgra[6] == 3, "opaque colours stay");
+    Expect(white && white->bgra[8] == 230, "never more colour than there is of it");
+
     State flat = Filled(1, 1, 2, 2, 100, 100, 100, 128);
     Picture one = Flatten(flat, 0, 0, 4, 3);
     const auto pixel = [&](unsigned x, unsigned y) { return &one.bgra[(y * 4 + x) * 4]; };

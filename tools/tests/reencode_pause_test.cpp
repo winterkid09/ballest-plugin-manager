@@ -105,7 +105,7 @@ int main() {
     std::string error;
     const Bytes whole = Encode(add());
 
-    // Paused in the middle: nothing starts by itself, another only when asked to, and it goes on where it was.
+    // Paused in the middle: what waited behind it doesn't start by itself, only when asked to, and it goes on where it was.
     {
         const uint64_t first = add(), second = add();
         Bytes made, other;
@@ -113,17 +113,34 @@ int main() {
         std::thread two([&] { other = Encode(second); });
         Until([&] { return JobOf(first).reached == 500; });
         Sleep(300);
-        assert(JobOf(first).state == JS::Queued && JobOf(first).paused && history::StandsStill() && history::Current().job == 0);
+        assert(JobOf(first).state == JS::Queued && JobOf(first).paused && !history::Busy() && history::Current().job == 0);
         assert(JobOf(second).state == JS::Queued && !history::Pause(second, error) && !error.empty());
-        assert(history::Pending().queued == 2 && history::Pending().reached == 500);
+        assert(JobOf(second).held && history::Pending().underWay == 1);
         assert(history::SwitchTo(second, error));
         two.join();
         Sleep(200);
-        assert(other == whole && !history::StandsStill() && JobOf(first).paused && JobOf(first).reached == 500);
+        assert(other == whole && !JobOf(second).held && JobOf(first).paused && JobOf(first).reached == 500);
         assert(history::SwitchTo(first, error));
         one.join();
         assert(made == whole && JobOf(first).state == JS::Finished && !JobOf(first).paused && history::Current().job == 0);
         assert(gLogged.find("Re-encode paused at 50%\n") != std::string::npos && gLogged.find("Re-encode goes on at 50%") != std::string::npos);
+    }
+    // One asked for while another is paused starts at once; what was waiting then still waits after it.
+    {
+        const uint64_t first = add(), second = add();
+        Bytes made, other;
+        std::thread one([&] { made = Encode(first, [&](int i) { if (i == 30) assert(history::Pause(first, error)); }); });
+        std::thread two([&] { other = Encode(second); });
+        Until([&] { return JobOf(first).reached == 500; });
+        const uint64_t added = add();
+        assert(history::Busy() && !JobOf(added).held);
+        assert(Encode(added) == whole);
+        Sleep(200);
+        assert(JobOf(first).paused && JobOf(second).state == JS::Queued && JobOf(second).held && !history::Busy());
+        assert(history::SwitchTo(first, error));
+        one.join();
+        two.join();                 // (started one: the others follow it again)
+        assert(made == whole && other == whole);
     }
     // Switched away from: it goes on by itself after the other. Paused and started again before it noticed: as if nothing was.
     {
@@ -159,36 +176,40 @@ int main() {
         assert(history::Cancel(first, error));
         one.join();
         two.join();
-        assert(made.empty() && other == whole && !history::StandsStill());
+        assert(made.empty() && other == whole && !history::Busy());
     }
     // Memory running short: the try is given up, the job keeps its place and is still paused.
     {
-        const uint64_t first = add();
+        const uint64_t first = add(), second = add();
         Bytes made;
         std::thread one([&] { made = Encode(first, [&](int i) { if (i == 10) assert(history::Pause(first, error)); }); });
         Until([&] { return JobOf(first).reached >= 0; });
         history::LetGoOfMemory();
         one.join();
         assert(made.empty() && JobOf(first).state == JS::Queued && JobOf(first).paused && JobOf(first).reached == -1);
-        assert(history::StandsStill() && history::Pending().queued == 0);       // nothing to lose by closing the game
-        // Paused in the next session too, and the rest of the queue with it.
-        const uint64_t second = add();
+        assert(!history::Busy() && !history::Pending().underWay);       // nothing to lose by closing the game
+        // Paused in the next session too, and what waited behind it still waits.
         history::ReloadForTest();
         assert((history::TakeUnfinished(kPlugin) == std::vector<uint64_t>{first, second}));
-        assert(history::StandsStill() && JobOf(first).paused && history::Pending().queued == 0);
-        assert(history::SwitchTo(first, error) && !history::StandsStill() && history::Pending().queued == 2);
+        assert(JobOf(first).paused && JobOf(second).held && !history::Busy());
+        assert(history::SwitchTo(first, error) && !JobOf(second).held && history::Busy());
         assert(Encode(first) == whole && Encode(second) == whole);
     }
-    // "Finish first" when the game closes starts one that was paused in the middle.
+    // The game closes: the one under way stands still, nothing else starts, also what is asked for now. It stays open: on it goes.
     {
         const uint64_t first = add();
         Bytes made;
-        std::thread one([&] { made = Encode(first, [&](int i) { if (i == 10) assert(history::Pause(first, error)); }); });
+        std::thread one([&] { made = Encode(first, [&](int i) { if (i == 10) history::StopForClosing(); }); });
         Until([&] { return JobOf(first).reached >= 0; });
-        history::FinishUp();
+        const uint64_t second = add();
+        Bytes other;
+        std::thread two([&] { other = Encode(second); });
+        Sleep(200);
+        assert(!history::Running() && JobOf(first).state == JS::Queued && !JobOf(first).paused && JobOf(second).state == JS::Queued);
+        history::Resume();
         one.join();
-        history::FinishingUp() = false;
-        assert(made == whole);
+        two.join();
+        assert(made == whole && other == whole);
     }
     std::printf("reencode_pause_test: paused, switched away from and cancelled in the middle of an encode (%zu bytes): ok\n", whole.size());
     return 0;

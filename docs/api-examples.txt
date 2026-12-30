@@ -436,6 +436,15 @@ than 0.40.2.
 const int rank = Recording::HistoryRank(sources[0]);
 if (rank >= 2) window.AddImage("host:achievement-top10-" + rank + ".png", 20, 20);
 
+== Recording::HistoryDropped
+How many frames are missing from a recording because the recorder came too late for them, and how many it would have with
+them. False when it isn't known (recorded by an older host) and for an id that is not this plugin's. A frame that repeats
+because the game drew no new one isn't counted. Requires a host newer than 0.40.2.
+--
+int dropped = 0, frames = 0;
+if (Recording::HistoryDropped(sources[0], dropped, frames) && dropped > 0)
+    window.AddText(dropped + " of " + frames + " frames dropped");
+
 == Recording::HistoryPreview
 A picture file (320x180) of a recording: its map's title card, or the first frame of one without a card. For `Window.AddImage` or `Window.SetCardPicture`. Empty while there is none:
 for a recording without one, the first call has it made in the background, from the recording or a re-encode of it, and
@@ -564,10 +573,10 @@ the file it was making is started over. False, with the reason in `error`, when 
 string error;
 if (pause.Clicked() && !Recording::PauseReencode(reencode, error)) Log::Warn(error);
 
-== Recording::ReencodesPaused
-Whether the queue stands still because of `PauseReencode`: a new re-encode then waits too. Requires a host newer than 0.40.2.
+== Recording::ReencodesBusy
+Whether a new re-encode would have to wait for another one. Paused ones don't hold it up. Requires a host newer than 0.40.2.
 --
-start.label = Recording::ReencodesPaused() ? "Add to queue" : "Start re-encode";
+start.label = Recording::ReencodesBusy() ? "Add to queue" : "Start re-encode";
 
 == Recording::ReencodeStoppedAt
 How far a re-encode that is `stopped` is, in percent of its current try, or -1 when it has none it can go on with. Requires a
@@ -583,6 +592,18 @@ with the reason in `error`, when it has no file or is not done yet. Ask the play
 --
 string error;
 if (confirmed.Clicked() && !Recording::DeleteReencode(reencode, error)) Log::Warn(error);
+
+== Recording::ShowHistoryFile
+Opens File Explorer with a recording's or a re-encode's file selected. Returns at once. Requires a host newer than 0.40.2.
+--
+if (show.Clicked()) Recording::ShowHistoryFile(reencode);
+
+== Recording::TimeText
+A run's time as the game shows it, `00:27.184`, with what is left after the thousandths cut off, or with 15 decimals when
+`exact`. From an hour up it starts with the hours. Requires a host newer than 0.40.2.
+--
+UI::Text@ time = window.AddText(Recording::TimeText(seconds));
+time.SetTooltip(Recording::TimeText(seconds, true));
 
 == Recording::ShowHistoryFolder
 Opens the folder a recording is in, or the one its re-encodes are in when that is gone, in File Explorer. Every map has a
@@ -1438,8 +1459,8 @@ UI::Button@ resetButton = window.AddButton("reset");
 == UI::Window.AddIconButton
 Adds a button that shows a drawn icon: `"play"`, `"pause"`, `"down"` or `"up"` (arrows, for showing and hiding
 more of a window). Change it with `icon`. From host 0.31.0 the icon can also be a picture file (a full path to a PNG,
-tinted by `SetTextColor`), or `""` for a plain button of its `SetSize`. `"trash"`, a trash can, and
-`"plus"` require a host newer than 0.40.2.
+tinted by `SetTextColor`), or `""` for a plain button of its `SetSize`. `"trash"`, a trash can,
+`"plus"` and `"folder"` require a host newer than 0.40.2.
 --
 UI::Button@ playButton = window.AddIconButton("pause");
 // later: playButton.icon = paused ? "play" : "pause";
@@ -1664,7 +1685,9 @@ menu.handle = true;
 
 == UI::Window.ShowRecorderStatus
 Gives the window a handle (see `handle`) with the recorder's status in it: its icon and "ready", "recording", "warning" or
-"not recording", or `whenOff` while no recorder is on. Call it again to change `whenOff`. Collapsed, nothing of the window is
+"not recording", or `whenOff` while no recorder is on. Without `status` it only has the text `whenOff`, or lines to drag it by
+when it is `movable`. Without `movable` the window stays where its anchor and offset put it. One that is moved to the bottom of
+the screen opens upwards, with its handle at the bottom. Call it again to change any of these. Collapsed, nothing of the window is
 left on the game's screen. In its place is a small bar with the status, which recordings don't show: the player drags it, and
 a click on it opens the window again (`collapsed` becomes false). While the player plays, the bar only shows with a recorder on
 (see `Recording::ShowStatusDuringGameplay`). `visible = false` takes the window and its bar away. Requires a host newer than
@@ -1786,6 +1809,11 @@ the default back. Has no effect on the first widget of a row. Requires host 0.23
 --
 UI::Text@ delta = window.AddText("+3", 15);
 delta.SetGapBefore(10);
+
+== UI::Text.SetTooltip
+The text shown when the mouse rests on it. Requires a host newer than 0.40.2.
+--
+time.SetTooltip("Your best on this map");
 
 == UI::Text.SetWidth
 Gives the text a fixed width, so texts in rows underneath one another line up as columns. 0 goes back to the text's

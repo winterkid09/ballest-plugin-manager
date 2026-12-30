@@ -13,8 +13,10 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 - `Recording::ShowInputOverlay`: the game's input overlay can show only while playing, only in recordings, or in both, whatever
   the player's own setting for it is.
 - `Recording::FrozenEncoder`: tells a plugin that a video encoder hung again, so that it can choose another.
-- `Recording::PauseReencode`, `ReencodesPaused` and `ReencodeStoppedAt`: a re-encode can be paused, and goes on where it was. The icon
-  `"plus"` for buttons.
+- `Recording::PauseReencode`, `ReencodesBusy` and `ReencodeStoppedAt`: a re-encode can be paused, and goes on where it was. The icons
+  `"plus"` and `"folder"` for buttons.
+- `Recording::HistoryDropped`: how many frames a recording is missing. The log says it for every recording, as a warning above 2%.
+- `Recording::ShowHistoryFile`, `Recording::TimeText` and `Text.SetTooltip`.
 - The log says after every recording how long the game's longest frame was.
 - `TextArea.SetLineColor` and `TextArea.ScrollToLine`: a scrolling text box can show lines in other colours and go to one.
 - The re-encoder's log lines have a source of their own, `re-encoder`, and what costs a run or a re-encode is an `error`, no
@@ -22,14 +24,23 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
   finished run was not recorded. The last 5000 lines are kept for the game, up from 1000.
 
 - `UI::Window.ShowRecorderStatus` and `UI::Window.collapsed`: a menu with the recorder's status in its header, which collapses
-  to a small bar over the game that recordings don't show.
+  to a small bar over the game that recordings don't show. It can be shown without the status, and be kept in its place; one that
+  is moved to the bottom of the screen opens upwards.
 
 ### Changed
 
 - The recorder's status is a bar above the game's timer, no longer an icon at the bottom left.
+- Closing the game no longer asks about re-encodes: they are stopped, and go on at the next start. It only asks when a recording
+  could not be saved.
+- File names and the log have a run's time with 15 decimals, and the title card cuts it off after the thousandths as the game does.
+- An encoder that makes the picture a few lines larger, as many graphics cards do for 1080 lines, is no longer logged as a warning.
 
 ### Fixed
 
+- Pictures in a plugin's window could stay blank, or crash the game, after the game had cleared pictures it held unused.
+- A click on an open dropdown list also moved a slider under it.
+- A controller's trigger or stick resting right where it counts as pressed was pressed over and over, for example switching the
+  plugin manager's tabs.
 - Switching to another re-encode started the file being made over. It now goes on where it was, unless the game was closed or
   memory ran short in between.
 - A source recording saved with `Recording::SaveSource` was still deleted when its re-encode finished. It is now kept.
@@ -37,7 +48,7 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
   came a few milliseconds late.
 - A recording at a frame rate the computer can't manage nearly stood still: every missed frame was encoded again as a copy of
   the one before, which put the recorder further behind. Missed frames are now left out.
-- A recorder that can't keep up goes straight down to a frame rate it managed, instead of one step a run.
+- A recorder that can't keep up goes straight down to about the frame rate it managed, instead of one step a run.
 - A recorder that hung, in the graphics driver for example, stayed on "Starting" until it was turned off and on, and lost
   every run until then. It is now noticed after 15 seconds, or when a run is reset, and replaced, up to three times, and the log says what hung.
 - The recorder hung when a graphics card's encoder didn't return from being closed at the end of an attempt, seen with AMD's

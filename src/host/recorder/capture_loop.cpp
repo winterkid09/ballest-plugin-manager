@@ -35,8 +35,6 @@ constexpr int kFailuresBeforeFallback = 3, kStableFrames = 20;
 constexpr unsigned kSustainedDrops = 30;
 // This many windows of checkKeepingUp in a row behind is no hiccup either: the next attempt is recorded at less.
 constexpr int kBehindWindows = 2;
-// Its frame rate is at most this much of what the attempt managed: the game needs more of the computer at times.
-constexpr double kManagedRoom = 0.9;
 // With memory critically short, an attempt is only given up when the recorder itself still holds this much unwritten video.
 constexpr uint64_t kHeldMemoryLimit = uint64_t{256} * 1048576;
 // One that hangs while closing costs no run, only its memory on the graphics card: at this many, another encoder is better.
@@ -45,6 +43,13 @@ constexpr const char* kLowestStatus = "recording failed at lowest supported reso
 
 // The graphics card or Windows failed to hand over a frame: the window capture has to be made again.
 struct WindowLost { std::string message; };
+// More missing frames than anyone would call a hiccup.
+bool ManyDropped(uint64_t dropped, uint64_t frames) { return dropped * 50 > frames; }
+std::string DroppedShare(uint64_t dropped, uint64_t frames) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.1f%%", frames ? 100.0 * static_cast<double>(dropped) / static_cast<double>(frames) : 0);
+    return text;
+}
 }  // namespace
 
 CaptureLoop::CaptureLoop(const std::shared_ptr<CaptureState>& state) : state(state) {
@@ -175,7 +180,7 @@ void CaptureLoop::checkKeepingUp(int64_t now) {
     longestStep = 0;
     behindWindows = behind ? behindWindows + 1 : 0;
     if (behindWindows == kBehindWindows) {
-        managed = static_cast<unsigned>(static_cast<double>(slots - bad) / seconds * kManagedRoom);
+        managed = static_cast<unsigned>(static_cast<double>(slots - bad) / seconds);
         std::lock_guard lock(state->mutex);
         unsigned width = 0, height = 0, fps = 0;
         state->lowerNext = NextLowerFramerate(state->options.fps, fps) ||
@@ -399,16 +404,15 @@ void CaptureLoop::lowerResolution() {
 
 // The recording could not keep up at this frame rate: the next standard rate down becomes the selected one for good
 // (the plugin that owns the recorder is told to show and store it), and the capture is made again at it right away.
-// `most` skips the rates above what an attempt managed, which would each spoil another one.
+// `attemptManaged` is what the last attempt came to (LowerFramerateAfter), 0 when that says nothing.
 // Returns false, changing nothing, once the rate is already at its floor (60): the caller falls through to
 // lowerResolution() instead. Nothing raises the rate again by itself.
-bool CaptureLoop::lowerFramerate(unsigned most) {
+bool CaptureLoop::lowerFramerate(unsigned attemptManaged) {
     unsigned fps = 0;
     {
         std::lock_guard lock(state->mutex);
         Options& options = state->options;
-        if (!NextLowerFramerate(options.fps, fps)) return false;
-        for (unsigned lower = 0; most && fps > most && NextLowerFramerate(fps, lower);) fps = lower;
+        if (!LowerFramerateAfter(options.fps, attemptManaged, fps)) return false;
         state->lowerNext = false;
         state->loweredFps = CaptureState::LoweredFps{options.fps, fps};
         // A setting waiting for the next attempt that still has the old rate takes the new one.
@@ -428,8 +432,8 @@ bool CaptureLoop::lowerFramerate(unsigned most) {
 
 // The recorder cannot keep up: try the frame rates down the fixed ladder first, and only fall back to
 // lowering the resolution once the rate is already at its floor.
-void CaptureLoop::lowerFramerateOrResolution(unsigned most) {
-    if (!lowerFramerate(most)) lowerResolution();
+void CaptureLoop::lowerFramerateOrResolution(unsigned attemptManaged) {
+    if (!lowerFramerate(attemptManaged)) lowerResolution();
 }
 
 bool CaptureLoop::lowerIfDue() {
@@ -566,9 +570,10 @@ void CaptureLoop::Run() {
                     } const finished{*state, command.pb};
                     if (!encoder || active.id != command.clip.id) continue;
                     // (every slot of the grid up to now has a frame or was left out)
-                    hostlog::Write("info", "recorder", "Recording ended: " + LengthText(std::max<int64_t>(0, command.at - start)) + ", " +
-                                                           std::to_string(static_cast<uint64_t>(grid.slot) - std::min<uint64_t>(grid.slot, dropped)) +
-                                                           " frames, " + std::to_string(dropped) + " left out, " +
+                    const uint64_t frames = grid.slot, missing = std::min<uint64_t>(frames, dropped);
+                    hostlog::Write(ManyDropped(missing, frames) ? "warn" : "info", "recorder", "Recording ended: " + LengthText(std::max<int64_t>(0, command.at - start)) + ", " +
+                                                           std::to_string(frames - missing) + " frames, " + std::to_string(missing) + " dropped" +
+                                                           (missing ? " (" + DroppedShare(missing, frames) + "), " : ", ") +
                                                            SizeText(uint64_t{buffer->MemoryBytes() + buffer->FlushedBytes()}) +
                                                            (command.pb ? "; saving it" : "; discarding it"));
                     if (command.pb && !haveHeld) {
@@ -611,6 +616,8 @@ void CaptureLoop::Run() {
                         if (spilling) saveOptions.reencodeMemory = false;
                         if (!saveOptions.reencodeMemory) Check(buffer->Spill(active.path), "create PB recording");
                         Clip kept = command.clip;
+                        kept.frames = frames;
+                        kept.dropped = missing;
                         if (kept.clockAt) kept.countdown = std::max<int64_t>(0, kept.clockAt - start);
                         kept.source = history::AddSource(state->plugin, kept, saveOptions);
                         ++state->saves;

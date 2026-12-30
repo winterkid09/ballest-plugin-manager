@@ -539,7 +539,10 @@ protected:
             char sizes[120];
             std::snprintf(sizes, sizeof sizes, "Encoder output %ux%u (recording %ux%u)", codedWidth, codedHeight,
                           options_.width, options_.height);
-            hostlog::Write(codedWidth == options_.width && codedHeight == options_.height ? "info" : "warn", LogSource(), sizes);
+            // Larger is normal: some graphics cards only encode whole blocks (1088 lines for 1080). An MP4 leaves the extra ones out.
+            const bool whole = codedWidth >= options_.width && codedHeight >= options_.height;
+            hostlog::Write(whole ? "info" : "warn", LogSource(), std::string(sizes) +
+                           (whole && (codedWidth != options_.width || codedHeight != options_.height) ? ": whole blocks, as this encoder needs" : ""));
         }
         OpenMkv(id, colour, "create buffered MKV");
     }

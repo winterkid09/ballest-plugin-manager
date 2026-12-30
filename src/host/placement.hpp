@@ -16,4 +16,15 @@ struct Bar {
 };
 inline constexpr Bar kBar{36, 30, 12, 6, 14, 20, 10, 0.65, 2};
 
+// The lines that say a menu can be dragged, where its status is not shown: this long, that far apart.
+inline constexpr double kLinesWidth = 160, kLinesGap = 3;
+// How far the pointer may move in a press that is a click and not a drag.
+inline constexpr double kClickSlack = 3;
+
+// Whether a menu that opens from its bar, whose top is at `top`, goes up from it: where it doesn't fit under it, in the
+// lower half of the screen. `menu` is its height with the bar, 0 while that isn't known.
+inline bool OpensUpward(double top, double bar, double menu, double room) {
+    return top + bar / 2 > room / 2 && (menu <= 0 || top + menu > room);
+}
+
 }  // namespace placement

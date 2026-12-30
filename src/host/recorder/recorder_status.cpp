@@ -6,7 +6,6 @@
 #include <utility>
 #include <vector>
 
-#include "close_guard.hpp"
 #include "../engine.hpp"
 #include "../game.hpp"
 #include "../placement.hpp"
@@ -48,6 +47,8 @@ using recording::intro::Line;
 std::map<std::string, std::shared_ptr<const Line>> gWords, gPlainWords;     // in the game's font; in Windows' until then
 double gNextDraw = 0;
 int gDraws = 0;
+// How far down a word's capitals reach, and how tall they are, in the lines the game drew (at introparts::kTextPoints).
+double gBaseline = 0, gCap = 0;
 
 // Has the game draw the words the bar uses, `extra` (what it says with no recorder on) among them. It takes a few
 // milliseconds, so never during a race, and is given up after some tries.
@@ -63,10 +64,13 @@ void DrawWords(const std::string& extra) {
     for (const std::string& word : missing) texts.push_back(eng::Widen(word));
     std::vector<Line> lines = introparts::Lines(texts);
     for (size_t i = 0; i < missing.size(); ++i)
-        if (!lines[i].Empty()) gWords[missing[i]] = std::make_shared<const Line>(std::move(lines[i]));
+        if (!lines[i].Empty()) {
+            if (lines[i].cap > gCap) gCap = lines[i].cap, gBaseline = lines[i].baseline;
+            gWords[missing[i]] = std::make_shared<const Line>(std::move(lines[i]));
+        }
 }
 
-// Another text (how far a re-encode is while the game waits to close) changes too often to have the game draw it.
+// A text the game has not drawn (yet) is drawn in one of Windows' fonts.
 std::shared_ptr<const Line> TextOf(const std::string& text) {
     if (const auto it = gWords.find(text); it != gWords.end()) return it->second;
     if (gPlainWords.size() > 16) gPlainWords.clear();
@@ -79,10 +83,10 @@ std::shared_ptr<const Line> TextOf(const std::string& text) {
 // window over the game, Windows puts the two pictures together before the monitor gets them. Measured with PresentMon on an
 // RX 7900 XTX (4K, 240 Hz, borderless) with the recorder off: 8.6 ms from drawn to on screen without the icon, 15.5 ms with
 // it. While recording, hiding it alone did not bring that time down; what else does this isn't known yet.
-bool OnScreen(bool on, bool closing, const ui::Window* menu) {
+bool OnScreen(bool on, const ui::Window* menu) {
     if (menu && !menu->collapsed) return false;             // in the menu's header
     const bool cursor = game::CursorShown();
-    return (closing || (on && (gDuringGameplay || cursor)) || (menu && cursor)) && game::InFront();
+    return ((on && gDuringGameplay) || (menu && cursor)) && game::InFront();
 }
 
 // Where the bar's top middle is, in widget units.
@@ -106,10 +110,13 @@ void Show(const ui::Window* menu) {
     statuswindow::View view;
     view.game = static_cast<HWND>(game::WindowHandle());
     // Only with the game in front: a topmost window would otherwise float over whatever the player switched to.
-    view.visible = gOnScreen && ux::PictureBytes(gShown.picture.c_str(), &view.png, &view.pngSize);
+    view.visible = gOnScreen;
+    const bool status = !menu || menu->statusShown;
+    if (view.visible && status) view.visible = ux::PictureBytes(gShown.picture.c_str(), &view.png, &view.pngSize);
     if (view.visible) {
+        view.lines = !status && menu->statusMovable;
         if (menu && !ux::PictureBytes("pm-play.png", &view.chevron, &view.chevronSize)) view.chevron = nullptr;
-        view.text = TextOf(gShown.line);
+        if (!view.lines) view.text = TextOf(gShown.line);
         view.scale = Scale(view.game);
         Place(menu, &view.x, &view.y);
     }
@@ -120,23 +127,35 @@ void Show(const ui::Window* menu) {
 
 Shown Now() { return gNow; }
 
+double TextSize() {
+    // (until then, about what the game's font comes to)
+    return gCap > 0 ? placement::kBar.textSize * introparts::kTextPoints / gCap : placement::kBar.textSize * 1.07;
+}
+double TextWidth(const std::string& word) {
+    const auto it = gWords.find(word);
+    return it != gWords.end() && it->second->cap > 0 ? it->second->width * placement::kBar.textSize / it->second->cap : 0;
+}
+double TextShift(double lineHeight) {
+    if (gCap <= 0 || lineHeight <= 0) return 0;
+    return lineHeight / 2 - (gBaseline - gCap / 2) * placement::kBar.textSize / gCap;
+}
+
 void Frame() {
     // The recorder is read every frame, so a change (ready to active, or to blocked) shows within the frame. Only a
     // status that is the same as the one on screen waits for the next refresh, which follows the game window.
     recording::Status status;
     const bool on = recording::CurrentStatus(status);
     gNow = {on ? PictureFor(status) : "recording_off_256.png", on ? LineFor(status) : ""};
-    // The game is about to close by itself, whether or not the recorder is on.
-    const std::string closing = closeguard::Closing();
-    if (!closing.empty()) gNow.line = closing;
     ui::Window* menu = ui::StatusWindow();
-    const bool onScreen = OnScreen(on, !closing.empty(), menu);
+    const bool onScreen = OnScreen(on, menu);
     Shown shown = gNow;
-    if (shown.line.empty() && menu) shown.line = menu->statusOff;
+    if (menu && (shown.line.empty() || !menu->statusShown)) shown.line = menu->statusOff;
     const bool usable = gOnScreen && onScreen && menu && game::CursorShown();
     const auto window = usable ? static_cast<HWND>(game::WindowHandle()) : nullptr;
     double x = 0, y = 0;
-    const statuswindow::Grab grab = statuswindow::Drag(usable, window, usable ? Scale(window) : 0, &x, &y);
+    statuswindow::Grab grab = statuswindow::Drag(usable, window, usable ? Scale(window) : 0, &x, &y);
+    if (menu && !menu->statusMovable)       // it stays where it is, so any press on it is a click
+        grab = grab == statuswindow::Grab::Dropped ? statuswindow::Grab::Clicked : grab == statuswindow::Grab::Held ? statuswindow::Grab::None : grab;
     if (menu && grab == statuswindow::Grab::Held) {
         ui::MoveStatusPoint(*menu, x, y, false);
     } else if (menu && grab == statuswindow::Grab::Dropped) {
@@ -145,7 +164,11 @@ void Frame() {
     } else if (menu && grab == statuswindow::Grab::Clicked) {
         ui::SetCollapsed(menu, false);      // (gone from here on the next frame, when the menu is there)
     }
-    const bool changed = grab == statuswindow::Grab::Held || onScreen != gOnScreen || shown.picture != gShown.picture || shown.line != gShown.line;
+    if (menu && !menu->collapsed) DrawWords(menu->statusOff);       // its header needs their sizes
+    static bool lines = false, movable = false;
+    const bool look = menu && (menu->statusShown != lines || menu->statusMovable != movable);
+    if (look) lines = menu->statusShown, movable = menu->statusMovable;
+    const bool changed = look || grab == statuswindow::Grab::Held || onScreen != gOnScreen || shown.picture != gShown.picture || shown.line != gShown.line;
     const double now = game::Seconds();
     if (!changed && now < gNextRefresh) return;
     gNextRefresh = now + kRefreshSeconds;

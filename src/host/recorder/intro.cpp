@@ -1,3 +1,4 @@
+#include "run_time.hpp"
 #include "intro.hpp"
 
 #include "capture_check.hpp"
@@ -289,11 +290,8 @@ std::vector<std::wstring> Words(const std::wstring& text) {
 }
 
 std::wstring TimeText(double seconds) {
-    const long long ms = std::max(0LL, std::llround(seconds * 1000));
-    wchar_t text[64];
-    if (ms >= 3600000) std::swprintf(text, 64, L"%lld:%02lld:%02lld.%03lld", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000);
-    else std::swprintf(text, 64, L"%02lld:%02lld.%03lld", ms / 60000, ms / 1000 % 60, ms % 1000);
-    return text;
+    const std::string text = ShownTime(seconds);
+    return {text.begin(), text.end()};
 }
 
 Line CutLine(const Bytes& cover, unsigned stride, unsigned top, unsigned height, double baseline, double cap) {

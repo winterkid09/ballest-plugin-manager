@@ -288,6 +288,19 @@ void Test()
     // The History tab's texts.
     if (RunTime(27.184) != "00:27.184" || RunTime(65.007) != "01:05.007" || RunTime(3723.05) != "1:02:03.050" || RunTime(0) != "00:00.000")
         Fail("A run's time in the history");
+    // Cut off after the thousandths, as in the game, but a limit is never shown shorter than it is.
+    if (RunTime(52.6129) != "00:52.612" || RunTime(59.9999) != "00:59.999" || LimitTime(52.6121) != "00:52.613" || LimitTime(27.184) != "00:27.184"
+        || LimitTime(65.007) != "01:05.007")
+        Fail("A run's time cut off, and a limit rounded up");
+    if (!HasMoreDigits(52.612345678) || HasMoreDigits(27.184) || HasMoreDigits(65.007) || HasMoreDigits(12)) Fail("Whether a time has more digits");
+    if (DroppedText(443, 1303) != "443 frames dropped (34%)" || DroppedText(1, 1000) != "1 frame dropped (0.1%)" || DroppedText(1, 90000) != "1 frame dropped (under 0.1%)"
+        || DroppedText(25, 1000) != "25 frames dropped (2.5%)" || DroppedText(0, 1000) != "" || DroppedText(0, 0) != "")
+        Fail("A recording's dropped frames");
+    if (StopTimeProblem(40, 45.5, "gold") != "This will discard a Gold Medal unless it is faster than 00:40.000."
+        || StopTimeProblem(40.0001, 45.5, "author") != "This will discard an Author Medal unless it is faster than 00:40.001."
+        || StopTimeProblem(45.5, 45.5, "gold") != "" || StopTimeProblem(50, 45.5, "gold") != "" || StopTimeProblem(0, 45.5, "gold") != ""
+        || StopTimeProblem(40, 0, "wr") != "")
+        Fail("The warning about a time limit below the output criteria");
     if (DateText("2026-12-23 05:17") != "December 23rd, 2026 @ 5:17AM" || DateText("2027-01-01 00:05") != "January 1st, 2027 @ 12:05AM"
         || DateText("2026-08-02 12:00") != "August 2nd, 2026 @ 12:00PM" || DateText("2026-11-12 23:59") != "November 12th, 2026 @ 11:59PM"
         || DateText("2026-10-11 13:30") != "October 11th, 2026 @ 1:30PM" || DateText("2026-05-31 01:09") != "May 31st, 2026 @ 1:09AM"

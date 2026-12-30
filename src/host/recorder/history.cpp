@@ -59,7 +59,8 @@ std::condition_variable gQueueMoved;
 std::map<uint64_t, uint64_t> gWaiting;          // the queued jobs that something runs or will run, and their Job::sooner
 bool gBusy = false;
 std::set<uint64_t> gPaused;                     // those the player paused: Job::paused
-bool gStill = false;                            // nothing starts as long as there is one of them
+std::set<uint64_t> gHeldBack;                   // Job::held: they don't start as long as there is a paused one
+bool gClosing = false;                          // StopForClosing: nothing starts
 std::set<uint64_t> gStanding, gGiveUp;          // the jobs in Turn::GiveWay, and those of them that are to give up their try
 
 std::wstring FilePath() { return hostlog::DataDir() + L"\\recordings.json"; }
@@ -207,12 +208,13 @@ void WriteFileLocked() {
                        ",\"lastId\":" + std::to_string(gLastId) + ",\"sources\":[";
     char number[40];
     for (const auto& s : gSources) {
-        std::snprintf(number, sizeof number, "%.3f", s.time);
+        std::snprintf(number, sizeof number, "%.15f", s.time);
         text += std::string(&s == &gSources.front() ? "\n" : ",\n") + "{\"id\":" + std::to_string(s.id) + ",\"plugin\":" +
                 Quote(s.plugin) + ",\"track\":" + Quote(s.track) + ",\"time\":" + number + ",\"at\":" +
                 std::to_string(s.recordedAt) + ",\"path\":" + Quote(Utf8(s.path)) + ",\"state\":\"" + Name(s.state) +
                 "\",\"bytes\":" + std::to_string(s.bytes) + ",\"error\":" + Quote(s.error) + ",\"achievement\":\"" +
                 Name(s.achievement) + "\",\"rank\":" + std::to_string(s.rank) +
+                (s.frames ? ",\"frames\":" + std::to_string(s.frames) + ",\"dropped\":" + std::to_string(s.dropped) : "") +
                 (s.keep ? ",\"keep\":1" : "") + (s.countdown < 0 ? "" : ",\"countdown\":" + std::to_string(s.countdown)) +
                 ",\"options\":" + Write(s.options) + "}";
     }
@@ -222,7 +224,7 @@ void WriteFileLocked() {
                 std::to_string(j.source) + ",\"state\":\"" + Name(j.state) + "\",\"outputs\":" + List(j.outputs) +
                 ",\"bytes\":" + std::to_string(j.outputBytes) + ",\"error\":" + Quote(j.error) + ",\"parts\":" +
                 std::to_string(j.parts) + ",\"partsDone\":" + List(j.partsDone) + ",\"tries\":" + Write(j.tries) +
-                ",\"sooner\":" + std::to_string(j.sooner) + (j.paused ? ",\"paused\":1" : "") + ",\"crashes\":" +
+                ",\"sooner\":" + std::to_string(j.sooner) + (j.paused ? ",\"paused\":1" : "") + (j.held ? ",\"held\":1" : "") + ",\"crashes\":" +
                 std::to_string(j.crashes) + ",\"options\":" + Write(j.options) + "}";
     text += "],\"layouts\":[";
     for (const auto& [plugin, layout] : gLayouts)
@@ -291,6 +293,8 @@ void LoadLocked() {
             s.rank = static_cast<int>(std::min<uint64_t>(Number(v, "rank"), 10));
             s.countdown = static_cast<int64_t>(Number(v, "countdown", UINT64_MAX));     // (-1 without one)
             s.keep = Number(v, "keep") != 0;
+            s.frames = Number(v, "frames");
+            s.dropped = Number(v, "dropped");
             const std::string state = v.Str("state");
             s.state = state == "disk" ? SourceState::Disk : state == "removed" ? SourceState::Removed : SourceState::Lost;
             if (state == "saving" || state == "memory") s.error = "The game closed before this recording was saved to disk";
@@ -312,6 +316,7 @@ void LoadLocked() {
             j.tries = ReadTries(v.Get("tries"));
             j.crashes = static_cast<unsigned>(Number(v, "crashes"));
             j.paused = Number(v, "paused") != 0;
+            j.held = Number(v, "held") != 0;
             j.options = ReadOptions(v.Get("options"));
             const std::string state = v.Str("state");
             j.state = state == "finished" ? JobState::Finished : state == "failed" ? JobState::Failed : JobState::Queued;
@@ -414,12 +419,6 @@ void CheckAvailability() {
         }
 }
 
-std::string Clock(double seconds) {
-    const long long ms = static_cast<long long>(seconds * 1000 + 0.5);
-    char text[48];
-    std::snprintf(text, sizeof text, "%lld:%02lld.%03lld", ms / 60000, ms / 1000 % 60, ms % 1000);
-    return text;
-}
 }
 
 std::wstring CleanName(const std::string& text) {
@@ -611,9 +610,9 @@ void PlaceAllLocked() {
     if (moves.moved) hostlog::Write("info", "recorder", "Moved " + std::to_string(moves.moved) + " file(s) of earlier recordings to their folders");
 }
 
-// The map in the name `Ballest_<map>_<h>-<mm>-<ss.mmm>_<player>...`; "" for a file that isn't named so.
+// The map in the name `Ballest_<map>_<h>-<mm>-<ss.mmm>_<player>...`, with three digits or more after the point; "" for a file that isn't named so.
 std::wstring MapIn(const std::wstring& name) {
-    const std::wstring start = L"Ballest_", time = L"-00-00.000_";
+    const std::wstring start = L"Ballest_", time = L"-00-00.000";
     if (!StartsWith(name, start)) return {};
     const auto digit = [](wchar_t c) { return c >= L'0' && c <= L'9'; };
     for (size_t mark = name.find(L'_', start.size()); mark != std::wstring::npos; mark = name.find(L'_', mark + 1)) {
@@ -622,7 +621,9 @@ std::wstring MapIn(const std::wstring& name) {
         if (at == mark + 1 || name.size() - at < time.size()) continue;
         bool matches = true;
         for (size_t i = 0; i < time.size(); ++i) matches = matches && (time[i] == L'0' ? digit(name[at + i]) : name[at + i] == time[i]);
-        if (matches) return name.substr(start.size(), mark - start.size());
+        size_t end = at + time.size();
+        while (matches && end < name.size() && digit(name[end])) ++end;
+        if (matches && end < name.size() && name[end] == L'_') return name.substr(start.size(), mark - start.size());
     }
     return {};
 }
@@ -729,6 +730,8 @@ uint64_t AddSource(const std::string& plugin, const Clip& clip, const Options& o
     s.options = options;
     s.achievement = clip.achievement;
     s.rank = clip.rank;
+    s.frames = clip.frames;
+    s.dropped = clip.dropped;
     s.countdown = clip.countdown;
     gSources.push_back(std::move(s));
     ForgetOldestLocked();
@@ -872,7 +875,7 @@ void JobEnded(uint64_t job, bool ok, const std::vector<std::wstring>& outputs, c
     std::lock_guard lock(gLock);
     if (Job* j = JobAt(job)) {
         j->state = ok ? JobState::Finished : JobState::Failed;
-        j->paused = false;                  // (it was too late for that)
+        j->paused = j->held = false;        // (it was too late for that)
         j->reached = -1;
         j->outputs = outputs;
         j->there = outputs.empty() ? std::wstring() : outputs.front();
@@ -1135,12 +1138,11 @@ bool SaveHeld(uint64_t source, std::string& error) {
 
 // --- the queue -----------------------------------------------------------------------------------------------------------
 namespace {
-bool StillLocked() { return gStill && !gPaused.empty(); }       // under gQueueLock
 uint64_t FirstWaiting() {       // under gQueueLock; 0 when nothing may start
     uint64_t first = 0, sooner = 0;
-    if (StillLocked()) return 0;
+    if (gClosing) return 0;
     for (const auto& [job, place] : gWaiting)
-        if ((!first || place > sooner) && !gPaused.count(job)) {
+        if ((!first || place > sooner) && !gPaused.count(job) && (gPaused.empty() || !gHeldBack.count(job))) {
             first = job;
             sooner = place;
         }
@@ -1168,6 +1170,7 @@ Turn::~Turn() {
         if (!stay_) {
             gWaiting.erase(job_);
             gPaused.erase(job_);
+            gHeldBack.erase(job_);
         }
         if (has_) {
             gBusy = false;
@@ -1180,7 +1183,7 @@ bool Turn::GiveWay() {
     Progress& now = Current();
     const auto began = std::chrono::steady_clock::now();
     const unsigned part = now.part, parts = now.parts, attempt = now.attempt, permille = now.permille;
-    bool started = false, paused = false;
+    bool started = false, paused = false, closing = false;
     {
         std::scoped_lock lock(gLock, gQueueLock);
         Job* j = JobAt(job_);
@@ -1188,6 +1191,7 @@ bool Turn::GiveWay() {
         if (now.stop != job_) return true;  // the player thought better of it
         started = j->state == JobState::Running;
         paused = j->paused;
+        closing = gClosing;
         if (started) {
             j->state = JobState::Queued;
             j->reached = static_cast<int>(permille);
@@ -1201,7 +1205,7 @@ bool Turn::GiveWay() {
     }
     gQueueMoved.notify_all();
     const std::string at = std::to_string(permille / 10) + "%";
-    if (started) hostlog::Write("info", "re-encoder", "Re-encode paused at " + at + (paused ? "" : ": another was switched to"));
+    if (started) hostlog::Write("info", "re-encoder", "Re-encode paused at " + at + (paused ? "" : closing ? ": the game is closing" : ": another was switched to"));
     {
         std::unique_lock lock(gQueueLock);
         gQueueMoved.wait(lock, [&] { return !gWaiting.count(job_) || gGiveUp.count(job_) || (!gBusy && FirstWaiting() == job_); });
@@ -1334,6 +1338,7 @@ void SkipQueue(uint64_t job) {
         std::lock_guard lock(gQueueLock);
         gWaiting.erase(job);
         gPaused.erase(job);
+        gHeldBack.erase(job);
     }
     gQueueMoved.notify_all();
 }
@@ -1353,6 +1358,7 @@ bool Cancel(uint64_t job, std::string& error) {
         gHeldTries.erase(job);
         gWaiting.erase(job);
         gPaused.erase(job);
+        gHeldBack.erase(job);
         if (Current().job == job) Current().stop = job;     // its turn has come, and it waits for a race to end
         ChangedLocked();
     }
@@ -1376,7 +1382,8 @@ bool SwitchTo(uint64_t job, std::string& error) {
         const uint64_t running = Current().job;
         j->paused = false;
         gPaused.erase(job);
-        gStill = false;                                     // the player wants re-encodes to run again
+        gHeldBack.clear();                                  // the player wants re-encodes to run again
+        for (Job& other : gJobs) other.held = false;
         uint64_t top = 0;
         for (const auto& [other, place] : gWaiting) top = std::max(top, place);
         if (Job* r = JobAt(running); r && running != job) {
@@ -1403,15 +1410,21 @@ bool Pause(uint64_t job, std::string& error) {
     uint64_t top = 0;
     for (const auto& [other, place] : gWaiting) top = std::max(top, place);
     j->sooner = gWaiting[job] = top + 1;
-    j->paused = gStill = true;
+    j->paused = true;
     gPaused.insert(job);
+    for (const auto& [other, place] : gWaiting) {
+        Job* o = other == job ? nullptr : JobAt(other);
+        if (!o || o->paused) continue;
+        o->held = true;
+        gHeldBack.insert(other);
+    }
     Current().stop = job;
     ChangedLocked();
     return true;
 }
-bool StandsStill() {
+bool Busy() {
     std::lock_guard lock(gQueueLock);
-    return StillLocked();
+    return gBusy || FirstWaiting();
 }
 void LetGoOfMemory() {
     {
@@ -1423,7 +1436,7 @@ void LetGoOfMemory() {
 std::vector<uint64_t> TakeUnfinished(const std::string& plugin) {
     std::vector<uint64_t> ids;
     std::map<uint64_t, uint64_t> places;
-    std::set<uint64_t> paused;
+    std::set<uint64_t> paused, held;
     {
         std::lock_guard lock(gLock);
         LoadLocked();
@@ -1438,6 +1451,7 @@ std::vector<uint64_t> TakeUnfinished(const std::string& plugin) {
                 ids.push_back(j->id);
                 places.emplace(j->id, j->sooner);
                 if (j->paused) paused.insert(j->id);
+                if (j->held) held.insert(j->id);
             }
             it = gLeftOver.erase(it);
         }
@@ -1446,7 +1460,7 @@ std::vector<uint64_t> TakeUnfinished(const std::string& plugin) {
     std::lock_guard lock(gQueueLock);
     gWaiting.insert(places.begin(), places.end());
     gPaused.insert(paused.begin(), paused.end());
-    if (!paused.empty()) gStill = true;             // as it was when the game closed
+    gHeldBack.insert(held.begin(), held.end());
     return ids;
 }
 void SetRunPolicy(const std::string& plugin, RunPolicy policy) {
@@ -1476,49 +1490,32 @@ std::atomic<bool>& RunActive() {
     static std::atomic<bool> active{false};
     return active;
 }
-std::atomic<bool>& FinishingUp() {
-    static std::atomic<bool> finishing{false};
-    return finishing;
-}
-void FinishUp() {
-    FinishingUp() = true;
-    {
-        std::scoped_lock lock(gLock, gQueueLock);
-        bool changed = false;
-        for (Job& j : gJobs) {
-            if (!j.paused || (j.reached < 0 && j.state != JobState::Running)) continue;
-            j.paused = false;
-            gPaused.erase(j.id);
-            if (Current().job == j.id) Current().stop = 0;
-            changed = true;
-        }
-        gStill = false;
-        if (changed) ChangedLocked();
-    }
-    gQueueMoved.notify_all();
-}
-bool MakeWay() {
-    return RunActive().load(std::memory_order_relaxed) && !FinishingUp().load(std::memory_order_relaxed);
-}
 
 // --- closing the game -----------------------------------------------------------------------------------------------------
 Unfinished Pending() {
-    std::scoped_lock lock(gLock, gQueueLock);
+    std::lock_guard lock(gLock);
     Unfinished u;
-    for (const auto& s : gSources) {
-        if (s.state != SourceState::Saving && s.state != SourceState::Memory) continue;
-        if (s.state == SourceState::Saving || gBeingSaved.count(s.id)) ++u.writing;
-        if (s.state == SourceState::Memory) u.bytes += s.bytes;
-        if (++u.unsaved <= 3) u.unsavedNames += (u.unsavedNames.empty() ? "" : ", ") + s.track + " (" + Clock(s.time) + ")";
-    }
-    if (u.unsaved > 3) u.unsavedNames += " and " + std::to_string(u.unsaved - 3) + " more";
-    for (const auto& j : gJobs) {
-        if (j.state == JobState::Running) ++u.running;
-        if (j.state == JobState::Queued && (!j.paused || j.reached >= 0)) ++u.queued;
-        u.reached = std::max(u.reached, j.reached);
-    }
-    if (StillLocked() && !u.running && u.reached < 0) u.queued = 0;
+    for (const auto& s : gSources) u.unsaved += s.state == SourceState::Saving || s.state == SourceState::Memory;
+    for (const auto& j : gJobs) u.underWay += j.state == JobState::Running || (j.state == JobState::Queued && j.reached >= 0);
     return u;
+}
+void StopForClosing() {
+    std::lock_guard lock(gQueueLock);
+    gClosing = true;
+    if (const uint64_t running = Current().job) Current().stop = running;
+}
+void Resume() {
+    {
+        std::lock_guard lock(gQueueLock);
+        gClosing = false;
+        // (one that didn't notice yet goes on as if nothing was, unless the player paused it before)
+        if (const uint64_t running = Current().job; running && !gPaused.count(running)) Current().stop = 0;
+    }
+    gQueueMoved.notify_all();
+}
+bool Running() {
+    std::lock_guard lock(gQueueLock);
+    return gBusy;
 }
 bool Used() {
     std::lock_guard lock(gLock);
@@ -1585,6 +1582,7 @@ void ReloadForTest() {
     gLayouts.clear();
     gWaiting.clear();
     gPaused.clear();
-    gStill = gBusy = false;
+    gHeldBack.clear();
+    gClosing = gBusy = false;
 }
 }

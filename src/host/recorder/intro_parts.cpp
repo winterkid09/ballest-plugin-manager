@@ -179,7 +179,7 @@ struct Wanted {
     Line* line;
     int points;                     // the size it is tried at
 };
-constexpr int kSheetWidth = 2048, kRowHeight = 320, kPoints = 144, kSmallestPoints = 11, kInset = 16;
+constexpr int kSheetWidth = 2048, kRowHeight = 320, kPoints = kTextPoints, kSmallestPoints = 11, kInset = 16;
 constexpr size_t kSheetNames = 8;
 
 // Words in the game's font, a few to a sheet. Each has a row of it, and one more holds a capital H, which says where that

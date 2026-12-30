@@ -47,6 +47,7 @@
 #include "recorder/history_preview.hpp"
 #include "recorder/recorder_status.hpp"
 #include "recorder/recording.hpp"
+#include "recorder/run_time.hpp"
 #include "splitref.hpp"
 #include "localrecords.hpp"
 #include "json.hpp"
@@ -580,7 +581,9 @@ void WinSetMovable(ui::Window* w, bool movable) { ui::SetMovable(w, movable, plu
 bool WinGetMovable(ui::Window* w) { return w->movable; }
 void WinSetHandle(ui::Window* w, bool on) { ui::SetHandle(w, on, plugins::CurrentId()); }
 bool WinGetHandle(ui::Window* w) { return w->handle; }
-void WinShowStatus(ui::Window* w, const std::string& whenOff) { ui::SetStatusHandle(w, whenOff, plugins::CurrentId()); }
+void WinShowStatus(ui::Window* w, const std::string& whenOff, bool status, bool movable) {
+    ui::SetStatusHandle(w, whenOff, status, movable, plugins::CurrentId());
+}
 bool WinGetCollapsed(ui::Window* w) { return w->collapsed; }
 void WinSetCollapsed(ui::Window* w, bool on) { ui::SetCollapsed(w, on); }
 bool WinGetHovered(ui::Window* w) { return ui::windows::Hovered(w); }
@@ -1136,7 +1139,7 @@ void RegisterUi() {
     Method("Window", "bool get_movable() property", asFUNCTION(WinGetMovable));
     Method("Window", "void set_handle(bool) property", asFUNCTION(WinSetHandle));
     Method("Window", "bool get_handle() property", asFUNCTION(WinGetHandle));
-    Method("Window", "void ShowRecorderStatus(const string &in whenOff)", asFUNCTION(WinShowStatus));
+    Method("Window", "void ShowRecorderStatus(const string &in whenOff, bool status = true, bool movable = true)", asFUNCTION(WinShowStatus));
     Method("Window", "void set_collapsed(bool) property", asFUNCTION(WinSetCollapsed));
     Method("Window", "bool get_collapsed() property", asFUNCTION(WinGetCollapsed));
     Method("Window", "bool get_hovered() property", asFUNCTION(WinGetHovered));
@@ -1164,6 +1167,7 @@ void RegisterUi() {
     Method("Text", "void set_size(float) property", asFUNCTION(SetTextSize));
     Method("Text", "float get_size() property", asFUNCTION(GetTextSize));
     Method("Text", "void SetWidth(float)", asFUNCTION(SetTextWidth));
+    Method("Text", "void SetTooltip(const string &in)", asFUNCTION(WidgetTooltip));
     Method("Text", "void SetAlign(int)", asFUNCTION(SetTextAlign));
     Method("Text", "void SetFill(bool)", asFUNCTION(SetTextFill));
     Method("Text", "void SetWrap(bool)", asFUNCTION(SetTextWrap));
@@ -1586,6 +1590,21 @@ bool RecordingSwitchToReencode(unsigned reencode, std::string& error) {
 bool RecordingPauseReencode(unsigned reencode, std::string& error) {
     return recording::PauseReencode(plugins::CurrentId(), reencode, error);
 }
+bool RecordingHistoryDropped(unsigned id, int& dropped, int& frames) {
+    history::Source source;
+    dropped = frames = 0;
+    if (!OwnSource(id, source) || !source.frames) return false;
+    dropped = static_cast<int>(source.dropped);
+    frames = static_cast<int>(source.frames);
+    return true;
+}
+std::string RecordingTimeText(double seconds, bool exact) { return exact ? recording::ExactTime(seconds) : recording::ShownTime(seconds); }
+void RecordingShowHistoryFile(unsigned id) {
+    history::Source source;
+    history::Job job;
+    if (OwnSource(id, source)) recording::ShowFile(source.path);
+    else if (history::FindJob(id, job) && !job.there.empty() && OwnSource(static_cast<unsigned>(job.source), source)) recording::ShowFile(job.there);
+}
 int RecordingReencodeStoppedAt(unsigned id) {
     history::Job job;
     history::Source source;
@@ -1662,6 +1681,9 @@ void RegisterRecording() {
            "string &out codec, string &out error)", asFUNCTION(RecordingHistorySource));
     Global("string HistoryAchievement(uint source)", asFUNCTION(RecordingHistoryAchievement));
     Global("int HistoryRank(uint source)", asFUNCTION(RecordingHistoryRank));
+    Global("bool HistoryDropped(uint source, int &out dropped, int &out frames)", asFUNCTION(RecordingHistoryDropped));
+    Global("void ShowHistoryFile(uint sourceOrReencode)", asFUNCTION(RecordingShowHistoryFile));
+    Global("string TimeText(double seconds, bool exact = false)", asFUNCTION(RecordingTimeText));
     Global("string HistoryPreview(uint source)", asFUNCTION(RecordingHistoryPreview));
     Global("array<string>@ HistorySlides(uint source)", asFUNCTION(RecordingHistorySlides));
     Global("bool HistoryReencode(uint reencode, string &out state, string &out path, int &out files, "
@@ -1682,7 +1704,7 @@ void RegisterRecording() {
     Global("bool CancelReencode(uint reencode, string &out error)", asFUNCTION(RecordingCancelReencode));
     Global("bool SwitchToReencode(uint reencode, string &out error)", asFUNCTION(RecordingSwitchToReencode));
     Global("bool PauseReencode(uint reencode, string &out error)", asFUNCTION(RecordingPauseReencode));
-    Global("bool ReencodesPaused()", asFUNCTION(history::StandsStill));
+    Global("bool ReencodesBusy()", asFUNCTION(history::Busy));
     Global("int ReencodeStoppedAt(uint reencode)", asFUNCTION(RecordingReencodeStoppedAt));
     Global("void ShowHistoryFolder(uint source)", asFUNCTION(RecordingShowHistoryFolder));
     Global("bool DeleteSource(uint source, string &out error)", asFUNCTION(RecordingDeleteSource));

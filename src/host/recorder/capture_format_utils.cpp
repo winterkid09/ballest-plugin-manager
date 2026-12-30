@@ -54,6 +54,13 @@ bool NextLowerFramerate(unsigned fps, unsigned& outFps) {
     }
     return false;
 }
+bool LowerFramerateAfter(unsigned fps, unsigned managed, unsigned& outFps) {
+    unsigned next = 0;
+    if (!NextLowerFramerate(fps, next)) return false;
+    for (unsigned lower = 0; managed && next * 10 > managed * 11 && NextLowerFramerate(next, lower);) next = lower;
+    outFps = next;
+    return true;
+}
 
 UINT32 HevcLevel(const Options& options) {
     struct Level { UINT32 idc; uint64_t pictureSize, sampleRate, bitrate; };

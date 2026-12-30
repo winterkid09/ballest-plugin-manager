@@ -135,10 +135,10 @@ const Track& CurrentTrack() {
 }
 }
 namespace recording::inputoverlay {
-bool gOn = false, gOnScreen = false, gHides = false;
+bool gOn = false, gOnScreen = false, gHides = false, gShows = false;
 unsigned gWidth = 0;
-void Frame(bool on, unsigned videoWidth, unsigned, bool screen, bool hideGames) {
-    gOn = on, gWidth = videoWidth, gOnScreen = screen, gHides = hideGames;
+void Frame(bool on, unsigned videoWidth, unsigned, bool screen, Own games) {
+    gOn = on, gWidth = videoWidth, gOnScreen = screen, gHides = games == Own::Hidden, gShows = games == Own::Shown;
 }
 std::shared_ptr<const Timeline> GameTimeline() { return nullptr; }
 }
@@ -606,7 +606,7 @@ void TestStopRules() {
     StartWithRules(-1, -1, "never", 0, false);
     recording::Frame();
     fixture::pb = false;
-    assert(finishes("[info] Attempt discarded: finished in 0:12.345, which is no PB"));
+    assert(finishes("[info] Attempt discarded: finished in 00:12.345000000000001, which is no PB"));
     recording::Frame();
     assert(fixture::logged.empty());
     std::puts("recording_test: runs dropped on pause, free camera, timer and death: ok");
@@ -1184,6 +1184,19 @@ int main() {
     recording::Frame();
     assert(!recording::inputoverlay::gOn);
     recording::gLeaving = false;             // (Shutdown was tried above)
+    // With the recorder off nothing is recorded: during gameplay it is the game's own.
+    {
+        namespace o = recording::inputoverlay;
+        const auto capture = std::exchange(recording::gCapture, nullptr);
+        recording::ShowInputOverlay(recording::gOwner, true, false);
+        recording::Frame();
+        assert(o::gShows && !o::gOn && !o::gOnScreen && !o::gHides);
+        recording::ShowInputOverlay(recording::gOwner, false, true);
+        recording::Frame();
+        assert(!o::gShows && !o::gOn && o::gHides);
+        recording::ShowInputOverlay(recording::gOwner, false, false);
+        recording::gCapture = capture;
+    }
     const auto shows = [&](int owner, bool duringGameplay, bool inRecordings) {
         namespace o = recording::inputoverlay;
         recording::ShowInputOverlay(owner, duringGameplay, inRecordings);

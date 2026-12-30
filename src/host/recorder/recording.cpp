@@ -1,6 +1,7 @@
 #include "recording.hpp"
 #include "hitch_watch.hpp"
 #include "native_capture.hpp"
+#include "run_time.hpp"
 #include "reencode_plan.hpp"
 #include "stall_watch.hpp"
 
@@ -329,10 +330,9 @@ std::wstring Target(const Clip& clip, double time) {
     const std::wstring track = history::CleanName(clip.track);
     const std::wstring player = history::CleanName(steam::PersonaName(steam::OwnSteamId()));
     if (track.empty() || player.empty()) return {};
-    const long long ms = std::llround(time * 1000);
-    wchar_t duration[64];
-    std::swprintf(duration, 64, L"%lld-%02lld-%02lld.%03lld",
-                  ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000);
+    const ExactParts exact = Exact(time);
+    wchar_t duration[80];
+    std::swprintf(duration, 80, L"%lld-%02lld-%hs", exact.hours, exact.minutes, exact.seconds);
     const std::wstring run = history::FolderFor(gPlugin, gAttempt.directory, clip.track) + L"\\Ballest_" + track + L"_" +
                              duration + L"_" + player;
     return history::SourceName(history::FreeRunName(run), gAttempt) + (gAttempt.mp4 ? L".mp4" : L".mkv");
@@ -614,7 +614,7 @@ Verdict Judge(double seconds, bool last) {
 }
 // The log's line for a PB that the output criteria doesn't keep.
 std::string NotKeptText(double seconds) {
-    return "Attempt discarded: finished in " + ClockText(seconds) + ", a PB, but not one the output criteria keeps (" + CriterionText() + ")";
+    return "Attempt discarded: finished in " + ExactTime(seconds) + ", a PB, but not one the output criteria keeps (" + CriterionText() + ")";
 }
 // Ends the attempt in progress when something else is taking it away (the track changed, a new attempt began, the
 // recorder is being removed...): a verdict already judged Keep is still saved (its clip just won't reach as far into
@@ -1023,8 +1023,12 @@ void Frame() {
             width = gCapture->options.width;
             height = gCapture->options.height;
         }
-        // The game's own is both on screen and in recordings, or neither: with one of the two asked for, it gives way.
-        inputoverlay::Frame(overlay, width, height, onScreen, onScreen != recorded);
+        // The game's own is both on screen and in recordings, or neither: with one of the two asked for, it gives way. With the
+        // recorder off there is no recording to keep it out of, so the player gets the game's own rather than the copy.
+        const bool recorderOn = gCapture && !gCapture->finished;
+        inputoverlay::Frame(overlay, width, height, onScreen && recorderOn,
+                            onScreen && !recorderOn ? inputoverlay::Own::Shown
+                            : onScreen != recorded  ? inputoverlay::Own::Hidden : inputoverlay::Own::AsSet);
     }
     if (!gCapture) return;
     if (gCapture->finished || !gCapture->watched) gStallWatch.Reset();
@@ -1098,12 +1102,12 @@ void Frame() {
                 const int medal = localrecords::Medal(race::CurrentTrack().name);
                 gHoldUntil = game::Seconds() + kResultsHoldSeconds + MedalHoldBonus(gPriorMedal, medal);
                 gHoldElapsed = elapsed;
-                hostlog::Write("info", "recorder", "Run finished in " + ClockText(elapsed) + ", a PB the output criteria keeps (" +
+                hostlog::Write("info", "recorder", "Run finished in " + ExactTime(elapsed) + ", a PB the output criteria keeps (" +
                                                        CriterionText() + "); recording its results too");
                 return;
             }
             if (verdict == Verdict::Discard) {
-                End(false, 0, result == Result::PB ? NotKeptText(elapsed) : "Attempt discarded: finished in " + ClockText(elapsed) + ", which is no PB");
+                End(false, 0, result == Result::PB ? NotKeptText(elapsed) : "Attempt discarded: finished in " + ExactTime(elapsed) + ", which is no PB");
                 return;
             }
             return;     // Verdict::Wait: the leaderboard's cutoffs are still coming; try again next frame.

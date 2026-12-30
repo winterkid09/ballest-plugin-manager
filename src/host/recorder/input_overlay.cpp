@@ -113,6 +113,17 @@ Placed PlaceOnVideo(int sourceWidth, int sourceHeight, unsigned videoWidth, unsi
     return {double((static_cast<int>(videoWidth) - w) / 2), double((static_cast<int>(videoHeight) - h) / 2), scale};
 }
 
+namespace {
+double ToLinear(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
+double ToCurve(double v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055; }
+void MakeForCurve(uint8_t* bgra) {
+    const uint8_t alpha = bgra[3];
+    if (alpha == 0 || alpha == 255) return;
+    for (int c = 0; c < 3; ++c)
+        bgra[c] = static_cast<uint8_t>(std::lround(ToCurve(std::min(1.0, ToLinear(bgra[c] / 255.0) * 255 / alpha)) * alpha));
+}
+}
+
 std::vector<std::shared_ptr<const Picture>> Apart(const uint8_t* bgra, unsigned count, unsigned width, unsigned height) {
     std::vector<std::shared_ptr<const Picture>> pictures(count);
     const size_t row = static_cast<size_t>(width) * 4;
@@ -122,7 +133,9 @@ std::vector<std::shared_ptr<const Picture>> Apart(const uint8_t* bgra, unsigned 
             std::memcpy(&picture->bgra[y * row], bgra + (static_cast<size_t>(y) * count + i) * row, row);
         bool any = false;
         for (size_t p = 3; p < picture->bgra.size() && !any; p += 4) any = picture->bgra[p] != 0;
-        if (any) pictures[i] = std::move(picture);
+        if (!any) continue;
+        for (size_t p = 0; p < picture->bgra.size(); p += 4) MakeForCurve(&picture->bgra[p]);
+        pictures[i] = std::move(picture);
     }
     return pictures;
 }

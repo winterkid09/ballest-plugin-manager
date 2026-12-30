@@ -61,9 +61,9 @@ private:
     void doing(const char* what);
     // Lowers the selected frame rate to the next standard one, or further down to the first at or under `most` (0: no such
     // limit; same blocking behavior as lowerResolution()); false, changing nothing, once the rate is already at its floor.
-    bool lowerFramerate(unsigned most);
+    bool lowerFramerate(unsigned attemptManaged);
     // Tries lowerFramerate() first; falls back to lowerResolution() once the rate can't go any lower.
-    void lowerFramerateOrResolution(unsigned most = 0);
+    void lowerFramerateOrResolution(unsigned attemptManaged = 0);
     // Between attempts: carries out the step down an attempt that kept falling behind asked for (CaptureState::lowerNext).
     // True when it did, and the capture has to be rebuilt.
     bool lowerIfDue();
@@ -89,7 +89,7 @@ private:
     int64_t windowStart = 0;
     uint64_t windowSlots = 0, windowBad = 0;
     int behindWindows = 0;                  // of those, how many in a row were behind
-    unsigned managed = 0;                   // the frame rate the last of those showed to be possible, with some to spare
+    unsigned managed = 0;                   // the frame rate the last of those came to
     int64_t stepAt = 0, longestStep = 0;
     const char* longestStepName = "";
     bool diskShort = false;                 // the drive may fill up: said once for the attempt

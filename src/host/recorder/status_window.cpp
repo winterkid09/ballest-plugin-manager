@@ -18,7 +18,7 @@ namespace statuswindow {
 namespace {
 
 constexpr wchar_t kClass[] = L"BallestPluginManagerRecorderStatus";
-constexpr double kClickSlack = 3;                   // units the pointer may move in a click that opens the bar
+constexpr double kLines = 0.6;                      // the opacity of the lines, as in the menu's header
 
 struct Image {
     int width = 0, height = 0;
@@ -29,6 +29,7 @@ struct Source {
     const unsigned char* png = nullptr;
     std::shared_ptr<const recording::intro::Line> text;
     int heightPx = 0, iconPx = 0, padPx = 0, gapPx = 0, capPx = 0, chevronPx = 0, cornerPx = 0;
+    int linesPx = 0, linePx = 0, lineGapPx = 0;     // the lines' length, how thick each is and what is between them
     bool operator==(const Source&) const = default;
 };
 
@@ -190,16 +191,22 @@ Image Compose(const Source& s) {
     Image image;
     const double shrink = s.text && s.text->cap > 0 ? s.text->cap / s.capPx : 0;        // the line's pixels per one here
     const int textWidth = shrink > 0 ? static_cast<int>(std::ceil(s.text->width / shrink)) : 0;
+    // Each part, with the gap before it where something stands before it.
+    const int left = s.padPx + s.iconPx + (s.iconPx && textWidth ? s.gapPx : 0), right = left + textWidth + s.linesPx;
     image.height = s.heightPx;
-    image.width = 2 * s.padPx + s.iconPx + (textWidth ? s.gapPx + textWidth : 0) + (s.chevronPx ? s.gapPx + s.chevronPx : 0);
+    image.width = right + (s.chevronPx ? s.gapPx + s.chevronPx : 0) + s.padPx;
     image.pixels.resize(static_cast<std::size_t>(image.width) * image.height);
     for (int y = 0; y < image.height; ++y)
         for (int x = 0; x < image.width; ++x)
             image.pixels[static_cast<std::size_t>(y) * image.width + x] =
                 Grey(0, placement::kBar.opacity * Rounded(x, y, image.width, image.height, s.cornerPx));
-    Paste(image, gIcon, s.iconPx, s.padPx);
+    if (s.iconPx) Paste(image, gIcon, s.iconPx, s.padPx);
+    const int first = (image.height - 2 * s.linePx - s.lineGapPx) / 2;
+    for (int y = 0; s.linesPx && y < s.linePx; ++y)
+        for (int x = left; x < right; ++x)
+            for (const int line : {first + y, first + s.linePx + s.lineGapPx + y})
+                Blend(image.pixels[static_cast<std::size_t>(line) * image.width + x], Grey(1, kLines));
     // The capitals in the middle of its height.
-    const int left = s.padPx + s.iconPx + s.gapPx;
     const double baseline = (image.height + s.capPx) / 2.0;
     for (int y = 0; textWidth && y < image.height; ++y)
         for (int x = 0; x < textWidth; ++x)
@@ -237,7 +244,7 @@ int Pixels(double units, double scale, int least) { return std::max(least, stati
 void Update(const View& view) {
     RECT client{};
     POINT origin{0, 0};
-    const bool usable = view.visible && view.png && view.scale > 0 && view.game && IsWindow(view.game) &&
+    const bool usable = view.visible && (view.png || view.text || view.lines) && view.scale > 0 && view.game && IsWindow(view.game) &&
                         IsWindowVisible(view.game) && !IsIconic(view.game) && GetClientRect(view.game, &client) &&
                         client.right > 0 && client.bottom > 0 && ClientToScreen(view.game, &origin);
     if (!usable) {
@@ -250,15 +257,20 @@ void Update(const View& view) {
     source.png = view.png;
     source.text = view.text;
     source.heightPx = Pixels(bar.height, view.scale, 12);
-    source.iconPx = Pixels(bar.iconSize, view.scale, 8);
+    source.iconPx = view.png ? Pixels(bar.iconSize, view.scale, 8) : 0;
     source.padPx = Pixels(bar.padding, view.scale, 2);
     source.gapPx = Pixels(bar.gap, view.scale, 1);
     source.capPx = Pixels(bar.textSize, view.scale, 6);     // (the game's font: its capitals are as tall as its size says)
     source.chevronPx = view.chevron ? Pixels(bar.chevron, view.scale, 6) : 0;
     source.cornerPx = Pixels(bar.corner, view.scale, 0);
+    if (view.lines) {
+        source.linesPx = Pixels(placement::kLinesWidth, view.scale, 20);
+        source.linePx = Pixels(1, view.scale, 1);
+        source.lineGapPx = Pixels(placement::kLinesGap, view.scale, 1);
+    }
     bool changed = !gHaveImage || !(source == gSource);
     if (changed) {
-        if (!Decoded(view.png, view.pngSize, source.iconPx, gIconPng, gIconPx, gIcon) ||
+        if ((view.png && !Decoded(view.png, view.pngSize, source.iconPx, gIconPng, gIconPx, gIcon)) ||
             (view.chevron && !Decoded(view.chevron, view.chevronSize, source.chevronPx, gChevronPng, gChevronPx, gChevron))) {
             Hide();
             return;
@@ -299,7 +311,7 @@ Grab Drag(bool allowed, HWND game, double scale, double* x, double* y) {
         gPressedAt = mouse;
         gGrabbedAt = {mouse.x - gAt.x, mouse.y - gAt.y};
     }
-    const int most = Pixels(kClickSlack, scale, 2);
+    const int most = Pixels(placement::kClickSlack, scale, 2);
     gDragging = gDragging || std::abs(mouse.x - gPressedAt.x) > most || std::abs(mouse.y - gPressedAt.y) > most;
     if (!gDragging) return Grab::None;
     *x = (placement::Inside(mouse.x - gGrabbedAt.x - origin.x, gImage.width, client.right) + gImage.width / 2.0) / scale;

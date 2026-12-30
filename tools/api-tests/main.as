@@ -727,7 +727,7 @@ void RegisterCore()
     Add("core", "Open full log", "Log::OpenFile", function() {
         return "SKIP: opens the player's external log viewer; checked by hand";
     });
-    Add("core", "Recording history", "Recording::HistoryVersion,Recording::HistorySources,Recording::HistoryReencodes,Recording::HistorySource,Recording::HistoryAchievement,Recording::HistoryRank,Recording::HistoryPreview,Recording::HistorySlides,Recording::HistoryReencode,Recording::HistorySettings,Recording::ReencodeProgress,Recording::Reencode,Recording::RetryReencode,Recording::ResumeReencodes,Recording::SaveSource,Recording::DeleteSource,Recording::DeleteReencode,Recording::CancelReencode,Recording::SwitchToReencode,Recording::PauseReencode,Recording::ReencodesPaused,Recording::ReencodeStoppedAt,Recording::KeepSources", function() {
+    Add("core", "Recording history", "Recording::HistoryVersion,Recording::HistorySources,Recording::HistoryReencodes,Recording::HistorySource,Recording::HistoryAchievement,Recording::HistoryRank,Recording::HistoryPreview,Recording::HistorySlides,Recording::HistoryReencode,Recording::HistorySettings,Recording::ReencodeProgress,Recording::Reencode,Recording::RetryReencode,Recording::ResumeReencodes,Recording::SaveSource,Recording::DeleteSource,Recording::DeleteReencode,Recording::CancelReencode,Recording::SwitchToReencode,Recording::PauseReencode,Recording::ReencodesBusy,Recording::ReencodeStoppedAt,Recording::KeepSources", function() {
         // This plugin never records, and another plugin's recordings are not its to see.
         if (Recording::HistoryVersion() == 0) return "Recording::HistoryVersion returned 0";
         if (Recording::HistorySources().length() != 0 || Recording::HistoryReencodes(1).length() != 0)
@@ -768,7 +768,7 @@ void RegisterCore()
         int percent = -1, part = -1, parts = -1, attempt = -1;
         if (Recording::ReencodeProgress(running, percent, part, parts, attempt) || running != 0 || percent != 0)
             return "Recording::ReencodeProgress reported a re-encode that is not this plugin's";
-        if (Recording::ReencodesPaused()) return "Recording::ReencodesPaused, with nothing paused";
+        if (Recording::ReencodesBusy()) return "Recording::ReencodesBusy, with nothing to re-encode";
         if (Recording::KeepSources(0, 0, 0, 0, 0, 0, -1)) return "Recording::KeepSources took a negative size";
         if (!Recording::KeepSources(1, 2, 3, 4, 5, 6, 7)) return "Recording::KeepSources refused valid sizes";
         if (Recording::ResumeReencodes() != 0) return "Recording::ResumeReencodes resumed something";

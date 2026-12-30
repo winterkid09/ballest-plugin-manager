@@ -106,6 +106,7 @@ struct Clip {
     int64_t clockAt = 0;    // when the race clock started, by CaptureClock (0: not yet)
     int64_t countdown = -1; // how far into the recording that was, in 100 ns units (-1: not known)
     bool introWanted = false;                               // re-encodes open with it, not only the history shows it
+    uint64_t frames = 0, dropped = 0;                       // how many it should have, and how many of those are missing
     double expected = 0;    // the longest the recording is expected to get, in seconds (ExpectedSeconds), 0: unknown
 };
 struct Command {

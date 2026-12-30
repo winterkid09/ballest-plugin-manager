@@ -12,11 +12,12 @@
 namespace statuswindow {
 struct View {
     HWND game = nullptr;
-    const unsigned char* png = nullptr;     // the picture, as a PNG; must stay valid (it is compared by address)
+    const unsigned char* png = nullptr;     // the picture, as a PNG; must stay valid (it is compared by address); null: none
     std::size_t pngSize = 0;
     const unsigned char* chevron = nullptr; // the same for the chevron; null for a bar without
     std::size_t chevronSize = 0;
     std::shared_ptr<const recording::intro::Line> text;     // (compared by address too)
+    bool lines = false;                     // the two lines that drag a menu, in the text's place
     double scale = 1;                       // pixels per UI unit
     double x = 0, y = 0;                    // the middle of its top edge in the game window, in UI units
     bool visible = false;

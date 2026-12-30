@@ -170,8 +170,8 @@ void TestWrapping() {
 
 // What the run achieved: beside the player as the drawing has it, above when it would meet the maker, never over either.
 void TestRun() {
-    assert(intro::TimeText(53.552) == L"00:53.552" && intro::TimeText(12.3966) == L"00:12.397" && intro::TimeText(0) == L"00:00.000");
-    assert(intro::TimeText(754.0009) == L"12:34.001" && intro::TimeText(3723.004) == L"1:02:03.004");
+    assert(intro::TimeText(53.552) == L"00:53.552" && intro::TimeText(12.3966) == L"00:12.396" && intro::TimeText(0) == L"00:00.000");
+    assert(intro::TimeText(754.0009) == L"12:34.000" && intro::TimeText(3723.004) == L"1:02:03.004");
     // A green disc as the icons have it, 240 of 256, see-through around it.
     Image disc = Plain(256, 256, 0, 200, 0);
     for (int y = 0; y < 256; ++y)

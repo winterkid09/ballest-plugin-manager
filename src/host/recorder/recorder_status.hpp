@@ -6,7 +6,8 @@
 // keep up. Active: an attempt is being captured. Ready: enabled, healthy and idle. The actual reason behind
 // "warning"/"not recording" is never shown here (it goes to the debug log instead).
 // It is in the header of the recorder plugin's menu (UI::Window.ShowRecorderStatus). While that menu is collapsed, or there
-// is none, it is a bar above the game's timer, or where the player dragged it. The bar is drawn by a window of its own (see
+// is none, it is a bar above the game's timer, or where the player dragged it. A menu whose header doesn't show the status has
+// a bar without it too: the lines that drag it, or its text where it can't be dragged. The bar is drawn by a window of its own (see
 // status_window.hpp), never into the game's own surface, so it is not in the recorded video.
 namespace recstatus {
 struct Shown {
@@ -14,6 +15,11 @@ struct Shown {
 };
 Shown Now();        // as of this frame, for the menu's header
 void Frame();       // every frame, after recording::Frame; a change of status shows at once, the rest refreshes each second
-void ShowDuringGameplay(bool on);                // the bar; false: only while the cursor is shown (on until called)
+void ShowDuringGameplay(bool on);                // the bar; false: only while the cursor is shown and its menu collapsed
+// How the menu's header has to draw a word so that it looks as it does in the bar: at which font size, how wide (0: not
+// known, the word was never drawn), and how much lower than the middle of a line `lineHeight` tall.
+double TextSize();
+double TextWidth(const std::string& word);
+double TextShift(double lineHeight);
 void Shutdown();    // takes the window down (the host stopped)
 }

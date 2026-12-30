@@ -39,6 +39,7 @@ struct Source {
     int rank = 0;                       // Clip::rank; also 0 for one recorded before it was kept
     int64_t countdown = -1;             // Clip::countdown
     bool keep = false;                  // the player asked for its file (Keep)
+    uint64_t frames = 0, dropped = 0;   // Clip::frames; 0 for one recorded before they were kept
 };
 // A finished try at a file that has to get under the cap: `size` is what the search goes by, `bytes` the size of its file
 // (`<source's name>.job<id>.fit<n>.mp4`, n from 1). With it, a re-encode the closing game interrupted goes on with the next try.
@@ -67,6 +68,7 @@ struct Job {
     std::vector<Try> tries;             // of the file being made, in order
     unsigned crashes = 0;               // times the game ended without closing normally while it ran
     bool paused = false;                // by the player (Pause): it waits until they start it again, also in a later session
+    bool held = false;                  // it was waiting when another was paused, and waits until the player starts one of them
     int reached = -1;                   // how far its try was, in thousandths, while it stands still (Turn::GiveWay); else -1
 };
 // A re-encode stopped this many times by the game crashing is not started by itself again: it may be the cause.
@@ -192,10 +194,11 @@ bool Cancelled(uint64_t job);
 // Makes a queued or paused re-encode the next one, before all others, and asks the one whose turn it is to stand still and
 // wait right behind it (Progress::stop). The queue moves again if it stood still. False, with the reason, when `job` isn't queued.
 bool SwitchTo(uint64_t job, std::string& error);
-// The player wants quiet: the re-encode whose turn it is stands still where it is, and nothing else starts either, until
-// SwitchTo starts one or no paused one is left. False, with the reason, when it isn't this one's turn.
+// The player wants quiet: the re-encode whose turn it is stands still where it is, and those waiting behind it don't start
+// either, until SwitchTo starts one or no paused one is left. One asked for later doesn't wait for them. False, with the
+// reason, when it isn't this one's turn.
 bool Pause(uint64_t job, std::string& error);
-bool StandsStill();                     // the queue does, because of that
+bool Busy();                            // a new re-encode would have to wait: one runs, or another goes first
 // A re-encode has waited long for memory: those that stand still in the middle of a try give that try up.
 void LetGoOfMemory();
 // Queued re-encodes left by an earlier session that nothing runs yet, oldest first; each is given out once. Those whose
@@ -217,24 +220,17 @@ Progress& Current();
 // A race is on (the game thread keeps this current): re-encodes pause or slow down while it is. It belongs to no recorder:
 // a re-encode goes on, and still makes way for races, when the recorder that made its source has been turned off.
 std::atomic<bool>& RunActive();
-// The game closes once the re-encodes are done (close_guard.hpp): they no longer make way for a race.
-std::atomic<bool>& FinishingUp();
-// The player lets the re-encodes finish before the game closes: sets that, and starts what was paused in the middle.
-void FinishUp();
-bool MakeWay();                         // a race is on, and re-encodes pause or slow down for it
 
 // --- closing the game ---------------------------------------------------------------------------------------------------
 struct Unfinished {
     unsigned unsaved = 0;               // sources only in memory, or not completely written yet
-    unsigned writing = 0;               // those of them being written now
-    uint64_t bytes = 0;                 // of the ones in memory
-    std::string unsavedNames;           // "Park (0:27.184), ..." of the first few
-    // Re-encodes. One the player paused only counts, as queued, when closing loses its unfinished try; while the queue stands
-    // still for it, the others only count along with such a one.
-    unsigned running = 0, queued = 0;
-    int reached = -1;                   // Job::reached of the furthest of the queued ones
+    unsigned underWay = 0;              // re-encodes in the middle of a file, standing still or not
 };
 Unfinished Pending();
+// The game is closing: the re-encode under way stands still at its next frame, and no other starts. Resume: it stays open.
+void StopForClosing();
+void Resume();
+bool Running();                         // a re-encode still has its turn
 bool Used();                            // there is anything in the history
 // Writes every source held in memory to disk, waits for those being written for as long as the disk takes them, and writes
 // the held tries of re-encodes. False with the reason if a source failed.

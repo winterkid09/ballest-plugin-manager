@@ -38,6 +38,11 @@ bool NextLowerResolution(unsigned width, unsigned height, unsigned& outWidth, un
 // of them below the given rate; false, leaving the output alone, when none is smaller (the rate is already at or
 // under 60, the floor): the caller falls through to NextLowerResolution instead.
 bool NextLowerFramerate(unsigned fps, unsigned& outFps);
+// The step down after an attempt at `fps` that only managed `managed` frames a second (0: not known). Rates far above that are
+// skipped, since each would spoil another attempt. An attempt at a rate far too high manages less than a lower one would have
+// (a frame that comes too late costs the next one its place too), so the rate just above is still tried: 240 fps that came to 117
+// says little against 120.
+bool LowerFramerateAfter(unsigned fps, unsigned managed, unsigned& outFps);
 
 // An AAC-LC frame covers 1024 samples; packets are stamped by counting frames, not by the encoder's timestamps.
 int64_t AacFrameTime(uint64_t frames);

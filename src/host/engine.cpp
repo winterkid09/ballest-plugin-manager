@@ -277,12 +277,12 @@ bool IsLive(Obj o) {
 
 Weak MakeWeak(Obj fresh) {
     if (!IsLive(fresh)) return {};
-    return {fresh, At<int32_t>(fresh, layout::kUObjectArrayIndexOffset)};
+    return {fresh, At<int32_t>(fresh, layout::kUObjectArrayIndexOffset), At<uint64_t>(fresh, layout::kUObjectNameOffset)};
 }
 
 Obj Get(const Weak& w) {
     if (!w.o || w.index < 0 || w.index >= NumObjects()) return nullptr;
-    return ObjectAt(w.index) == w.o ? w.o : nullptr;
+    return ObjectAt(w.index) == w.o && At<uint64_t>(w.o, layout::kUObjectNameOffset) == w.name ? w.o : nullptr;
 }
 
 Obj FindClass(const std::string& name) {
