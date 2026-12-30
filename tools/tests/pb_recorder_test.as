@@ -35,6 +35,13 @@ void TestClipKey()
     clipKey = Input::None;
 }
 
+void TestRunTitle()
+{
+    if (RunTitle(false, "", 27.184) != "00:27.184") Fail("A run is called " + RunTitle(false, "", 27.184));
+    if (RunTitle(true, "", 0) != "Clip" || RunTitle(true, "Save", 0) != "Save") Fail("A clip that never finished is called " + RunTitle(true, "", 0));
+    if (RunTitle(true, "Save", 27.184) != "Save, 00:27.184") Fail("A finished clip is called " + RunTitle(true, "Save", 27.184));
+}
+
 void Test()
 {
     TestAutoBoxes();
@@ -43,6 +50,7 @@ void Test()
     TestAtLaunch(true, false);
     TestAtLaunch(true, true);
     TestClipKey();
+    TestRunTitle();
     width = 1920;
     height = 1080;
     fps.value = 60;

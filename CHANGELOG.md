@@ -12,6 +12,7 @@ Shown in the game as 0.40.7.6.
 
 - `Recording::RequestClip`: keeps the run being recorded however it ends, with its source. `Recording::HistoryClip` tells such a
   run from the others, and `host:achievement-clip.png` is its icon.
+  `RenameClip` and `ClipName`: the player's own name for one.
 - The title card has the day of the run in its upper right corner, as 2026-12-28.
 - The title card says "Former WR" for a world record that has been beaten by the time the re-encode starts.
 - The title card of a run in the Daily challenge has a calendar icon before the map's name.

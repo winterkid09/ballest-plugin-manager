@@ -223,7 +223,8 @@ void WriteFileLocked() {
                 (s.board.empty() ? "" : ",\"board\":" + Quote(s.board)) +
                 (s.frames ? ",\"frames\":" + std::to_string(s.frames) + ",\"dropped\":" + std::to_string(s.dropped) : "") +
                 (s.map.empty() ? "" : ",\"map\":" + Quote(s.map)) + (s.daily.empty() ? "" : ",\"daily\":" + Quote(s.daily)) +
-                (s.locked ? ",\"locked\":1" : "") + (s.keep ? ",\"keep\":1" : "") + (s.clip ? ",\"clip\":1" : "") + (s.countdown < 0 ? "" : ",\"countdown\":" + std::to_string(s.countdown)) +
+                (s.locked ? ",\"locked\":1" : "") + (s.keep ? ",\"keep\":1" : "") + (s.clip ? ",\"clip\":1" : "") +
+                (s.name.empty() ? "" : ",\"name\":" + Quote(s.name)) + (s.countdown < 0 ? "" : ",\"countdown\":" + std::to_string(s.countdown)) +
                 ",\"options\":" + Write(s.options) + "}";
     }
     text += "],\"reencodes\":[";
@@ -305,6 +306,7 @@ void LoadLocked() {
             s.keep = Number(v, "keep") != 0;
             s.daily = v.Str("daily");
             s.clip = Number(v, "clip") != 0;
+            s.name = v.Str("name");
             s.locked = Number(v, "locked") != 0;
             s.map = v.Str("map");
             s.frames = Number(v, "frames");
@@ -1315,6 +1317,26 @@ bool SetLocked(uint64_t id, bool locked) {
         std::lock_guard queue(gQueueLock);
         if (gToCancel.erase(id) && Current().stop == id && !j->paused) Current().stop = 0;      // just in time
     }
+    ChangedLocked();
+    return true;
+}
+bool RenameClip(uint64_t source, const std::string& name) {
+    constexpr size_t kMost = 100;
+    std::string text;
+    size_t characters = 0;
+    for (const char c : name) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte < ' ' || byte == 0x7F || (c == ' ' && text.empty())) continue;
+        if ((byte & 0xC0) != 0x80 && ++characters > kMost) break;       // (not inside a character)
+        text += c;
+    }
+    while (!text.empty() && text.back() == ' ') text.pop_back();
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    Source* s = SourceAt(source);
+    if (!s || !s->clip) return false;
+    if (s->name == text) return true;
+    s->name = text;
     ChangedLocked();
     return true;
 }

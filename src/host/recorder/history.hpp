@@ -43,6 +43,7 @@ struct Source {
     int64_t countdown = -1;             // Clip::countdown
     bool keep = false;                  // the player asked for its file (Keep)
     bool clip = false;                  // Clip::clip: `keep` is set too, and `time` is 0 for a run that never finished
+    std::string name;                   // the player's for a clip (RenameClip), "" without one
     bool locked = false;                // by the player (SetLocked): its file is never deleted
     uint64_t frames = 0, dropped = 0;   // Clip::frames; 0 for one recorded before they were kept
 };
@@ -182,6 +183,9 @@ bool MayDrop(uint64_t source);
 bool Drops(uint64_t job);               // cancelling this queued re-encode deletes its source: no other one still needs it
 // The player locked a source (its file is never deleted) or a re-encode (neither cancelled nor deleted), or unlocked it.
 bool SetLocked(uint64_t sourceOrJob, bool locked);
+// The player's name for a clip, without spaces round it and cut to 100 characters; "" takes it away. Its files keep theirs. False
+// for a recording that is no clip.
+bool RenameClip(uint64_t source, const std::string& name);
 // The player asked for this source's file: MayDelete says no from now on. They can still delete it themselves.
 void Keep(uint64_t source);
 

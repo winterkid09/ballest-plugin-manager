@@ -469,6 +469,13 @@ then), nor finished: the seconds `HistorySource` gives are 0 for one that ended 
 --
 if (Recording::HistoryClip(sources[0])) window.AddImage("host:achievement-clip.png", 20, 20);
 
+== Recording::RenameClip Recording::ClipName
+The player's own name for a clip (`HistoryClip`), "" while it has none. `RenameClip` cuts it to 100 characters; "" takes the name
+away. The clip's files keep their names. False for a recording that is no clip. Requires a host newer than 0.40.7.6.
+--
+if (nameInput.Submitted()) Recording::RenameClip(sources[0], nameInput.text);
+Log::Info("Clip: " + Recording::ClipName(sources[0]));
+
 == Recording::HistoryMaps
 The maps with recordings that have not all been deleted, the one raced last first. A Daily challenge counts as a map of its own
 (`Recording::HistoryDaily`), here and in the functions below. Each is given as the id of one of its recordings,

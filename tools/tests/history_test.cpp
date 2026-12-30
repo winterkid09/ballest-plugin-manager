@@ -989,10 +989,17 @@ void KeepSizes() {
     const uint64_t scissors = history::AddSource(kPlugin, clip, Settings());
     history::SourceOnDisk(scissors, clip.target, 1000);
     assert(!history::MayDelete(scissors) && !SourceOf(gold).clip);
+    // Only a clip can be named, and a long name is cut between characters.
+    std::string longest;
+    for (int i = 0; i < 100; ++i) longest += "\u00c4";
+    assert(!history::RenameClip(gold, "Gold") && SourceOf(gold).name.empty() && !history::RenameClip(12345, "Nothing"));
+    assert(history::RenameClip(scissors, longest + "\u00c4 more") && SourceOf(scissors).name == longest);
+    assert(history::RenameClip(scissors, "   ") && SourceOf(scissors).name.empty());
+    assert(history::RenameClip(scissors, "  My \"best\"\n sh\u00f6t ") && SourceOf(scissors).name == "My \"best\" sh\u00f6t");
     std::string file = Read(kDir + L"\\recordings.json");
     history::ReloadForTest();
     history::SetKeepSizes(kPlugin, sizes);
-    assert(!history::MayDelete(scissors) && SourceOf(scissors).clip && !SourceOf(gold).clip);
+    assert(!history::MayDelete(scissors) && SourceOf(scissors).clip && !SourceOf(gold).clip && SourceOf(scissors).name == "My \"best\" sh\u00f6t");
     assert(SourceOf(gold).achievement == A::Gold && history::MayDelete(gold) && SourceOf(gold).rank == 0);
     assert(!history::MayDelete(asked) && SourceOf(asked).keep && !SourceOf(gold).keep);
     assert(SourceOf(placed).board == "Map_\"Test\"_01" && SourceOf(gold).board.empty());

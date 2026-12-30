@@ -1547,6 +1547,14 @@ bool RecordingHistoryClip(unsigned id) {
     history::Source source;
     return OwnSource(id, source) && source.clip;
 }
+std::string RecordingClipName(unsigned id) {
+    history::Source source;
+    return OwnSource(id, source) ? source.name : "";
+}
+bool RecordingRenameClip(unsigned id, const std::string& name) {
+    history::Source source;
+    return OwnSource(id, source) && history::RenameClip(id, name);
+}
 std::string RecordingHistoryPreview(unsigned id) {
     history::Source source;
     return OwnSource(id, source) ? history::Utf8(history::Preview(id)) : "";
@@ -1773,6 +1781,8 @@ void RegisterRecording() {
     Global("int HistoryRank(uint source)", asFUNCTION(RecordingHistoryRank));
     Global("string HistoryDaily(uint source)", asFUNCTION(RecordingHistoryDaily));
     Global("bool HistoryClip(uint source)", asFUNCTION(RecordingHistoryClip));
+    Global("string ClipName(uint source)", asFUNCTION(RecordingClipName));
+    Global("bool RenameClip(uint source, const string &in name)", asFUNCTION(RecordingRenameClip));
     Global("bool HistoryDropped(uint source, int &out dropped, int &out frames)", asFUNCTION(RecordingHistoryDropped));
     Global("void ShowHistoryFile(uint sourceOrReencode)", asFUNCTION(RecordingShowHistoryFile));
     Global("string TimeText(double seconds, bool exact = false)", asFUNCTION(RecordingTimeText));
