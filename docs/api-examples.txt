@@ -471,7 +471,7 @@ if (Recording::HistoryClip(sources[0])) window.AddImage("host:achievement-clip.p
 
 == Recording::RenameClip Recording::ClipName
 The player's own name for a clip (`HistoryClip`), "" while it has none. `RenameClip` cuts it to 100 characters; "" takes the name
-away. The clip's files keep their names. False for a recording that is no clip. Requires a host newer than 0.40.7.6.
+away. The clip's files keep their names. False for a recording that is no clip. Requires a host newer than 0.40.7.
 --
 if (nameInput.Submitted()) Recording::RenameClip(sources[0], nameInput.text);
 Log::Info("Clip: " + Recording::ClipName(sources[0]));
