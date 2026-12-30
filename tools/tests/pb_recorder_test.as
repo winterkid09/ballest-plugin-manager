@@ -15,9 +15,22 @@ void TestStopTime(const string &in choice, const string &in box, const string &i
     if (stopTimeKey != now) Fail("The timer limit stored as '" + choice + "', Auto '" + box + "' is " + stopTimeKey + ", not " + now);
 }
 
+// At launch the recorder is what "Start recorder at game launch" says, however it was left.
+void TestAtLaunch(bool setting, bool left)
+{
+    StartAtLaunch = setting;
+    RecorderEnabled = left;
+    SetAtLaunch();
+    if (RecorderEnabled != setting) Fail("Start recorder at game launch " + setting + ", left " + left + ": the recorder is " + RecorderEnabled);
+}
+
 void Test()
 {
     TestAutoBoxes();
+    TestAtLaunch(false, true);
+    TestAtLaunch(false, false);
+    TestAtLaunch(true, false);
+    TestAtLaunch(true, true);
     width = 1920;
     height = 1080;
     fps.value = 60;
