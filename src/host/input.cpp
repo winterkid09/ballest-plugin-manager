@@ -80,11 +80,8 @@ GetStateFn Loader() {
 // XINPUT_GAMEPAD_* button bits, in the order of the Pad* keys from kPadA.
 constexpr WORD kPadBits[] = {0x1000, 0x2000, 0x4000, 0x8000, 0x0100, 0x0200, 0, 0, 0x0040, 0x0080, 0x0020, 0x0010,
                              0x0001, 0x0002, 0x0004, 0x0008};
-// Down past the first, up again only below the second: a trigger or stick resting right at a single threshold would be pressed
-// anew many times a second.
-struct Range { int press, release; };
-constexpr Range kTrigger{60, 25};       // of 255
-constexpr Range kStick{16384, 11000};   // of 32767; half way: a deliberate push, as a key press
+constexpr int kTriggerThreshold = 30;   // XINPUT_GAMEPAD_TRIGGER_THRESHOLD
+constexpr int kStickThreshold = 16384;  // half way: a deliberate push, as a key press
 
 void ReadPads(bool* down) {
     GetStateFn getState = Loader();
@@ -92,9 +89,6 @@ void ReadPads(bool* down) {
     const ULONGLONG now = GetTickCount64();
     const bool rescan = now >= gNextPadScan;
     if (rescan) gNextPadScan = now + 2000;
-    const auto past = [&](int value, Range range, int key) {
-        if (value > (gDown[key] ? range.release : range.press)) down[key] = true;
-    };
     for (DWORD pad = 0; pad < 4; ++pad) {
         if (!gPadPresent[pad] && !rescan) continue;
         PadState s{};
@@ -102,12 +96,12 @@ void ReadPads(bool* down) {
         if (!gPadPresent[pad]) continue;
         for (int i = 0; i < 16; ++i)
             if (kPadBits[i] && (s.buttons & kPadBits[i])) down[kPadA + i] = true;
-        past(s.leftTrigger, kTrigger, kPadLT);
-        past(s.rightTrigger, kTrigger, kPadRT);
-        past(s.thumbLY, kStick, kPadStickUp);
-        past(-s.thumbLY, kStick, kPadStickDown);
-        past(-s.thumbLX, kStick, kPadStickLeft);
-        past(s.thumbLX, kStick, kPadStickRight);
+        if (s.leftTrigger > kTriggerThreshold) down[kPadLT] = true;
+        if (s.rightTrigger > kTriggerThreshold) down[kPadRT] = true;
+        if (s.thumbLY > kStickThreshold) down[kPadStickUp] = true;
+        if (s.thumbLY < -kStickThreshold) down[kPadStickDown] = true;
+        if (s.thumbLX < -kStickThreshold) down[kPadStickLeft] = true;
+        if (s.thumbLX > kStickThreshold) down[kPadStickRight] = true;
     }
 }
 

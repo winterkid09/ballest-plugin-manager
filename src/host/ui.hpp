@@ -222,7 +222,11 @@ struct Window {
     bool upward = false;                        // it opened upwards: its handle is along the bottom, and stays where the bar was
     bool wasOnScreen = false;
     std::string shownStatus, shownStatusPicture;
-    double shownStatusWidth = 0, shownStatusShift = 0;
+    double shownStatusWidth = 0, shownStatusShift = 0, shownStatusIndent = 0;
+    // What its header is moved by to have the picture exactly where the collapsed bar has it, opened down and up, and when
+    // that is measured next.
+    double headerX[2]{}, headerY[2]{}, measuredX = -1, measuredY = -1;
+    int measureIn = 0;
     bool listOpen = false, listWasOpen = false; // one of its dropdowns shows its list, which may reach past the window
     float moveX = 0, moveY = 0;
     float keepX = 0, keepY = 0;                 // what holding it inside the screen adds, as last applied
@@ -230,7 +234,7 @@ struct Window {
     float placedX = 0, placedY = 0;             // its slot's position as last set
     bool placed = false;
     bool chevronPressed = false, handleLit = false;
-    eng::Weak body, handleBox, handleGrip, handleLines, chevron, chevronIcon, statusIcon, statusText, statusRoom;
+    eng::Weak body, handleBox, handleGrip, handleLines, chevron, chevronIcon, handleRow, statusIcon, statusText, statusRoom;
     float screenWidth = 0, screenHeight = 0;    // fraction of the screen covered, centred; 0 = fit the content
     float rectWidth = 0, rectHeight = 0;        // SetRect: a fixed size in pixels (0 = fit the content)
     bool rectPending = false;                   // SetRect on a built window: moved and sized in place, not rebuilt

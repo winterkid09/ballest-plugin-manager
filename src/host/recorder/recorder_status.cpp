@@ -135,6 +135,18 @@ double TextWidth(const std::string& word) {
     const auto it = gWords.find(word);
     return it != gWords.end() && it->second->cap > 0 ? it->second->width * placement::kBar.textSize / it->second->cap : 0;
 }
+double TextIndent(const std::string& word) {
+    const auto it = gWords.find(word);
+    return it != gWords.end() && it->second->cap > 0 ? it->second->indent * placement::kBar.textSize / it->second->cap : 0;
+}
+bool BarPicture(const ui::Window& menu, const std::string& word, double* x, double* y) {
+    statuswindow::View view;
+    view.game = static_cast<HWND>(game::WindowHandle());
+    view.text = TextOf(word);
+    view.scale = Scale(view.game);
+    Place(&menu, &view.x, &view.y);
+    return statuswindow::PictureAt(view, x, y);
+}
 double TextShift(double lineHeight) {
     if (gCap <= 0 || lineHeight <= 0) return 0;
     return lineHeight / 2 - (gBaseline - gCap / 2) * placement::kBar.textSize / gCap;

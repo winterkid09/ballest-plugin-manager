@@ -27,7 +27,8 @@ void Until(const std::function<bool()>& done) {
 }
 
 // Encodes a moving picture as this job, calling `at` before each frame; the file, or nothing when it was given up.
-Bytes Encode(uint64_t job, const std::function<void(int)>& at = {}) {
+Bytes Encode(uint64_t job, const std::function<void(int)>& at = {}, const std::shared_ptr<KeptFrames>& kept = {},
+             int frames = kFrames) {
     const Runtime runtime;
     history::Turn turn(job);
     if (history::Cancelled(job)) return {};
@@ -44,17 +45,18 @@ Bytes Encode(uint64_t job, const std::function<void(int)>& at = {}) {
     options.audioCodec = AudioCodec::Mp3;
     options.audioBitrate = 128000;
     options.encoderThreads = 2;
+    options.kept = kept;
     ComPtr<BufferedStream> out;
     out.Attach(new BufferedStream(1000000, 0, 0, true));
     try {
         {
             Encoder encoder(options, out.Get(), 0, SvtAv1Mode::Offline, 40, true);
-            for (int i = 0; i < kFrames; ++i) {
-                history::Current().permille = static_cast<unsigned>(i * 1000 / kFrames);
+            for (int i = 0; i < frames; ++i) {
+                history::Current().permille = static_cast<unsigned>(i * 1000 / frames);
                 if (at) at(i);
                 YieldToRun(encoder);
                 assert(history::Current().job == job && JobOf(job).state == JS::Running && JobOf(job).reached == -1);
-                assert(history::Current().permille == static_cast<unsigned>(i * 1000 / kFrames));
+                assert(history::Current().permille == static_cast<unsigned>(i * 1000 / frames));
                 Bytes frame(320 * 180 * 3 / 2, 128);
                 for (int y = 0; y < 180; ++y)
                     for (int x = 0; x < 320; ++x) frame[static_cast<size_t>(y * 320 + x)] = static_cast<uint8_t>(16 + (x * 3 + y * 5 + i * 7) % 200);
@@ -210,6 +212,44 @@ int main() {
         one.join();
         two.join();
         assert(made == whole && other == whole);
+    }
+    // The game closes for good: the next session's encoder goes on after the frames that were finished, also after a second time.
+    {
+        const std::wstring path = kDir + L"\\clip.frames";
+        DeleteFileW(path.c_str());
+        constexpr int kLong = 260;
+        const uint64_t job = add();
+        std::vector<int64_t> last;
+        for (const int stopAt : {kLong - 60, kLong - 10}) {
+            const auto kept = last.empty() ? KeepFrames(job, path, "key") : std::make_shared<KeptFrames>(path, "key");
+            assert(kept->Last() == (last.empty() ? -1 : last.back()));
+            assert(Encode(job, [&](int i) { if (i == stopAt) { Sleep(3000); throw Stopped{}; } }, kept, kLong).empty());
+            last.push_back(kept->Last());
+            std::printf("closed before frame %d: %lld ms are kept\n", stopAt, static_cast<long long>(kept->Last() / 10000));
+            if (last.size() == 1) assert(history::SaveEverything(error) && KeptFrames(path, "key").Last() == last[0]);
+            assert(kept->Save() == static_cast<size_t>(kept->Last() / 333333 + 1));
+        }
+        assert(last[0] > 0 && last[1] >= last[0] && last[1] < (kLong - 1) * 333333LL);
+        assert(KeptFrames(path, "another").Last() == -1);
+        // A torn end costs only the frame it is in.
+        {
+            const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            LARGE_INTEGER end{};
+            end.QuadPart = -3;
+            assert(SetFilePointerEx(file, end, nullptr, FILE_END) && SetEndOfFile(file));
+            CloseHandle(file);
+            assert(KeptFrames(path, "key").Last() == last[1] - 333333);
+        }
+        const auto kept = std::make_shared<KeptFrames>(path, "key");
+        const Bytes file = Encode(job, {}, kept, kLong);
+        assert(!file.empty() && kept->Last() == (kLong - 1) * 333333LL);
+        for (const auto& [name, bytes] : {std::pair{L"\\resumed.mkv", &file}}) {
+            FILE* out = _wfopen((kDir + name).c_str(), L"wb");
+            std::fwrite(bytes->data(), 1, bytes->size(), out);
+            std::fclose(out);
+        }
+        ForgetKeptFrames(job, path);
+        assert(GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES);
     }
     std::printf("reencode_pause_test: paused, switched away from and cancelled in the middle of an encode (%zu bytes): ok\n", whole.size());
     return 0;

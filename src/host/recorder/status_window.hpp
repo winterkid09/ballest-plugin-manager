@@ -26,6 +26,8 @@ struct View {
 // changed (sizes: placement::kBar); hides the window when `view` is not visible or the game window is hidden or minimized.
 // Call it from the thread that owns the window (the game thread).
 void Update(const View& view);
+// Where the top left of the picture is, in UI units, when `view` is drawn with one and a chevron (neither has to be given).
+bool PictureAt(const View& view, double* x, double* y);
 // Lets the player drag and click it: call it every frame, with `allowed` while the cursor is on screen. It takes clicks
 // only while the pointer is on it, and lets them through to the game otherwise. While it is Held, `x` and `y` are where it
 // is dragged to, as in View (call Update). Clicked: pressed and let go without being dragged.

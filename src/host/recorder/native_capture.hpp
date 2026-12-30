@@ -19,6 +19,7 @@ namespace recording {
 namespace inputoverlay {
 class Timeline;
 }
+class KeptFrames;
 namespace intro {
 struct Image;
 struct Parts;
@@ -89,6 +90,7 @@ struct Options {
     bool intro = false;
     std::shared_ptr<const intro::Image> introCard;
     int64_t introCountdown = -1;        // with it: the recording's Clip::countdown
+    std::shared_ptr<KeptFrames> kept;   // a software AV1 re-encode's finished frames (kept_frames.hpp), null: not kept
 };
 // The best a kept run achieved, least impressive first. Unknown (the leaderboard did not answer in time, or an entry of
 // the history written before this was recorded) is treated as the most impressive, so nothing is deleted on a guess.

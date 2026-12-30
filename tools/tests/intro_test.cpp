@@ -307,6 +307,7 @@ struct FakeEncoder {
     std::vector<Shown> frames;
     std::vector<AudioChunk> sound;
     int64_t furthest = 0;           // the most sound and picture were apart
+    bool Has(int64_t) { return false; }
     void Frame(const Bytes& pixels, int64_t at, int64_t) {
         assert(pixels.size() == 16 * 8 * 3 / 2);
         frames.push_back({at, pixels[0]});

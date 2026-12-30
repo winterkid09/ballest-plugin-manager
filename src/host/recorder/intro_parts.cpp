@@ -235,6 +235,7 @@ void DrawNames(std::vector<Wanted> waiting) {
             }
             const double size = static_cast<double>(names[i].points) / kPoints;
             *names[i].line = recording::intro::CutLine(cover, kSheetWidth, row, kRowHeight, baseline * size, cap * size);
+            names[i].line->indent -= kInset;
         }
     }
 }

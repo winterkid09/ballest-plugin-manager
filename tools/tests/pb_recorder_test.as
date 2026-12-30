@@ -296,8 +296,8 @@ void Test()
     if (DroppedText(443, 1303) != "443 frames dropped (34%)" || DroppedText(1, 1000) != "1 frame dropped (0.1%)" || DroppedText(1, 90000) != "1 frame dropped (under 0.1%)"
         || DroppedText(25, 1000) != "25 frames dropped (2.5%)" || DroppedText(0, 1000) != "" || DroppedText(0, 0) != "")
         Fail("A recording's dropped frames");
-    if (StopTimeProblem(40, 45.5, "gold") != "This will discard a Gold Medal unless it is faster than 00:40.000."
-        || StopTimeProblem(40.0001, 45.5, "author") != "This will discard an Author Medal unless it is faster than 00:40.001."
+    if (StopTimeProblem(40, 45.5, "gold") != "Will discard a Gold unless faster than 00:40.000"
+        || StopTimeProblem(40.0001, 45.5, "author") != "Will discard an Author unless faster than 00:40.001"
         || StopTimeProblem(45.5, 45.5, "gold") != "" || StopTimeProblem(50, 45.5, "gold") != "" || StopTimeProblem(0, 45.5, "gold") != ""
         || StopTimeProblem(40, 0, "wr") != "")
         Fail("The warning about a time limit below the output criteria");

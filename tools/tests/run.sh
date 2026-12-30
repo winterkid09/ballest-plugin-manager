@@ -31,7 +31,7 @@ host_without() {
 }
 HOST=$(host_without)
 CAPTURE=$(for part in native_capture capture_loop reencode frame_scaler video_encoder game_audio capture_check window_capture \
-  capture_format_utils svt_av1 audio_encoder buffered_stream mkv pyrowave_mkv_reader history history_preview json; do echo "$O/$part.o"; done | tr '\n' ' ')
+  capture_format_utils svt_av1 audio_encoder buffered_stream mkv pyrowave_mkv_reader history kept_frames history_preview json; do echo "$O/$part.o"; done | tr '\n' ' ')
 
 # Runs a Windows program: as it is on Windows, under Wine elsewhere. Wine gets an environment of its own, since a
 # large one (a CI runner's) can crash it.
@@ -68,8 +68,8 @@ program history_test "$(host_without log)"
 program close_guard_test "$(host_without log)"
 program intro_test "$(host_without reencode)"
 program reencode_pause_test "$(host_without reencode log)"
-program recording_test "$O/history.o $O/json.o $O/audio_encoder.o"
-program capture_stop_test "src/host/recorder/capture_loop.cpp $O/history.o $O/json.o $O/buffered_stream.o $O/capture_format_utils.o $O/input_overlay.o"
+program recording_test "$O/history.o $O/kept_frames.o $O/json.o $O/audio_encoder.o"
+program capture_stop_test "src/host/recorder/capture_loop.cpp $O/history.o $O/kept_frames.o $O/json.o $O/buffered_stream.o $O/capture_format_utils.o $O/input_overlay.o"
 program buffered_stream_test "$O/buffered_stream.o"
 program capture_format_utils_test "$O/capture_format_utils.o"
 program input_overlay_test "$O/input_overlay.o $O/capture_format_utils.o"

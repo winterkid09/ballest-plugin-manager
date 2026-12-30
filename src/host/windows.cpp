@@ -538,12 +538,13 @@ Obj BuildWidget(Obj tree, Widget& item) {
 
 void Forget(Window& win, bool keepSliderDrag = false) {
     win.host = win.border = win.slot = win.dragSurface = {};
-    win.body = win.handleBox = win.handleGrip = win.handleLines = win.chevron = win.chevronIcon = win.statusIcon = win.statusText = win.statusRoom = {};
+    win.body = win.handleBox = win.handleGrip = win.handleLines = win.chevron = win.chevronIcon = win.handleRow = win.statusIcon = win.statusText = win.statusRoom = {};
     win.shownStatus = win.shownStatusPicture = "";
     win.listOpen = win.listWasOpen = false;
     win.hudApplied = false;
     win.dragging = win.pressed = win.placed = win.chevronPressed = win.handleLit = false;
-    win.shownStatusWidth = win.shownStatusShift = 0;
+    win.shownStatusWidth = win.shownStatusShift = win.shownStatusIndent = 0;
+    win.measureIn = 0;
     win.viewBoxes.clear();
     win.rowBoxes.clear();
     win.rowShown.clear();
@@ -655,6 +656,9 @@ Obj BuildHandle(Obj tree, Window& win) {
     w::AddToRow(row, chevron, bar ? static_cast<float>(placement::kBar.gap) - kRoom : 0);
     w::SetVisibility(row, w::kSelfHitTestInvisible);
     w::AddToOverlay(over, row, w::kAlignCenter, w::kAlignCenter, {bar ? kRoom : 0, 0, 0, 0});
+    if (bar && (win.headerX[win.upward] != 0 || win.headerY[win.upward] != 0))
+        eng::Call(row, "SetRenderTranslation", w::Vec2{win.headerX[win.upward], win.headerY[win.upward]});
+    win.handleRow = eng::MakeWeak(row);
     win.handleBox = eng::MakeWeak(box);
     win.handleGrip = eng::MakeWeak(grip);
     win.handleLines = eng::MakeWeak(lines);
@@ -744,6 +748,10 @@ void Build(Window& win) {
         Obj slot = eng::Call(stack, "AddChildToVerticalBox", content).ReturnObj();
         if (!slot) return;
         if (win.upward) eng::Call(stack, "AddChildToVerticalBox", handle);
+        if (HasStatus(win) && (win.blocksClicks || win.movable)) {      // (what the border's own padding was, see below)
+            padding.left += 4, padding.right += 4;
+            (win.upward ? padding.top : padding.bottom) += 2;
+        }
         eng::Call(slot, "SetPadding", win.upward ? w::Margin{padding.left, padding.top, padding.right, 2} : w::Margin{padding.left, 2, padding.right, padding.bottom});
         w::FillSlot(slot);
         win.body = eng::MakeWeak(content);
@@ -762,6 +770,11 @@ void Build(Window& win) {
         w::Unfocusable(blocker);
         w::Transparent(blocker);
         w::AddChild(border, overlay);
+        if (HasStatus(win)) {
+            // A border's own padding (4 at the sides, 2 above and under) would keep the header that much from where the
+            // collapsed bar is: the rest of the window gets it instead.
+            eng::Call(border, "SetPadding", w::Margin{0, 0, 0, 0});
+        }
         w::AddToOverlay(overlay, blocker, w::kAlignFill, w::kAlignFill, {0, 0, 0, 0});
         if (movable) win.dragSurface = eng::MakeWeak(blocker);
         w::AddToOverlay(overlay, content, w::kAlignFill, w::kAlignFill, padding);
@@ -971,6 +984,11 @@ void PutInPlace(Window& win) {
     if (size.x > 0 && game::ScreenSize(&sw, &sh)) {
         const double left = win.anchorX * sw + x - win.pivotX * size.x, top = win.anchorY * sh + y - pivotY * size.y;
         double keepX = placement::Inside(left, size.x, sw) - left, keepY = placement::Inside(top, size.y, sh) - top;
+        // Opened where it doesn't fit, its handle goes to the screen's edge. (Dragged, it only stays inside.)
+        if (HasStatus(win) && !win.dragging) {
+            const double height = HandleHeight(win), bar = win.upward ? top + size.y - height : top;
+            keepY = placement::OpenTop(bar, height, size.y, sh, win.upward) - top;
+        }
         // Moved from where its plugin put it: onto a whole pixel, or its texts and lines are drawn between two.
         const double pixels = game::ViewportScale();
         if (pixels > 0 && (movedX != 0 || movedY != 0 || keepX != 0 || keepY != 0)) {
@@ -1063,15 +1081,47 @@ void SyncHandle(Window& win) {
             win.shownStatusWidth = width;
         }
         const double shift = recstatus::TextShift(eng::Call(eng::Get(win.statusText), "GetDesiredSize").ReturnAs<w::Vec2>({0, 0}).y);
-        if (std::fabs(shift - win.shownStatusShift) > 0.05) {
-            eng::Call(eng::Get(win.statusText), "SetRenderTranslation", w::Vec2{0, shift});
+        const double indent = recstatus::TextIndent(line);
+        if (std::fabs(shift - win.shownStatusShift) > 0.05 || std::fabs(indent - win.shownStatusIndent) > 0.05) {
+            eng::Call(eng::Get(win.statusText), "SetRenderTranslation", w::Vec2{-indent, shift});
             win.shownStatusShift = shift;
+            win.shownStatusIndent = indent;
         }
         return;
     }
     const bool lit = win.dragging || eng::Call(eng::Get(win.handleGrip), "IsHovered").ReturnBool();
     if (lit != win.handleLit) eng::Call(eng::Get(win.handleLines), "SetRenderOpacity", lit ? 1.0f : kHandleRest);
     win.handleLit = lit;
+}
+
+// Measures now and then where the header's picture came to, and moves the header by what it is off from where the collapsed
+// bar has its own, so that nothing moves when the one becomes the other.
+void AlignHeader(Window& win) {
+    Obj icon = eng::Get(win.statusIcon), row = eng::Get(win.handleRow);
+    if (!icon || !row || !HasStatus(win) || !OnScreen(win) || !win.placed || win.pressed || win.dragging) return;
+    if (++win.measureIn < 6) return;
+    win.measureIn = 0;
+    const ux::Rect at = ux::Bounds(icon);
+    double x = 0, y = 0;
+    const double pixels = game::ViewportScale();
+    if (!at.ok || pixels <= 0 || !recstatus::BarPicture(win, win.shownStatus, &x, &y)) return;
+    // (only what stood still since the last time)
+    const bool still = std::fabs(at.x - win.measuredX) < 0.01 && std::fabs(at.y - win.measuredY) < 0.01;
+    win.measuredX = at.x;
+    win.measuredY = at.y;
+    const double offX = x + win.keepX - at.x, offY = y + win.keepY - at.y;
+    if (!still || (std::fabs(offX) * pixels < 0.75 && std::fabs(offY) * pixels < 0.75) || std::fabs(offX) > 12 || std::fabs(offY) > 12) return;
+    double &moveX = win.headerX[win.upward], &moveY = win.headerY[win.upward];
+    moveX += offX;
+    moveY += offY;
+    if (std::fabs(moveX) > 12 || std::fabs(moveY) > 12) {      // (it doesn't follow: left as it is)
+        moveX = moveY = 0;
+        win.measureIn = -100000;
+    }
+    eng::Call(row, "SetRenderTranslation", w::Vec2{moveX, moveY});
+    char text[128];
+    std::snprintf(text, sizeof text, "the menu's header was %.2f, %.2f from its bar; moved there", -offX, -offY);
+    hostlog::Info(text);
 }
 
 // Whether one of its dropdowns shows its list. Only for a window with the recorder's status, whose plugin collapses it at
@@ -1820,6 +1870,7 @@ void Frame() {
                 win.rectPending = win.placed = false;
             }
         PutInPlace(win);
+        AlignHeader(win);
         ApplyHud(win);
         // Shrunk to its handle: nothing in it is under the mouse, has the keyboard or is being dragged.
         const bool open = win.visible && !win.collapsed;

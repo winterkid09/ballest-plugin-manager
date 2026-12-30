@@ -34,6 +34,7 @@ struct Line {
     unsigned width = 0, height = 0;
     double baseline = 0, cap = 0;
     Bytes cover;
+    double indent = 0;                  // from where it was drawn to its first ink, which is all `cover` has
     bool Empty() const { return cover.empty(); }
 };
 using Text = std::vector<Line>;         // a text's words in order; the card breaks lines between them

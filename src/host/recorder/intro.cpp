@@ -305,6 +305,7 @@ Line CutLine(const Bytes& cover, unsigned stride, unsigned top, unsigned height,
     Line line;
     if (first > last || !(cap > 0)) return line;
     line.width = last - first + 1;
+    line.indent = first;
     line.height = height;
     line.baseline = baseline;
     line.cap = cap;
@@ -344,6 +345,7 @@ Line WindowsLine(const std::wstring& text, bool bold) {
             Bytes cover(static_cast<size_t>(stride) * rows);
             for (size_t i = 0; i < cover.size(); ++i) cover[i] = static_cast<const uint8_t*>(bits)[i * 4 + 1];
             line = CutLine(cover, stride, 0, rows, metrics.tmAscent, 96 * 0.7);     // (Segoe UI's capitals: 0.7 of its size)
+            line.indent -= 16;
             SelectObject(dc, oldBitmap);
         }
         if (bitmap) DeleteObject(bitmap);

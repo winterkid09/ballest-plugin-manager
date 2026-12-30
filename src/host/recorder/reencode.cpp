@@ -6,6 +6,7 @@
 #include "history.hpp"
 #include "intro.hpp"
 #include "../log.hpp"
+#include "kept_frames.hpp"
 #include "mkv.hpp"
 #include "pyrowave_mkv_reader.hpp"
 #include "reencode_plan.hpp"
@@ -804,7 +805,7 @@ void WriteTimeline(InputSource& source, Sink& encoder, unsigned fps, intro::Over
     InputSource::Item item;
     const auto emit = [&] {
         yield(grid.Time(), whole);
-        if (!ready) {
+        if (!ready && !encoder.Has(grid.Time())) {
             fit(held);
             ready = true;
         }
@@ -933,6 +934,7 @@ void Reencode(const std::wstring& from, const std::wstring& to, Options options,
             WriteTimeline(*source, encoder, options.fps, opening ? &*opening : nullptr,
                           intro::TimingFor(options.introCountdown), fit, [&](int64_t at, int64_t whole) {
                 YieldToRun(encoder);
+                if (encoder.Has(at)) at = options.kept->Last();         // (it is there in no time)
                 if (tRunGate && whole > 0)
                     history::Current().permille = static_cast<unsigned>(std::clamp<int64_t>(at * 1000 / whole, 0, 1000));
             });
@@ -1015,6 +1017,9 @@ bool OnDisk(const std::wstring& path) {
     return ok;
 }
 std::wstring TryFile(const std::wstring& stem, size_t number) { return stem + L".fit" + std::to_wstring(number) + L".mp4"; }
+
+// The finished frames of the try under way, kept for when the game is closed in the middle of it.
+std::wstring FramesFile(const std::wstring& stem) { return stem + L".frames"; }
 
 // Two unfinished re-encodes of a source may each have tries on disk: their names say whose they are.
 std::wstring JobStem(const std::wstring& stem, uint64_t job) { return stem + L".job" + std::to_wstring(job); }
@@ -1102,6 +1107,7 @@ private:
 void DeleteTries(const std::wstring& recording, uint64_t job) {
     const std::wstring stem = JobStem(recording.substr(0, recording.find_last_of(L'.')), job);
     for (size_t number = 1; number <= ReencodeSearch::kReencodeAttempts; ++number) DeleteFileW(TryFile(stem, number).c_str());
+    ForgetKeptFrames(job, FramesFile(stem));
 }
 
 // The same for only [start, end) of the recording (100 ns units; end 0 is the end), as a recording of its own. It never
@@ -1184,6 +1190,20 @@ bool ReencodeToMp4RangeOnce(const std::wstring& path, const Options& settings, i
             }
             DeleteFileW(work.c_str());
             const double used = qualityMode ? static_cast<double>(crf) : bitrate;
+            Options trying = options;
+            if (qualityMode && job) {
+                // Everything its frames depend on.
+                trying.kept = KeepFrames(job, FramesFile(tryStem),
+                                         "CRF " + std::to_string(crf) + ", " + std::to_string(plan.profile.size.width) + "x" +
+                                             std::to_string(plan.profile.size.height) + " at " + std::to_string(plan.profile.fps) + " of " +
+                                             std::to_string(whole) + " from " + std::to_string(start) + " to " + std::to_string(end) +
+                                             (options.introCard ? ", intro " + std::to_string(options.introCountdown) : ""));
+                if (const int64_t last = trying.kept->Last(); last > 0)
+                    hostlog::Write("info", "re-encoder", "Going on with this file after the first " + LengthText(last) + " of it, which were encoded before");
+            }
+            const auto finished = [&] {
+                if (trying.kept) ForgetKeptFrames(job, FramesFile(tryStem));
+            };
             if (memory) {
                 candidate.Reset();
                 const double predicted = (bitrate + audioBits) * seconds / 8 * (1 + kContainerOverhead);
@@ -1196,16 +1216,18 @@ bool ReencodeToMp4RangeOnce(const std::wstring& path, const Options& settings, i
                 Require(sourceBytes <= UINT64_MAX - bestBytes, "re-encode memory size is too large");
                 const uint64_t retainedBytes = sourceBytes + bestBytes;
                 Check(WaitForMemory(estimate, retainedBytes), "wait for re-encode memory");
-                Reencode(path, work, options, static_cast<unsigned>(bitrate), svtMode, crf, start, end, memory,
+                Reencode(path, work, trying, static_cast<unsigned>(bitrate), svtMode, crf, start, end, memory,
                          &candidate, &candidateFullRange, retainedBytes);
                 // AV1's clean-aperture and pixel-aspect boxes can add at most 56 bytes when the MP4 headers are fixed.
                 const uint64_t size = InputBytes(work, candidate.Get()) + (options.codec == Codec::AV1 ? 56 : 0);
                 log.Done(used, size, work);
+                finished();
                 return size;
             }
-            Reencode(path, work, options, static_cast<unsigned>(bitrate), svtMode, crf, start, end, nullptr);
+            Reencode(path, work, trying, static_cast<unsigned>(bitrate), svtMode, crf, start, end, nullptr);
             const uint64_t size = FileBytes(work);
             log.Done(used, size, work);
+            finished();
             return size;
         },
         [&] {
@@ -1600,6 +1622,7 @@ JobResult RunJobHere(uint64_t id, bool background) {
         const std::string problem = history::Waiting(job.source) ? std::string() : KeepSource(job.source, saved);
         if (saved && !result.error.empty()) result.error += "; the source recording was saved to disk";
         if (!problem.empty()) result.error += (result.error.empty() ? "" : "; ") + problem;
+        ForgetKeptFrames(id, FramesFile(JobStem(source.path.substr(0, source.path.find_last_of(L'.')), id)));
         history::JobEnded(id, result.error.empty(), result.outputs, result.error);
         for (const std::wstring& file : result.outputs)
             if (result.error.empty())

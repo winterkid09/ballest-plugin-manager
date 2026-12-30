@@ -5,6 +5,7 @@
 #include "capture_check.hpp"
 #include "common.hpp"
 #include "../json.hpp"
+#include "kept_frames.hpp"
 #include "../log.hpp"
 
 #include <algorithm>
@@ -1546,6 +1547,7 @@ bool SaveEverything(std::string& error) {
         }
         if (!saving) {
             SaveHeldTries();
+            SaveKeptFrames();
             return true;
         }
         if (const uint64_t now = gBytesToDisk; now != written) {

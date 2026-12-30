@@ -27,4 +27,13 @@ inline bool OpensUpward(double top, double bar, double menu, double room) {
     return top + bar / 2 > room / 2 && (menu <= 0 || top + menu > room);
 }
 
+// Where the top of that menu goes. Its bar stays where it is if the menu fits there. Else the menu lies against the edge of the
+// screen that its bar's side has, so that the bar is always at the edge and never the menu's other end.
+inline double OpenTop(double top, double bar, double menu, double room, bool upward) {
+    constexpr double kSlack = 1;        // (a place is kept in whole units)
+    const double at = upward ? top + bar - menu : top;
+    if (at >= -kSlack && at + menu <= room + kSlack) return Inside(at, menu, room);
+    return upward ? std::max(0.0, room - menu) : 0;
+}
+
 }  // namespace placement

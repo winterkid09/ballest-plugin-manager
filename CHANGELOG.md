@@ -25,13 +25,13 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 
 - `UI::Window.ShowRecorderStatus` and `UI::Window.collapsed`: a menu with the recorder's status in its header, which collapses
   to a small bar over the game that recordings don't show. It can be shown without the status, and be kept in its place; one that
-  is moved to the bottom of the screen opens upwards.
+  is moved to the bottom of the screen opens upwards, and one that lies against the screen's edge has its header there.
 
 ### Changed
 
 - The recorder's status is a bar above the game's timer, no longer an icon at the bottom left.
-- Closing the game no longer asks about re-encodes: they are stopped, and go on at the next start. It only asks when a recording
-  could not be saved.
+- Closing the game no longer asks about re-encodes: they are stopped, and go on at the next start, with (CPU) AV1 after the
+  frames that were finished. It only asks when a recording could not be saved.
 - File names and the log have a run's time with 15 decimals, and the title card cuts it off after the thousandths as the game does.
 - An encoder that makes the picture a few lines larger, as many graphics cards do for 1080 lines, is no longer logged as a warning.
 
@@ -39,16 +39,15 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 
 - Pictures in a plugin's window could stay blank, or crash the game, after the game had cleared pictures it held unused.
 - A click on an open dropdown list also moved a slider under it.
-- A controller's trigger or stick resting right where it counts as pressed was pressed over and over, for example switching the
-  plugin manager's tabs.
-- Switching to another re-encode started the file being made over. It now goes on where it was, unless the game was closed or
-  memory ran short in between.
+- Switching to another re-encode started the file being made over. It now goes on where it was, also after the
+  game was closed when it is (CPU) AV1.
 - A source recording saved with `Recording::SaveSource` was still deleted when its re-encode finished. It is now kept.
 - A re-encode with the intro failed with "video frame has the wrong size for the encoder" when the recording's first picture
   came a few milliseconds late.
 - A recording at a frame rate the computer can't manage nearly stood still: every missed frame was encoded again as a copy of
   the one before, which put the recorder further behind. Missed frames are now left out.
-- A recorder that can't keep up goes straight down to about the frame rate it managed, instead of one step a run.
+- A recorder that can't keep up goes straight down to about the frame rate it managed, but never past 120 fps: from
+  there on each step is tried.
 - A recorder that hung, in the graphics driver for example, stayed on "Starting" until it was turned off and on, and lost
   every run until then. It is now noticed after 15 seconds, or when a run is reset, and replaced, up to three times, and the log says what hung.
 - The recorder hung when a graphics card's encoder didn't return from being closed at the end of an attempt, seen with AMD's

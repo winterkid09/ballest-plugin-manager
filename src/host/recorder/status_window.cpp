@@ -239,19 +239,8 @@ void Present(int x, int y) {
 
 int Pixels(double units, double scale, int least) { return std::max(least, static_cast<int>(std::lround(units * scale))); }
 
-}  // namespace
-
-void Update(const View& view) {
-    RECT client{};
-    POINT origin{0, 0};
-    const bool usable = view.visible && (view.png || view.text || view.lines) && view.scale > 0 && view.game && IsWindow(view.game) &&
-                        IsWindowVisible(view.game) && !IsIconic(view.game) && GetClientRect(view.game, &client) &&
-                        client.right > 0 && client.bottom > 0 && ClientToScreen(view.game, &origin);
-    if (!usable) {
-        Hide();
-        return;
-    }
-    if (!EnsureWindow()) return;
+// What `view` comes to in pixels.
+Source Sizes(const View& view) {
     const placement::Bar& bar = placement::kBar;
     Source source;
     source.png = view.png;
@@ -268,6 +257,47 @@ void Update(const View& view) {
         source.linePx = Pixels(1, view.scale, 1);
         source.lineGapPx = Pixels(placement::kLinesGap, view.scale, 1);
     }
+    return source;
+}
+// How wide that is. `textWidth`: of it, the text.
+int Width(const Source& s, int* textWidth = nullptr) {
+    const double shrink = s.text && s.text->cap > 0 ? s.text->cap / s.capPx : 0;
+    const int text = shrink > 0 ? static_cast<int>(std::ceil(s.text->width / shrink)) : 0;
+    if (textWidth) *textWidth = text;
+    return s.padPx + s.iconPx + (s.iconPx && text ? s.gapPx : 0) + text + s.linesPx + (s.chevronPx ? s.gapPx + s.chevronPx : 0) + s.padPx;
+}
+// Where it goes in the game's window.
+POINT TopLeft(const View& view, int width, int height, const RECT& client) {
+    return {std::lround(placement::Inside(view.x * view.scale - width / 2.0, width, client.right)), std::lround(placement::Inside(view.y * view.scale, height, client.bottom))};
+}
+
+}  // namespace
+
+bool PictureAt(const View& view, double* x, double* y) {
+    RECT client{};
+    if (view.scale <= 0 || !view.game || !GetClientRect(view.game, &client) || client.bottom <= 0) return false;
+    View whole = view;
+    static const unsigned char any = 0;
+    whole.png = whole.chevron = &any;
+    const Source s = Sizes(whole);
+    const POINT at = TopLeft(view, Width(s), s.heightPx, client);
+    *x = (at.x + s.padPx) / view.scale;
+    *y = (at.y + (s.heightPx - s.iconPx) / 2) / view.scale;
+    return true;
+}
+
+void Update(const View& view) {
+    RECT client{};
+    POINT origin{0, 0};
+    const bool usable = view.visible && (view.png || view.text || view.lines) && view.scale > 0 && view.game && IsWindow(view.game) &&
+                        IsWindowVisible(view.game) && !IsIconic(view.game) && GetClientRect(view.game, &client) &&
+                        client.right > 0 && client.bottom > 0 && ClientToScreen(view.game, &origin);
+    if (!usable) {
+        Hide();
+        return;
+    }
+    if (!EnsureWindow()) return;
+    const Source source = Sizes(view);
     bool changed = !gHaveImage || !(source == gSource);
     if (changed) {
         if ((view.png && !Decoded(view.png, view.pngSize, source.iconPx, gIconPng, gIconPx, gIcon)) ||
@@ -279,8 +309,8 @@ void Update(const View& view) {
         gSource = source;
         gHaveImage = true;
     }
-    const int x = origin.x + static_cast<int>(std::lround(placement::Inside(view.x * view.scale - gImage.width / 2.0, gImage.width, client.right)));
-    const int y = origin.y + static_cast<int>(std::lround(placement::Inside(view.y * view.scale, gImage.height, client.bottom)));
+    const POINT at = TopLeft(view, gImage.width, gImage.height, client);
+    const int x = origin.x + at.x, y = origin.y + at.y;
     if (!gShown) {
         ShowWindow(gWindow, SW_SHOWNOACTIVATE);
         gShown = true;

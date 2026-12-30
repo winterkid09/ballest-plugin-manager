@@ -112,7 +112,12 @@ void TestFramerateLadder() {
     unsigned fps = 0;
     const auto after = [&](unsigned at, unsigned managed) { return LowerFramerateAfter(at, managed, fps) ? fps : 0; };
     assert(after(240, 117) == 120 && after(240, 110) == 120 && after(240, 0) == 200 && after(240, 190) == 200);
-    assert(after(240, 100) == 90 && after(240, 40) == 60 && after(120, 85) == 90 && after(60, 30) == 0);
+    // The other refresh rates a screen may have: 120 is the next rate, or never passed.
+    for (unsigned rate : {144u, 165u, 180u, 200u, 240u, 360u, 480u, 600u}) assert(after(rate, 70) == 120);
+    assert(after(480, 200) == 200 && after(360, 230) == 240);
+    // 120 and below are each tried for real, however little the faster rate managed.
+    assert(after(240, 92) == 120 && after(240, 40) == 120 && after(600, 40) == 120 && after(120, 85) == 90);
+    assert(after(120, 40) == 90 && after(90, 40) == 60 && after(60, 30) == 0);
     assert(LowerFps(600, fps) && fps == 480);
     assert(LowerFps(480, fps) && fps == 360);
     assert(LowerFps(360, fps) && fps == 300);

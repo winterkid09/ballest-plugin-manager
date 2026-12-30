@@ -4,6 +4,7 @@
 #include "common.hpp"
 #include "capture_format_utils.hpp"
 #include "encoder_support.hpp"
+#include "kept_frames.hpp"
 #include "left_behind.hpp"
 #include "../log.hpp"
 #include "mkv.hpp"
@@ -950,6 +951,7 @@ public:
             OpenMkv("V_AV1", VideoColour{10u, true}, "create buffered MKV");
             StartAudio();
         }
+        if (options_.kept) options_.kept->Begin(svt->Header());
         svt_ = std::move(svt);
         hostlog::Write("info", LogSource(), "Encoding AV1 with SVT-AV1 (preset " + std::to_string(svt_->Preset()) + ", " +
                                                std::to_string(options_.width) + "x" + std::to_string(options_.height) +
@@ -958,7 +960,13 @@ public:
     }
     const std::string& Error() const { return error_; }
     bool Background(bool on) override { return svt_->SetBackground(on); }
+    bool Has(int64_t time) override { return options_.kept && options_.kept->Has(time); }
     void Frame(const Bytes& given, int64_t time, int64_t) override {
+        if (Has(time))
+            if (Bytes frame; options_.kept->Next(frame)) {
+                Put(time, frame);
+                return;
+            }
         Bytes converted;
         const Bytes& pixels = Pixels(given, converted);
         if (!svt_->Send(pixels.data(), time)) throw Failure{svt_->Error()};
@@ -985,21 +993,24 @@ private:
     std::string error_;
     // Hands SVT-AV1's finished frames to the MKV or MP4.
     void Write(const std::vector<SvtAv1::Packet>& packets) {
-        const int64_t duration = 10000000 / options_.fps;
         for (const SvtAv1::Packet& encoded : packets) {
-            Bytes packet, ignored;
-            bool key = false;
-            Require(Packetize(encoded.data.data(), encoded.data.size(), packet, ignored, key), "SVT-AV1 produced invalid data");
-            if (!writer_) {
-                Require(mkv_.Packet(1, Microseconds(encoded.time), key, packet.data(), packet.size()), "write video to MKV");
-                continue;
-            }
-            const ComPtr<IMFSample> sample = MakeSample(packet.data(), packet.size(), kAv1Sample);
-            Check(sample->SetSampleTime(encoded.time), "set AV1 timestamp");
-            Check(sample->SetSampleDuration(duration), "set AV1 duration");
-            if (key) Check(sample->SetUINT32(MFSampleExtension_CleanPoint, TRUE), "mark AV1 keyframe");
-            Check(writer_->WriteSample(videoStream_, sample.Get()), "write MP4 AV1 frame");
+            Put(encoded.time, encoded.data);
+            if (options_.kept) options_.kept->Add(encoded.time, encoded.data);
         }
+    }
+    void Put(int64_t time, const Bytes& encoded) {
+        Bytes packet, ignored;
+        bool key = false;
+        Require(Packetize(encoded.data(), encoded.size(), packet, ignored, key), "SVT-AV1 produced invalid data");
+        if (!writer_) {
+            Require(mkv_.Packet(1, Microseconds(time), key, packet.data(), packet.size()), "write video to MKV");
+            return;
+        }
+        const ComPtr<IMFSample> sample = MakeSample(packet.data(), packet.size(), kAv1Sample);
+        Check(sample->SetSampleTime(time), "set AV1 timestamp");
+        Check(sample->SetSampleDuration(10000000 / options_.fps), "set AV1 duration");
+        if (key) Check(sample->SetUINT32(MFSampleExtension_CleanPoint, TRUE), "mark AV1 keyframe");
+        Check(writer_->WriteSample(videoStream_, sample.Get()), "write MP4 AV1 frame");
     }
 };
 

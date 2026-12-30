@@ -57,7 +57,7 @@ bool NextLowerFramerate(unsigned fps, unsigned& outFps) {
 bool LowerFramerateAfter(unsigned fps, unsigned managed, unsigned& outFps) {
     unsigned next = 0;
     if (!NextLowerFramerate(fps, next)) return false;
-    for (unsigned lower = 0; managed && next * 10 > managed * 11 && NextLowerFramerate(next, lower);) next = lower;
+    for (unsigned lower = 0; managed && next > 120 && next * 10 > managed * 11 && NextLowerFramerate(next, lower);) next = lower;
     outFps = next;
     return true;
 }

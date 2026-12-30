@@ -28,6 +28,8 @@ struct IVideoEncoder {
     // A frame shown from `time` for `duration` (100 ns). NV12 or P010 pixels; they are converted if the encoder took
     // the other.
     virtual void Frame(const Bytes& pixels, int64_t time, int64_t duration) = 0;
+    // The frame for `time` was encoded before (Options::kept): Frame puts that one in the file, whatever pixels it is given.
+    virtual bool Has(int64_t) { return false; }
     // True while the encoder holds as many frames as it should (a graphics card's encoder behind a slow queue): a frame
     // given now would only wait in memory, so the caller drops it. Encoders whose Frame blocks never are.
     virtual bool Busy() { return false; }
@@ -127,6 +129,7 @@ public:
     void Start(int64_t start) { impl_->Start(start); }
     void Audio(AudioChunk chunk) { impl_->Audio(std::move(chunk)); }
     void Frame(const Bytes& pixels, int64_t time, int64_t duration) { impl_->Frame(pixels, time, duration); }
+    bool Has(int64_t time) { return impl_->Has(time); }
     bool Busy() { return impl_->Busy(); }
     bool Background(bool on) { return impl_->Background(on); }
     void Finish() { impl_->Finish(); }
