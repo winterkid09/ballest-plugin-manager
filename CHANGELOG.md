@@ -4,7 +4,9 @@ What the recording build adds to the stock [Ballest plugin manager](https://gith
 Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s, which this build is made for; the format is
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.0.0-beta.4] - 2026-12-30
+
+Shown in the game as 0.40.7.4.
 
 ### Changed
 
