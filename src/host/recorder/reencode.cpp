@@ -9,6 +9,7 @@
 #include "kept_frames.hpp"
 #include "mkv.hpp"
 #include "pyrowave_mkv_reader.hpp"
+#include "record_check.hpp"
 #include "reencode_plan.hpp"
 #include "reencode_search.hpp"
 #include "video_encoder.hpp"
@@ -1480,7 +1481,12 @@ void EncodeJob(const history::Job& job, const history::Source& source, IStream* 
     if (options.intro) {
         options.introCountdown = source.countdown;
         auto card = std::make_shared<intro::Image>();
-        if (intro::Load(history::IntroFile(source.id), *card)) options.introCard = std::move(card);
+        // A world record that somebody has beaten since is a former one. Asked now, as the re-encode may be made much later.
+        const std::wstring former = history::FormerIntroFile(source.id);
+        const bool beaten = source.achievement == Achievement::WorldRecord && FileExists(former) &&
+                            recordcheck::Beaten(source.board, source.time, history::Closing);
+        if (beaten) hostlog::Write("info", "re-encoder", "This world record has been beaten since: the intro says \"Former WR\"");
+        if ((beaten && intro::Load(former, *card)) || intro::Load(history::IntroFile(source.id), *card)) options.introCard = std::move(card);
         else hostlog::Write("info", "re-encoder", "Re-encoding without an intro: none was made for this recording");
     }
     const std::wstring stem = source.path.substr(0, source.path.find_last_of(L'.'));
@@ -1635,11 +1641,11 @@ JobResult RunJobHere(uint64_t id, bool background) {
 }
 
 namespace {
-bool MakeIntro(const intro::Parts& parts, const Options& options, const std::wstring& path) {
+bool MakeIntro(const intro::Parts& parts, const Options& options, const std::wstring& path, bool beaten = false) {
     bool made = false;
     try {
         CreateDirectoryW(path.substr(0, path.find_last_of(L'\\')).c_str(), nullptr);
-        made = intro::Save(intro::Compose(parts, options.width, options.height), path);
+        made = intro::Save(intro::Compose(parts, options.width, options.height, beaten), path);
     } catch (const std::bad_alloc&) {
     }
     if (!made) hostlog::Write("warn", "re-encoder", "The re-encode's intro could not be made");
@@ -1661,6 +1667,7 @@ void SavePb(const std::shared_ptr<CaptureState>& state, ComPtr<BufferedStream> b
     std::string error;
     // The intro's card, for every re-encode of this recording and the history's picture. The recording doesn't depend on it.
     options.intro = clip.intro && MakeIntro(*clip.intro, options, history::IntroFile(clip.source)) && clip.introWanted;
+    if (clip.intro && !clip.intro->former.empty()) MakeIntro(*clip.intro, options, history::FormerIntroFile(clip.source), true);
     // Shown as soon as the recording has its file, well before any re-encode (which may queue or run for a while) ends.
     const auto showSaved = [&](const std::string& path) {
         std::lock_guard lock(state->paths->mutex);

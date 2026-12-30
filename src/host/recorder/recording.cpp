@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <limits>
 #include <map>
 #include <set>
@@ -27,6 +28,7 @@
 #include "input_overlay.hpp"
 #include "common.hpp"
 #include "intro_parts.hpp"
+#include "record_check.hpp"
 #include "reencode.hpp"
 #include "../localrecords.hpp"
 #include "../log.hpp"
@@ -206,6 +208,7 @@ Cutoffs gKeptMedals;
 // The time of a finished PB still waiting for the leaderboard's answer, 0: none.
 double gUndecided = 0;
 std::shared_ptr<const intro::Parts> gKeptIntro;
+std::string gKeptBoard;
 std::map<std::string, std::pair<bool, bool>> gFits;    // by plugin: whether a re-encode's size and rate may go down (SetReencodeFit)
 // A first run on a map takes longer than its slowest medal, by nobody knows how much.
 constexpr double kFirstRunFactor = 1.5;
@@ -362,9 +365,10 @@ void End(bool pb, double time = 0, const std::string& why = "") {     // why: th
         gActive.achievement = Achieved(time, gKeptMedals);
         const bool placed = gActive.achievement == Achievement::Top10 || gActive.achievement == Achievement::WorldRecord;
         gActive.rank = placed ? RankOf(time, gCutoffs) : 0;
+        gActive.board = gKeptBoard;
         // The clip has ended (`at`), so the game's moment of drawing the texts is not in it. Without the leaderboard the
         // card has only the time: a medal on it could be wrong, as the run may be a world record.
-        if (gKeptIntro) gActive.intro = introparts::WithRun(*gKeptIntro, gActive.achievement, gActive.rank, time);
+        if (gKeptIntro) gActive.intro = introparts::WithRun(*gKeptIntro, gActive.achievement, gActive.rank, time, std::time(nullptr));
         gActive.introWanted = gIntros.count(gPlugin) != 0;
         gKeptIntro.reset();
         if (gActive.target.empty())
@@ -942,6 +946,7 @@ void RemoveOwner(int owner) {
 void Shutdown() {
     RemoveOwner(gOwner);
     gLeaving = true;
+    recordcheck::Stop();
     Frame();
     // No more frames to say when a race ends: the re-encodes still going stop waiting for one.
     history::RunActive() = false;
@@ -1009,6 +1014,7 @@ void Frame() {
         it = gRetiring.erase(it);
     }
     if (!gLeaving) {
+        recordcheck::Frame();
         bool onScreen = false, recorded = false;
         for (const auto& [owner, where] : gInputOverlays) {
             onScreen = onScreen || where.duringGameplay;
@@ -1095,6 +1101,7 @@ void Frame() {
                 gUndecided = elapsed;
                 gKeptMedals = MedalCutoffs();
                 gKeptIntro = introparts::Now();
+                gKeptBoard = ghosts::ActiveLeaderboardName();
             }
             const bool last = game::Seconds() - gFinishAt > kResultSeconds;
             const Verdict verdict = result == Result::PB ? Judge(elapsed, last) : Verdict::Discard;

@@ -110,6 +110,7 @@ struct Clip {
     bool introWanted = false;                               // re-encodes open with it, not only the history shows it
     uint64_t frames = 0, dropped = 0;                       // how many it should have, and how many of those are missing
     double expected = 0;    // the longest the recording is expected to get, in seconds (ExpectedSeconds), 0: unknown
+    std::string board = {}; // its map's leaderboard, by its name on Steam; "" when there was none
 };
 struct Command {
     enum Kind { Begin, Finish } kind;

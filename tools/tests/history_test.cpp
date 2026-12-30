@@ -789,6 +789,7 @@ void KeepSizes() {
     fourth.target = kDir + L"\\fourth.mkv";
     fourth.achievement = A::Top10;
     fourth.rank = 4;
+    fourth.board = "Map_\"Test\"_01";
     const uint64_t placed = history::AddSource(kPlugin, fourth, Settings());
     history::SourceOnDisk(placed, fourth.target, 1);
     std::string file = Read(kDir + L"\\recordings.json");
@@ -797,6 +798,7 @@ void KeepSizes() {
     assert(SourceOf(gold).achievement == A::Gold && history::MayDelete(gold) && SourceOf(gold).rank == 0);
     assert(!history::MayDelete(asked) && SourceOf(asked).keep && !SourceOf(gold).keep);
     assert(SourceOf(placed).achievement == A::Top10 && SourceOf(placed).rank == 4);
+    assert(SourceOf(placed).board == "Map_\"Test\"_01" && SourceOf(gold).board.empty());
     assert(SourceOf(gold).countdown == 9310000 && SourceOf(pb).countdown == -1);        // so is how long it counted down
     for (size_t at; (at = file.find("\"achievement\":\"gold\",")) != std::string::npos;) file.erase(at, 21);
     Write(kDir + L"\\recordings.json", file);

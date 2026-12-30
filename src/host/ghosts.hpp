@@ -17,6 +17,7 @@ namespace ghosts {
 void Frame();                           // a new map: everything loaded for the last one is unloaded
 bool ActiveLeaderboardReady();          // the game's active level has a resolved Steam leaderboard handle
 uint64_t ActiveLeaderboardHandle();     // that handle, 0 if there isn't one yet
+std::string ActiveLeaderboardName();    // its name on Steam, "" if there isn't one yet
 
 struct Ghost {
     ghostdata::Replay replay;

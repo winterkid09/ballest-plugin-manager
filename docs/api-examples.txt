@@ -290,11 +290,11 @@ Recording::MoveFiles(folder, true);
 
 == Recording::SetIntro
 Whether the plugin's re-encodes open with an intro: a card with the map's blurred preview picture, its name and maker
-and the player's name and avatar, and what the run achieved with its time (only the time if the leaderboard could not be
-read). It fades into the recording from the first moment, sound included, and is gone as the race clock starts, so the
-re-encode is as long as the recording. Only a recording that began less than half a second before the clock gets longer, by
-what is missing of that. Of a re-encode cut into parts only the first has it. Off until called. The card's pieces are gathered
-while a map loads, so a run kept while this was off has no intro, also when it is re-encoded again later.
+and the player's name and avatar, the day of the run, and what the run achieved with its time (only the time if the
+leaderboard could not be read). A world record that has been beaten by the time a re-encode starts is a "Former WR". It
+fades into the recording from the first moment, sound included, and is gone as the race clock starts, so the re-encode is as
+long as the recording. Only a recording that began less than half a second before the clock gets longer, by what is missing
+of that. Of a re-encode cut into parts only the first has it. Off until called. The card's pieces are gathered while a map loads, so a run kept while this was off has no intro, also when it is re-encoded again later.
 --
 Recording::SetIntro(true);
 

@@ -2,7 +2,7 @@
 // The re-encodes' intro without the game: the card (pictures, lines of text, colours), its conversion to video, the fade,
 // and how WriteTimeline puts it in front of a recording. With an argument (a picture, or "-" for none, then the map, its
 // maker and the player, a file to write, and if wanted an avatar, the height, what the run achieved,
-// its icon and its seconds) it makes a card to look at instead.
+// its icon and its seconds, its day and an icon for before the map's name) it makes a card to look at instead.
 #include "../../src/host/recorder/reencode.cpp"
 
 #include <shellapi.h>
@@ -10,6 +10,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <ctime>
 
 namespace {
 using namespace recording;
@@ -217,6 +218,76 @@ void TestRun() {
     assert(Find(intro::Compose(parts, 1920, 1080), 0, 200, 0).right == 0);
 }
 
+// The day of the run in the upper right corner, in line with the map's name, which leaves it room in its first line only.
+void TestDate() {
+    std::tm noon{};
+    noon.tm_year = 126;
+    noon.tm_mon = 11;
+    noon.tm_mday = 28;
+    noon.tm_hour = 12;
+    noon.tm_isdst = -1;
+    assert(intro::DateText(std::mktime(&noon)) == L"2026-12-28");
+    for (const auto& [width, height] : {std::pair{3840u, 2160u}, {1920u, 1080u}, {1280u, 720u}, {3440u, 1440u}}) {
+        const double unit = height / 2160.0, by = 1.5 + 6 * unit;
+        intro::Parts parts;
+        parts.date = {Block(240)};              // 420 wide on the drawing
+        const Box date = Find(intro::Compose(parts, width, height), 255, 255, 255);
+        assert(Near(date.right, width - 66 * unit, by) && Near(date.left, width - 486 * unit, by) && Near(date.top, 83 * unit, by) &&
+               Near(date.bottom, 153 * unit, by));
+        // A name of many words: its first line ends before the date, the others at the margin.
+        parts.name.assign(60, Block(20));
+        const Image card = intro::Compose(parts, width, height);
+        const double second = 260 * unit / height, third = 460 * unit / height;
+        const Box beside = Find(card, 255, 255, 255, 0, 160 * unit / height, 1, second), below = Find(card, 255, 255, 255, 0, second, 1, third);
+        assert(beside.right <= width - (486 + 130) * unit + by && beside.right > width - (486 + 130 + 170) * unit);
+        assert(below.right > width - (66 + 170) * unit && below.right <= width - 66 * unit + by);
+        // One endless word is broken there, too.
+        parts.name = {Block(3000)};
+        assert(Find(intro::Compose(parts, width, height), 255, 255, 255, 0, 160 * unit / height, 1, second).right <= width - (486 + 130) * unit + by);
+    }
+}
+
+// An icon before the map's name: a disc like the run's, over the avatar, with all of the name's lines to its right.
+void TestNameIcon() {
+    Image disc = Plain(256, 256, 0, 200, 0);
+    for (int y = 0; y < 256; ++y)
+        for (int x = 0; x < 256; ++x)
+            disc.bgra[static_cast<size_t>(y * 256 + x) * 4 + 3] = std::hypot(x - 127.5, y - 127.5) < 120 ? 255 : 0;
+    const Bytes icon = Png(disc);
+    intro::Parts parts;
+    parts.picture = Plain(400, 270, 90, 120, 150);
+    parts.name.assign(40, Block(40));
+    parts.nameIcon = icon.data();
+    parts.nameIconSize = icon.size();
+    for (const auto& [width, height] : {std::pair{3840u, 2160u}, {1920u, 1080u}}) {
+        const double unit = height / 2160.0, by = 2 + 6 * unit;
+        const Image card = intro::Compose(parts, width, height);
+        const Box seen = Find(card, 0, 200, 0), name = Find(card, 255, 255, 255);
+        assert(Near(seen.left, 63 * unit, by) && Near(seen.right, 247 * unit, by) && Near(seen.top, 62 * unit, by) &&
+               Near(seen.bottom, 246 * unit, by));
+        assert(Near(name.left, 295 * unit, by) && Near(name.top, 83 * unit, by) && name.bottom > 445 * unit && name.right <= width - 66 * unit + by);
+    }
+}
+
+// A beaten world record's other words, and a run without a time.
+void TestFormer() {
+    intro::Parts parts;
+    parts.player = {Block(20)};
+    parts.achievement = {Block(100)};
+    parts.time = {Block(60)};
+    const auto label = [&](bool beaten) {
+        const Box box = Find(intro::Compose(parts, 3840, 2160), 255, 255, 255, 0.04, 0.85, 1, 0.91);
+        const Box former = Find(intro::Compose(parts, 3840, 2160, true), 255, 255, 255, 0.04, 0.85, 1, 0.91);
+        const Box& of = beaten ? former : box;
+        return static_cast<double>(of.right) - of.left;
+    };
+    assert(Near(label(false), 102.5, 8) && Near(label(true), 102.5, 8));      // (nothing else to say)
+    parts.former = {Block(200)};
+    assert(Near(label(false), 102.5, 8) && Near(label(true), 205, 8));
+    parts.time.clear();
+    assert(Near(label(false), 102.5, 8));
+}
+
 // The blur: an edge in the picture becomes that of a Gaussian of 8 pixels on a 2160 high card, 4 on a 1080 one.
 void TestBlur() {
     intro::Parts parts;
@@ -385,8 +456,15 @@ intro::Text WindowsText(const std::wstring& text, bool bold) {
     for (const std::wstring& word : intro::Words(text)) words.push_back(intro::WindowsLine(word, bold));
     return words;
 }
+bool ReadAll(const wchar_t* path, Bytes& out) {
+    FILE* file = _wfopen(path, L"rb");
+    if (!file) return false;
+    for (int c; (c = std::fgetc(file)) != EOF;) out.push_back(static_cast<uint8_t>(c));
+    std::fclose(file);
+    return true;
+}
 int Sample(int argc, wchar_t** argv) {
-    if (argc < 6 || argc > 11) return 2;
+    if (argc < 6 || argc > 13) return 2;
     intro::Parts parts;
     if (std::wstring(argv[1]) != L"-") parts.file = argv[1];
     parts.name = WindowsText(argv[2], true);
@@ -395,16 +473,19 @@ int Sample(int argc, wchar_t** argv) {
     parts.player = WindowsText(argv[4], false);
     if (argc > 6 && !intro::Load(argv[6], parts.avatar)) return 1;
     const unsigned height = argc > 7 ? static_cast<unsigned>(_wtoi(argv[7])) : 1080;
-    Bytes icon;
+    Bytes icon, nameIcon;
     if (argc > 10) {
         parts.achievement = WindowsText(argv[8], false);
         parts.time = WindowsText(intro::TimeText(_wtof(argv[10])), false);
-        FILE* file = _wfopen(argv[9], L"rb");
-        if (!file) return 1;
-        for (int c; (c = std::fgetc(file)) != EOF;) icon.push_back(static_cast<uint8_t>(c));
-        std::fclose(file);
+        if (!ReadAll(argv[9], icon)) return 1;
         parts.icon = icon.data();
         parts.iconSize = icon.size();
+    }
+    if (argc > 11) parts.date = WindowsText(argv[11], false);
+    if (argc > 12) {
+        if (!ReadAll(argv[12], nameIcon)) return 1;
+        parts.nameIcon = nameIcon.data();
+        parts.nameIconSize = nameIcon.size();
     }
     return intro::Save(intro::Compose(parts, height * 16 / 9, height), argv[5]) ? 0 : 1;
 }
@@ -418,6 +499,9 @@ int main() {
     TestCard();
     TestWrapping();
     TestRun();
+    TestDate();
+    TestNameIcon();
+    TestFormer();
     TestBlur();
     TestFiles();
     TestVideo();

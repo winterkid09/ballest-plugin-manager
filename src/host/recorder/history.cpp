@@ -65,7 +65,10 @@ bool gClosing = false;                          // StopForClosing: nothing start
 std::set<uint64_t> gStanding, gGiveUp;          // the jobs in Turn::GiveWay, and those of them that are to give up their try
 
 std::wstring FilePath() { return hostlog::DataDir() + L"\\recordings.json"; }
-void DropIntro(uint64_t source) { DeleteFileW(IntroFile(source).c_str()); }
+void DropIntro(uint64_t source) {
+    DeleteFileW(IntroFile(source).c_str());
+    DeleteFileW(FormerIntroFile(source).c_str());
+}
 void DropPreviews(uint64_t source) {
     DeleteFileW(PreviewFile(source).c_str());
     DeleteFileW(OldPreviewFile(source).c_str());
@@ -215,6 +218,7 @@ void WriteFileLocked() {
                 std::to_string(s.recordedAt) + ",\"path\":" + Quote(Utf8(s.path)) + ",\"state\":\"" + Name(s.state) +
                 "\",\"bytes\":" + std::to_string(s.bytes) + ",\"error\":" + Quote(s.error) + ",\"achievement\":\"" +
                 Name(s.achievement) + "\",\"rank\":" + std::to_string(s.rank) +
+                (s.board.empty() ? "" : ",\"board\":" + Quote(s.board)) +
                 (s.frames ? ",\"frames\":" + std::to_string(s.frames) + ",\"dropped\":" + std::to_string(s.dropped) : "") +
                 (s.keep ? ",\"keep\":1" : "") + (s.countdown < 0 ? "" : ",\"countdown\":" + std::to_string(s.countdown)) +
                 ",\"options\":" + Write(s.options) + "}";
@@ -292,6 +296,7 @@ void LoadLocked() {
             s.options = ReadOptions(v.Get("options"));
             s.achievement = AchievementFrom(v.Str("achievement"));
             s.rank = static_cast<int>(std::min<uint64_t>(Number(v, "rank"), 10));
+            s.board = v.Str("board");
             s.countdown = static_cast<int64_t>(Number(v, "countdown", UINT64_MAX));     // (-1 without one)
             s.keep = Number(v, "keep") != 0;
             s.frames = Number(v, "frames");
@@ -715,6 +720,7 @@ void WriteStream(IStream* memory, const std::wstring& path, bool temporary) {
 
 // --- records -----------------------------------------------------------------------------------------------------------
 std::wstring IntroFile(uint64_t source) { return hostlog::DataDir() + L"\\intros\\" + std::to_wstring(source) + L".png"; }
+std::wstring FormerIntroFile(uint64_t source) { return hostlog::DataDir() + L"\\intros\\" + std::to_wstring(source) + L"-former.png"; }
 
 uint64_t AddSource(const std::string& plugin, const Clip& clip, const Options& options) {
     std::lock_guard lock(gLock);
@@ -731,6 +737,7 @@ uint64_t AddSource(const std::string& plugin, const Clip& clip, const Options& o
     s.options = options;
     s.achievement = clip.achievement;
     s.rank = clip.rank;
+    s.board = clip.board;
     s.frames = clip.frames;
     s.dropped = clip.dropped;
     s.countdown = clip.countdown;
@@ -1513,6 +1520,10 @@ void Resume() {
         if (const uint64_t running = Current().job; running && !gPaused.count(running)) Current().stop = 0;
     }
     gQueueMoved.notify_all();
+}
+bool Closing() {
+    std::lock_guard lock(gQueueLock);
+    return gClosing;
 }
 bool Running() {
     std::lock_guard lock(gQueueLock);

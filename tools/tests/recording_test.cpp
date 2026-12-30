@@ -109,6 +109,7 @@ void DownloadEntries(uint64_t, int, int, std::function<void(bool, std::vector<En
 namespace ghosts {
 bool ActiveLeaderboardReady() { return fixture::leaderboard; }
 uint64_t ActiveLeaderboardHandle() { return fixture::leaderboard ? 7 : 0; }
+std::string ActiveLeaderboardName() { return fixture::leaderboard ? "Map_Test" : ""; }
 }
 namespace race {
 eng::Obj RaceUi() { return &fixture::ui; }
@@ -163,8 +164,8 @@ std::shared_ptr<const recording::intro::Parts> Now() { return parts; }
 recording::Achievement shown = recording::Achievement::None;
 int shownRank = -1;
 double shownTime = 0;
-std::shared_ptr<const recording::intro::Parts> WithRun(const recording::intro::Parts& of, recording::Achievement achievement, int rank, double seconds) {
-    assert(&of == parts.get());
+std::shared_ptr<const recording::intro::Parts> WithRun(const recording::intro::Parts& of, recording::Achievement achievement, int rank, double seconds, int64_t at) {
+    assert(&of == parts.get() && at > 1700000000);
     shown = achievement;
     shownRank = rank;
     shownTime = seconds;
@@ -177,6 +178,10 @@ bool Inspecting() { return fixture::freeCam; }
 namespace hostlog {
 std::wstring DataDir() { return L"build"; }
 void Write(const char* level, const std::string&, const std::string& text) { fixture::logged.push_back("[" + std::string(level) + "] " + text); }
+}
+namespace recording::recordcheck {
+void Frame() {}
+void Stop() {}
 }
 namespace recording {
 int64_t CaptureClock() { return 1000000; }
@@ -1154,6 +1159,7 @@ int main() {
         // The intro says the same; Unknown (no leaderboard) leaves the achievement off the card.
         assert(introparts::shown == expected);
         assert(introparts::shownRank == rank && commands.front().clip.rank == rank);
+        assert(commands.front().clip.board == (fixture::leaderboard ? "Map_Test" : ""));
         assert(introparts::shownTime == commands.front().clip.time && introparts::shownTime > 12);
     };
     recording::SetIntro(recording::gPlugin, true);

@@ -386,29 +386,34 @@ std::shared_ptr<const Parts> Now() {
     return gParts;
 }
 
-std::shared_ptr<const Parts> WithRun(const Parts& parts, recording::Achievement achievement, int rank, double seconds) {
+std::shared_ptr<const Parts> WithRun(const Parts& parts, recording::Achievement achievement, int rank, double seconds,
+                                     int64_t at) {
     static constexpr struct { const char *name, *icon; } kRuns[] = {
         {}, {"Personal Best", "achievement-pb-256.png"}, {"Bronze Medal", "achievement-bronze-256.png"},
         {"Silver Medal", "achievement-silver-256.png"}, {"Gold Medal", "achievement-gold-256.png"},
-        {"Author Medal", "achievement-author-256.png"}, {"Top 10", "achievement-top10-256.png"},
+        {"Author Medal", "achievement-author-256.png"}, {"TOP 10", "achievement-top10-256.png"},
         {"World Record", "achievement-wr-256.png"}, {}};
     auto whole = std::make_shared<Parts>(parts);
     Writing writing;
     const auto& run = kRuns[static_cast<size_t>(achievement)];
     if (run.name) {
-        writing.Add(run.name, L"Semilight", whole->achievement);
+        const bool placed = achievement == recording::Achievement::Top10 && rank >= 2 && rank <= 10;
+        writing.Add(placed ? "TOP " + std::to_string(rank) : run.name, L"Semilight", whole->achievement);
+        if (achievement == recording::Achievement::WorldRecord) writing.Add("Former WR", L"Semilight", whole->former);
         const unsigned char* data = nullptr;
         size_t size = 0;
         std::string icon = run.icon;
-        if (achievement == recording::Achievement::Top10 && rank >= 2 && rank <= 10)
-            icon = "achievement-top10-" + std::to_string(rank) + "-256.png";
+        if (placed) icon = "achievement-top10-" + std::to_string(rank) + "-256.png";
         if (ux::PictureBytes(icon.c_str(), &data, &size)) {
             whole->icon = data;
             whole->iconSize = size;
         }
     }
-    const std::wstring time = recording::intro::TimeText(seconds);
-    writing.Add(eng::Narrow(time.c_str(), static_cast<int>(time.size())), L"Semilight", whole->time);
+    const auto add = [&](const std::wstring& text, recording::intro::Text& words) {
+        writing.Add(eng::Narrow(text.c_str(), static_cast<int>(text.size())), L"Semilight", words);
+    };
+    add(recording::intro::TimeText(seconds), whole->time);
+    add(recording::intro::DateText(at), whole->date);
     writing.Draw();
     return whole;
 }

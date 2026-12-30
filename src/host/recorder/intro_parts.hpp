@@ -14,10 +14,10 @@ namespace introparts {
 void Frame();
 // The current map's parts, gathered now if they weren't yet; null when there is no map.
 std::shared_ptr<const recording::intro::Parts> Now();
-// `parts` with what the run achieved, its icon and its time. An Unknown achievement leaves only the time. A Top 10 with a
-// known `rank` (2 to 10) has that place's icon.
+// `parts` with what the run achieved, its icon, its time and its day (`at`, seconds since 1970). An Unknown achievement leaves
+// only the time and day. A Top 10 with a known `rank` (2 to 10) has that place's icon and says it: "TOP 4".
 std::shared_ptr<const recording::intro::Parts> WithRun(const recording::intro::Parts& parts, recording::Achievement achievement,
-                                                       int rank, double seconds);
+                                                       int rank, double seconds, int64_t at);
 
 // Texts in the game's own semilight font, each as one line; an empty one where the game didn't draw it. Waits for the
 // graphics card: never during a race.

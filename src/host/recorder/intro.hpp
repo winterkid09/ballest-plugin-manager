@@ -48,10 +48,15 @@ struct Parts {
     Text achievement, time;             // what the run achieved, and
     const uint8_t* icon = nullptr;      // its icon, a PNG with a round disc in it (kept by the caller)
     size_t iconSize = 0;
+    Text former;                        // a world record's: what stands in place of `achievement` once it has been beaten
+    Text date;                          // the day of the run, in the upper right corner
+    const uint8_t* nameIcon = nullptr;  // an icon like the run's before the map's name, null for none
+    size_t nameIconSize = 0;
 };
 
 std::vector<std::wstring> Words(const std::wstring& text);
 std::wstring TimeText(double seconds);      // as the game's race clock shows it: 00:53.552
+std::wstring DateText(int64_t at);          // the day here at `at` (seconds since 1970), by ISO 8601: 2026-12-28
 // Rows `top` to `top + height` of an 8-bit coverage picture `stride` wide, cut sideways to where there is ink; empty if
 // there is none. `baseline` is counted from `top`.
 Line CutLine(const Bytes& cover, unsigned stride, unsigned top, unsigned height, double baseline, double cap);
@@ -63,7 +68,8 @@ bool Load(const uint8_t* data, size_t size, Image& out);    // the same from mem
 bool Save(const Image& image, const std::wstring& path);    // PNG
 // `image` filling width x height: scaled with its shape kept, what sticks out cut off evenly.
 Image Fill(const Image& image, unsigned width, unsigned height);
-Image Compose(const Parts& parts, unsigned width, unsigned height);
+// `beaten`: with `former` in place of the achievement.
+Image Compose(const Parts& parts, unsigned width, unsigned height, bool beaten = false);
 
 // A card over the start of a recording whose frames are width x height NV12 or P010 in the given range (BT.709).
 class Overlay {

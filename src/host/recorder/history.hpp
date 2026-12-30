@@ -37,6 +37,7 @@ struct Source {
     Options options;                    // what it was recorded with
     Achievement achievement = Achievement::Unknown;
     int rank = 0;                       // Clip::rank; also 0 for one recorded before it was kept
+    std::string board;                  // Clip::board; also "" for one recorded before it was kept
     int64_t countdown = -1;             // Clip::countdown
     bool keep = false;                  // the player asked for its file (Keep)
     uint64_t frames = 0, dropped = 0;   // Clip::frames; 0 for one recorded before they were kept
@@ -81,6 +82,7 @@ void SourceLost(uint64_t source, const std::string& error);
 void SourceRemoved(uint64_t source);
 // Where a source's intro card (intro.hpp) is, or would be: a picture in the data folder that lasts as long as the source.
 std::wstring IntroFile(uint64_t source);
+std::wstring FormerIntroFile(uint64_t source);      // a world record's card for once it has been beaten
 // Adds a re-encode of `source` with `options` to the end of the queue; its id.
 uint64_t AddJob(uint64_t source, const Options& options);
 bool JobStarted(uint64_t job);          // false when it was cancelled: it must not run
@@ -230,6 +232,7 @@ Unfinished Pending();
 // The game is closing: the re-encode under way stands still at its next frame, and no other starts. Resume: it stays open.
 void StopForClosing();
 void Resume();
+bool Closing();                         // StopForClosing was called, and not Resume since
 bool Running();                         // a re-encode still has its turn
 bool Used();                            // there is anything in the history
 // Writes every source held in memory to disk, waits for those being written for as long as the disk takes them, and writes

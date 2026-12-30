@@ -8,8 +8,14 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 
 Shown in the game as 0.40.7.4.
 
+### Added
+
+- The title card has the day of the run in its upper right corner, as 2026-12-28.
+- The title card says "Former WR" for a world record that has been beaten by the time the re-encode starts.
+
 ### Changed
 
+- The title card says the place beside a top 10 run's icon, "TOP 2" to "TOP 10", instead of "Top 10" for all of them.
 - Based on the stock plugin manager 0.40.7 (was 0.40.2). From its changes: a custom ball finishes at the same moment as the
   game's own, and is no longer left charred after the laser. The race's own ghost comes back after a plugin's playback, also
   with the game's update of December 29. Looking up thousands of pieces in the editor is fast.

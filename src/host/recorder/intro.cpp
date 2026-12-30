@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <cwchar>
 
 namespace recording::intro {
@@ -29,17 +30,19 @@ struct Style {
     double drop;                        // how far the shadow falls, right and down
 };
 constexpr Style kName{Drawn(142), 0.62, 1.55, Drawn(18)}, kRanBy{Drawn(41), 0.55, 1.55, Drawn(8)},
-    kPlayer{Drawn(91), 0.55, 1.55, Drawn(9)}, kMapBy{Drawn(70), 0.55, 1.55, Drawn(9)};
+    kPlayer{Drawn(91), 0.55, 1.55, Drawn(9)}, kMapBy{Drawn(70), 0.55, 1.55, Drawn(9)}, kDate = kMapBy;
 constexpr double kLeft = Drawn(55), kRight = Drawn(66);                         // the card's margins
 constexpr double kNameBaseline = Drawn(225), kPlayerBaseline = Drawn(2081), kMapByBaseline = Drawn(2088);
+constexpr double kDateBaseline = kNameBaseline - kName.cap + kDate.cap;         // the date's top in line with the map's name
 constexpr double kRanByAbove = Drawn(131);                                      // "Ran By" over the player's first line
 constexpr double kAvatarLeft = Drawn(63), kAvatarSize = Drawn(184), kAvatarAbove = Drawn(44);   // its top over "Ran By"'s baseline
 constexpr double kBesideAvatar = Drawn(270);                                    // where the player's name starts
+constexpr double kBesideNameIcon = Drawn(295);                                  // where the map's name starts after an icon
 // The run's block is laid out like the player's, from its icon on: beside it, or above it where the maker is in the way.
 constexpr double kBesidePlayer = Drawn(61), kBesideIcon = Drawn(207);           // the icon from the player, its text from it
 constexpr double kTimeBaseline = Drawn(2077), kAchievementAbove = Drawn(125), kOverPlayer = Drawn(45);
 constexpr double kIconDisc = 240.0 / 256;                                       // how much of the icon's picture its disc takes
-constexpr double kApart = Drawn(130);                                           // the least between the player and the maker
+constexpr double kApart = Drawn(130);           // the least between the player and the maker, and the map's name and the date
 constexpr double kShadowSoft = Drawn(4), kShadowDark = 0.65;
 
 struct ComApartment {
@@ -201,13 +204,14 @@ unsigned BreakAt(const Line& word, unsigned most) {
     return most;
 }
 // The text in rows at most `room` wide (in the card's pixels), broken between words, and inside a word only when it is
-// wider than a whole row.
-std::vector<Row> Wrap(const Text& text, const Style& style, double height, double room) {
+// wider than a whole row. The first row may have less room than the others.
+std::vector<Row> Wrap(const Text& text, const Style& style, double height, double room, double firstRoom = 1e9) {
     std::vector<Row> rows;
     const double space = height * style.cap * style.space;
+    const auto roomOf = [&](size_t row) { return row ? room : std::min(room, firstRoom); };
     const auto add = [&](Line line, double scale) {
         const double width = line.width * scale;
-        if (rows.empty() || (!rows.back().pieces.empty() && rows.back().width + space + width > room)) rows.emplace_back();
+        if (rows.empty() || (!rows.back().pieces.empty() && rows.back().width + space + width > roomOf(rows.size() - 1))) rows.emplace_back();
         Row& row = rows.back();
         const double x = row.pieces.empty() ? 0 : row.width + space;
         row.pieces.push_back({std::move(line), scale, x});
@@ -216,10 +220,11 @@ std::vector<Row> Wrap(const Text& text, const Style& style, double height, doubl
     for (const Line& word : text) {
         if (word.Empty()) continue;
         const double scale = height * style.cap / word.cap;
-        const unsigned most = static_cast<unsigned>(std::max(1.0, room / scale));
+        // The very first word can't move on to a row with more room without leaving the first one empty.
+        const auto most = [&] { return static_cast<unsigned>(std::max(1.0, roomOf(rows.empty() ? 0 : 1) / scale)); };
         Line rest = word;
-        while (rest.width > most) {
-            const unsigned at = BreakAt(rest, most);
+        while (rest.width > most()) {
+            const unsigned at = BreakAt(rest, most());
             add(Columns(rest, 0, at), scale);
             rest = Columns(rest, at, rest.width);
         }
@@ -292,6 +297,14 @@ std::vector<std::wstring> Words(const std::wstring& text) {
 std::wstring TimeText(double seconds) {
     const std::string text = ShownTime(seconds);
     return {text.begin(), text.end()};
+}
+
+std::wstring DateText(int64_t at) {
+    const auto when = static_cast<std::time_t>(at);
+    std::tm day{};
+    wchar_t text[32];
+    if (localtime_s(&day, &when) || !std::wcsftime(text, std::size(text), L"%Y-%m-%d", &day)) return {};
+    return text;
 }
 
 Line CutLine(const Bytes& cover, unsigned stride, unsigned top, unsigned height, double baseline, double cap) {
@@ -426,14 +439,24 @@ Image Fill(const Image& image, unsigned width, unsigned height) {
     return Filled(image, width, height, 0);
 }
 
-Image Compose(const Parts& parts, unsigned width, unsigned height) {
+Image Compose(const Parts& parts, unsigned width, unsigned height, bool beaten) {
     Image loaded;
     if (parts.picture.Empty() && !parts.file.empty()) Load(parts.file, loaded);
     Image card = Backdrop(parts.picture.Empty() ? loaded : parts.picture, width, height);
     const double h = height, right = width - h * kRight;
     // Names too long for their room go on in further lines at the same size: the map's downwards, over whatever is there,
-    // the player's and the maker's upwards.
-    DrawRows(card, Wrap(parts.name, kName, h, right - h * kLeft), kName, h * kLeft, h * kNameBaseline);
+    // the player's and the maker's upwards. The map's first line leaves the date its corner.
+    double nameFrom = h * kLeft;
+    if (Image icon; Load(parts.nameIcon, parts.nameIconSize, icon)) {
+        const double size = kAvatarSize / kIconDisc, rim = h * (size - kAvatarSize) / 2;
+        DrawPicture(card, icon, h * kAvatarLeft - rim, h * (kNameBaseline - (kName.cap + kAvatarSize) / 2) - rim, size);
+        nameFrom = h * kBesideNameIcon;
+    }
+    const auto date = Wrap(parts.date, kDate, h, 1e9);
+    const double nameRoom = right - nameFrom;
+    DrawRows(card, Wrap(parts.name, kName, h, nameRoom, date.empty() ? nameRoom : nameRoom - date.front().width - h * kApart), kName,
+             nameFrom, h * kNameBaseline);
+    DrawRows(card, date, kDate, right, h * kDateBaseline, true);
     // The player and the maker share the width: each gets what the other leaves, and half when both want more.
     const double left = h * (parts.avatar.Empty() ? kLeft : kBesideAvatar), both = std::max(2.0, right - left - h * kApart);
     const double player = std::max(WidthOf(parts.player, kPlayer, h), WidthOf(parts.ranBy, kRanBy, h));
@@ -455,7 +478,8 @@ Image Compose(const Parts& parts, unsigned width, unsigned height) {
     DrawRows(card, makers, kMapBy, right, h * kMapByBaseline - above(makers, kMapBy), true);
 
     // What the run achieved: right of the player, or above when it would meet the maker there.
-    if (parts.time.empty()) return card;
+    const Text& achieved = beaten && !parts.former.empty() ? parts.former : parts.achievement;
+    if (parts.time.empty() && achieved.empty()) return card;
     const auto widest = [](const std::vector<Row>& rows) {
         double width = 0;
         for (const Row& row : rows) width = std::max(width, row.width);
@@ -463,7 +487,7 @@ Image Compose(const Parts& parts, unsigned width, unsigned height) {
     };
     Image icon;
     Load(parts.icon, parts.iconSize, icon);
-    const auto achievement = Wrap(parts.achievement, kRanBy, h, 1e9), time = Wrap(parts.time, kPlayer, h, 1e9);
+    const auto achievement = Wrap(achieved, kRanBy, h, 1e9), time = Wrap(parts.time, kPlayer, h, 1e9);
     const double textFrom = icon.Empty() ? 0 : h * kBesideIcon;
     double x = left + std::max(widest(names), widest(Wrap(parts.ranBy, kRanBy, h, playerRoom))) + h * kBesidePlayer;
     double baseline = h * kTimeBaseline;
