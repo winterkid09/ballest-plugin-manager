@@ -4,7 +4,9 @@ What the recording build adds to the stock [Ballest plugin manager](https://gith
 Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s, which this build is made for; the format is
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.0.0-beta.3] - 2026-12-30
+
+Shown in the game as 0.40.2.3.
 
 ### Added
 
@@ -22,7 +24,6 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 - The re-encoder's log lines have a source of their own, `re-encoder`, and what costs a run or a re-encode is an `error`, no
   longer a `warn`. The log also has each attempt's settings and stop rules, how each recording and re-encode ended, and why a
   finished run was not recorded. The last 5000 lines are kept for the game, up from 1000.
-
 - `UI::Window.ShowRecorderStatus` and `UI::Window.collapsed`: a menu with the recorder's status in its header, which collapses
   to a small bar over the game that recordings don't show. It can be shown without the status, and be kept in its place; one that
   is moved to the bottom of the screen opens upwards, and one that lies against the screen's edge has its header there.
