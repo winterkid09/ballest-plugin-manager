@@ -580,6 +580,9 @@ void WinSetMovable(ui::Window* w, bool movable) { ui::SetMovable(w, movable, plu
 bool WinGetMovable(ui::Window* w) { return w->movable; }
 void WinSetHandle(ui::Window* w, bool on) { ui::SetHandle(w, on, plugins::CurrentId()); }
 bool WinGetHandle(ui::Window* w) { return w->handle; }
+void WinShowStatus(ui::Window* w, const std::string& whenOff) { ui::SetStatusHandle(w, whenOff, plugins::CurrentId()); }
+bool WinGetCollapsed(ui::Window* w) { return w->collapsed; }
+void WinSetCollapsed(ui::Window* w, bool on) { ui::SetCollapsed(w, on); }
 bool WinGetHovered(ui::Window* w) { return ui::windows::Hovered(w); }
 std::string GetWidgetText(ui::Widget* w) { return w->text; }
 void TextColor(ui::Widget* w, float r, float g, float b, float a) {
@@ -1133,6 +1136,9 @@ void RegisterUi() {
     Method("Window", "bool get_movable() property", asFUNCTION(WinGetMovable));
     Method("Window", "void set_handle(bool) property", asFUNCTION(WinSetHandle));
     Method("Window", "bool get_handle() property", asFUNCTION(WinGetHandle));
+    Method("Window", "void ShowRecorderStatus(const string &in whenOff)", asFUNCTION(WinShowStatus));
+    Method("Window", "void set_collapsed(bool) property", asFUNCTION(WinSetCollapsed));
+    Method("Window", "bool get_collapsed() property", asFUNCTION(WinGetCollapsed));
     Method("Window", "bool get_hovered() property", asFUNCTION(WinGetHovered));
     Method("Window", "void ShowView(int)", asFUNCTION(WinShowView));
     Method("Window", "void ClearView(int)", asFUNCTION(WinClearView));

@@ -213,13 +213,19 @@ struct Window {
     // and the window is always held inside the screen.
     bool handle = false;
     bool collapsed = false;                     // shrunk to its handle; whole again the next time it is opened
+    // The recorder's status in the handle instead of the lines (SetStatusHandle). Collapsed, nothing of the window is left
+    // on the game's screen: recorder_status.cpp shows it as a bar in a window of its own, which recordings don't have.
+    bool statusHandle = false;
+    std::string statusOff;                      // what the status says while no recorder is on
+    std::string shownStatus, shownStatusPicture;
+    bool listOpen = false, listWasOpen = false; // one of its dropdowns shows its list, which may reach past the window
     float moveX = 0, moveY = 0;
     float keepX = 0, keepY = 0;                 // what holding it inside the screen adds, as last applied
     float fullWidth = 0, fullHeight = 0;        // its size when it isn't shrunk, once it has been laid out
     float placedX = 0, placedY = 0;             // its slot's position as last set
     bool placed = false;
     bool chevronPressed = false, handleLit = false;
-    eng::Weak body, handleBox, handleGrip, handleLines, chevron, chevronIcon;
+    eng::Weak body, handleBox, handleGrip, handleLines, chevron, chevronIcon, statusIcon, statusText;
     float screenWidth = 0, screenHeight = 0;    // fraction of the screen covered, centred; 0 = fit the content
     float rectWidth = 0, rectHeight = 0;        // SetRect: a fixed size in pixels (0 = fit the content)
     bool rectPending = false;                   // SetRect on a built window: moved and sized in place, not rebuilt
@@ -310,6 +316,13 @@ void SetFoldOpen(Window* w, int fold, bool open);
 bool Folded(const Window& w, const Widget& item);       // it is in a closed fold
 void SetMovable(Window* w, bool movable, const std::string& pluginId);
 void SetHandle(Window* w, bool handle, const std::string& pluginId);
+void SetStatusHandle(Window* w, const std::string& whenOff, const std::string& pluginId);
+void SetCollapsed(Window* w, bool collapsed);
+// The visible window with the recorder's status in its handle, or null; where the middle of its top edge is (widget
+// units), as it was asked to be, for the bar it is while collapsed; and moving it there (`save`: for good).
+Window* StatusWindow();
+bool StatusPoint(const Window& w, double* x, double* y);
+void MoveStatusPoint(Window& w, double x, double y, bool save);
 void ResetPositions(const std::string& pluginId);   // movable windows of a plugin back where the plugin put them
 bool HasMovable(const std::string& pluginId);
 Widget* AddWidget(Window* w, Kind kind, const std::string& text, float sizeOrWidth);

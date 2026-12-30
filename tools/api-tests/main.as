@@ -1802,7 +1802,7 @@ void RegisterUi()
                               "Window.StartHeader/Window.StartSidebar/Window.StartCard: their text is not on screen")};
         return All(c);
     });
-    Add("ui", "UI window placement", "Window.SetRect,Window.SetScreenSize,Window.movable,Window.handle,UI::HasMovable,UI::ResetPositions,Window.DockInEditorDetails", function() {
+    Add("ui", "UI window placement", "Window.SetRect,Window.SetScreenSize,Window.movable,Window.handle,Window.collapsed,Window.ShowRecorderStatus,UI::HasMovable,UI::ResetPositions,Window.DockInEditorDetails", function() {
         // A window sized to the screen (fractions of it) can't be dragged, so it doesn't count for HasMovable.
         UI::Window@ sized = UI::CreateWindow();
         sized.SetScreenSize(0.5f, 0.4f);
@@ -1823,6 +1823,17 @@ void RegisterUi()
         w.handle = true;
         if (!w.handle || !UI::HasMovable(ME))
             return "Window.handle read back false, or UI::HasMovable false with a window that has one";
+        w.collapsed = true;
+        if (!w.collapsed)
+            return "Window.collapsed read back false";
+        w.collapsed = false;
+        UI::Window@ menu = UI::CreateWindow();
+        menu.AddText("api recorder menu", 14);
+        menu.ShowRecorderStatus("api off");
+        menu.collapsed = true;
+        if (!menu.handle || !menu.collapsed)
+            return "Window.ShowRecorderStatus gave no handle, or the window didn't collapse";
+        menu.visible = false;
         UI::ResetPositions(ME);
         UI::Window@ docked = UI::CreateWindow();
         docked.DockInEditorDetails();

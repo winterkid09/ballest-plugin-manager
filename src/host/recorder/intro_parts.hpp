@@ -19,4 +19,8 @@ std::shared_ptr<const recording::intro::Parts> Now();
 std::shared_ptr<const recording::intro::Parts> WithRun(const recording::intro::Parts& parts, recording::Achievement achievement,
                                                        int rank, double seconds);
 
+// Texts in the game's own semilight font, each as one line; an empty one where the game didn't draw it. Waits for the
+// graphics card: never during a race.
+std::vector<recording::intro::Line> Lines(const std::vector<std::wstring>& texts);
+
 }  // namespace introparts

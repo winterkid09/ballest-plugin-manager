@@ -159,6 +159,8 @@ window.movable = true;
 
 For a menu, `window.handle = true` adds a drag handle along its top instead, with a chevron that shrinks the whole menu
 to the handle. A window with a handle can't leave the screen.
+`window.collapsed` reads and sets whether it is shrunk. A recorder's menu calls `window.ShowRecorderStatus("off")` instead:
+its handle shows the recorder's status, and collapsed it is a small bar with that status, which recordings don't show.
 
 ## Menus: a header, views and cards
 

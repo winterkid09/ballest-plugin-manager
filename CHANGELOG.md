@@ -19,6 +19,13 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
   longer a `warn`. The log also has each attempt's settings and stop rules, how each recording and re-encode ended, and why a
   finished run was not recorded. The last 5000 lines are kept for the game, up from 1000.
 
+- `UI::Window.ShowRecorderStatus` and `UI::Window.collapsed`: a menu with the recorder's status in its header, which collapses
+  to a small bar over the game that recordings don't show.
+
+### Changed
+
+- The recorder's status is a bar above the game's timer, no longer an icon at the bottom left.
+
 ### Fixed
 
 - A source recording saved with `Recording::SaveSource` was still deleted when its re-encode finished. It is now kept.

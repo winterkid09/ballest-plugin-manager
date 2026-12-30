@@ -412,4 +412,12 @@ std::shared_ptr<const Parts> WithRun(const Parts& parts, recording::Achievement 
     return whole;
 }
 
+std::vector<Line> Lines(const std::vector<std::wstring>& texts) {
+    std::vector<Line> lines(texts.size());
+    std::vector<Wanted> wanted;
+    for (size_t i = 0; i < texts.size(); ++i) wanted.push_back({texts[i], L"Semilight", &lines[i], kPoints});
+    DrawNames(std::move(wanted));
+    return lines;
+}
+
 }  // namespace introparts

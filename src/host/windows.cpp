@@ -501,7 +501,9 @@ Obj BuildWidget(Obj tree, Widget& item) {
 
 void Forget(Window& win, bool keepSliderDrag = false) {
     win.host = win.border = win.slot = win.dragSurface = {};
-    win.body = win.handleBox = win.handleGrip = win.handleLines = win.chevron = win.chevronIcon = {};
+    win.body = win.handleBox = win.handleGrip = win.handleLines = win.chevron = win.chevronIcon = win.statusIcon = win.statusText = {};
+    win.shownStatus = win.shownStatusPicture = "";
+    win.listOpen = win.listWasOpen = false;
     win.hudApplied = false;
     win.dragging = win.placed = win.chevronPressed = win.handleLit = false;
     win.viewBoxes.clear();
@@ -530,33 +532,59 @@ Obj DockTarget(const Window& win) {
 
 bool SizedToScreen(const Window& win) { return win.screenWidth > 0 && win.screenHeight > 0; }
 bool HasHandle(const Window& win) { return win.handle && win.dock == Dock::Screen && !SizedToScreen(win); }
+bool HasStatus(const Window& win) { return win.statusHandle && HasHandle(win); }
+// Its widgets are on the game's screen: a collapsed window with the recorder's status isn't there at all.
+bool OnScreen(const Window& win) { return win.visible && !(win.collapsed && HasStatus(win)); }
 
 constexpr float kHandleHeight = 20, kHandleWidth = 160, kChevronWidth = 26, kChevronPicture = 20;
 constexpr float kHandleRest = 0.6f;             // the lines' opacity until the pointer is on the strip
 
+// With the recorder's status: as tall as the bar it is while collapsed.
+float HandleHeight(const Window& win) { return HasStatus(win) ? static_cast<float>(placement::kBar.height) : kHandleHeight; }
+
 // A window of a fixed size (SetRect) is that much under its handle.
 w::Vec2 SlotSize(const Window& win) {
-    const float handle = HasHandle(win) ? kHandleHeight : 0;
+    const float handle = HasHandle(win) ? HandleHeight(win) : 0;
     return {win.rectWidth, win.collapsed ? handle : win.rectHeight + handle};
 }
 
-// The strip along a menu's top: two thin lines in its middle and a chevron right of them, over a button that draws
-// nothing and is what the player drags.
+// The recorder's picture and word, as the collapsed bar has them.
+Obj BuildStatus(Obj tree, Window& win) {
+    Obj row = w::Spawn("HorizontalBox", tree), room = w::Spawn("SizeBox", tree), icon = w::Spawn("Image", tree), text = w::Spawn("TextBlock", tree);
+    if (!row || !room || !icon || !text) return nullptr;
+    const auto size = static_cast<float>(placement::kBar.iconSize);
+    eng::Call(room, "SetWidthOverride", size);
+    eng::Call(room, "SetHeightOverride", size);
+    w::AddChild(room, icon);
+    w::SetFontSize(text, static_cast<float>(placement::kBar.textSize));
+    w::SetFontFace(text, win.font, win.typeface);
+    w::SetTextColor(text, kWhite);
+    w::AddToRow(row, room, 0);
+    w::AddToRow(row, text, static_cast<float>(placement::kBar.gap));
+    win.statusIcon = eng::MakeWeak(icon);
+    win.statusText = eng::MakeWeak(text);
+    return row;
+}
+
+// The strip along a menu's top: two thin lines (or the recorder's status) in its middle and a chevron right of them, over
+// a button that draws nothing and is what the player drags.
 Obj BuildHandle(Obj tree, Window& win) {
     Obj box = w::Spawn("SizeBox", tree), over = w::Spawn("Overlay", tree), grip = w::Spawn("Button", tree);
-    Obj row = w::Spawn("HorizontalBox", tree), lines = w::Spawn("VerticalBox", tree), balance = w::Spawn("SizeBox", tree);
+    const bool status = HasStatus(win);
+    const float height = HandleHeight(win);
+    Obj row = w::Spawn("HorizontalBox", tree), lines = status ? BuildStatus(tree, win) : w::Spawn("VerticalBox", tree), balance = w::Spawn("SizeBox", tree);
     Obj chevron = w::Spawn("Button", tree), room = w::Spawn("SizeBox", tree), picture = w::Spawn("SizeBox", tree), icon = w::Spawn("Image", tree);
     if (!box || !over || !grip || !row || !lines || !balance || !chevron || !room || !picture || !icon) return nullptr;
-    eng::Call(box, "SetHeightOverride", kHandleHeight);
+    eng::Call(box, "SetHeightOverride", height);
     w::AddChild(box, over);
     w::Unfocusable(grip);
     w::Transparent(grip);
     w::AddToOverlay(over, grip, w::kAlignFill, w::kAlignFill, {0, 0, 0, 0});
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < 2 && !status; ++i)
         if (Obj slot = eng::Call(lines, "AddChildToVerticalBox", w::Block(tree, kHandleWidth, 1, kWhite)).ReturnObj(); slot && i > 0)
             eng::Call(slot, "SetPadding", w::Margin{0, 3, 0, 0});
     w::SetVisibility(lines, w::kHitTestInvisible);
-    eng::Call(lines, "SetRenderOpacity", kHandleRest);
+    if (!status) eng::Call(lines, "SetRenderOpacity", kHandleRest);
     // as wide as the chevron, so that the lines are in the window's middle
     eng::Call(balance, "SetWidthOverride", kChevronWidth);
     w::SetVisibility(balance, w::kHitTestInvisible);
@@ -564,7 +592,7 @@ Obj BuildHandle(Obj tree, Window& win) {
     w::Transparent(chevron);
     w::NoButtonPadding(chevron);
     eng::Call(room, "SetWidthOverride", kChevronWidth);
-    eng::Call(room, "SetHeightOverride", kHandleHeight);
+    eng::Call(room, "SetHeightOverride", height);
     eng::Call(picture, "SetWidthOverride", kChevronPicture);
     eng::Call(picture, "SetHeightOverride", kChevronPicture);
     ShowImage(icon, std::string(kHostPicture) + "pm-play.png");
@@ -858,19 +886,23 @@ void Build(Window& win) {
 }
 
 std::string PositionKey(const Window& win, const char* axis) { return "window." + std::to_string(win.ordinal) + "." + axis; }
+// Where the player moved a menu. One with the recorder's status has its own: it hangs from another place than before it
+// had that, so what was saved for it then would put it somewhere else.
+const char* MoveX(const Window& win) { return win.statusHandle ? "barx" : "movex"; }
+const char* MoveY(const Window& win) { return win.statusHandle ? "bary" : "movey"; }
 
 // Puts the window where its plugin, a HUD layout and the player want it; one with a handle, moved as little as it takes
 // to lie inside the screen, whatever its size is now (its tabs differ in height).
 void PutInPlace(Window& win) {
     Obj slot = eng::Get(win.slot), border = eng::Get(win.border);
-    if (!slot || !border || !HasHandle(win)) return;
+    if (!slot || !border || !HasHandle(win) || (HasStatus(win) && win.collapsed)) return;
     const bool fixed = win.rectWidth > 0;
     w::Vec2 size = fixed ? SlotSize(win) : eng::Call(border, "GetDesiredSize").ReturnAs<w::Vec2>({0, 0});
     if (!win.collapsed && size.x > 0 && size.y > 0) {
         win.fullWidth = static_cast<float>(size.x);
         win.fullHeight = static_cast<float>(size.y);
     }
-    if (size.x <= 0 || size.y <= 0) size = {win.fullWidth, win.collapsed ? kHandleHeight : win.fullHeight};    // (just built: as before)
+    if (size.x <= 0 || size.y <= 0) size = {win.fullWidth, win.collapsed ? HandleHeight(win) : win.fullHeight};    // (just built: as before)
     // Shrunk, it hangs from where its top was, whatever its pivot.
     const double pivotY = win.collapsed ? 0 : win.pivotY;
     const double lift = win.collapsed ? win.pivotY * win.fullHeight : 0;
@@ -918,8 +950,8 @@ void Drag(Window& win) {
             y += win.keepY;
             win.keepX = win.keepY = 0;
             hostlog::Info("window moved to " + std::to_string(static_cast<int>(x)) + ", " + std::to_string(static_cast<int>(y)));
-            storage::Set(win.storageOwner, PositionKey(win, grip ? "movex" : "x"), std::to_string(static_cast<int>(std::lround(x))));
-            storage::Set(win.storageOwner, PositionKey(win, grip ? "movey" : "y"), std::to_string(static_cast<int>(std::lround(y))));
+            storage::Set(win.storageOwner, PositionKey(win, grip ? MoveX(win) : "x"), std::to_string(static_cast<int>(std::lround(x))));
+            storage::Set(win.storageOwner, PositionKey(win, grip ? MoveY(win) : "y"), std::to_string(static_cast<int>(std::lround(y))));
         }
         return;
     }
@@ -952,9 +984,31 @@ void SyncHandle(Window& win) {
         ApplyCollapsed(win);
     }
     win.chevronPressed = pressed;
+    if (HasStatus(win)) {
+        const recstatus::Shown now = recstatus::Now();
+        const std::string& line = now.line.empty() ? win.statusOff : now.line;
+        if (now.picture != win.shownStatusPicture) ShowImage(eng::Get(win.statusIcon), std::string(kHostPicture) + now.picture);
+        if (line != win.shownStatus) w::SetText(eng::Get(win.statusText), line);
+        win.shownStatusPicture = now.picture;
+        win.shownStatus = line;
+        return;
+    }
     const bool lit = win.dragging || eng::Call(eng::Get(win.handleGrip), "IsHovered").ReturnBool();
     if (lit != win.handleLit) eng::Call(eng::Get(win.handleLines), "SetRenderOpacity", lit ? 1.0f : kHandleRest);
     win.handleLit = lit;
+}
+
+// Whether one of its dropdowns shows its list. Only for a window with the recorder's status, whose plugin collapses it at
+// a click beside it.
+void SyncLists(Window& win) {
+    win.listWasOpen = win.listOpen;
+    win.listOpen = false;
+    if (!HasStatus(win) || !OnScreen(win)) return;
+    for (const auto& item : win.items) {
+        if (item->retired || item->kind != Kind::Dropdown || !item->visible || Folded(win, *item)) continue;
+        if (const int view = win.rowView[static_cast<size_t>(item->row)]; view >= 0 && view != win.shownView) continue;
+        if (eng::Call(eng::Get(item->main), "IsOpen").ReturnBool()) win.listOpen = true;
+    }
 }
 
 // A HUD layout's offset, size and opacity, applied when they change or the window was rebuilt.
@@ -1460,8 +1514,47 @@ void SetHandle(Window* win, bool handle, const std::string& pluginId) {
     win->layoutDirty = true;
     if (!handle) return;
     NameStorage(win, pluginId);
-    win->moveX = static_cast<float>(std::atof(storage::Get(pluginId, PositionKey(*win, "movex"), "0").c_str()));
-    win->moveY = static_cast<float>(std::atof(storage::Get(pluginId, PositionKey(*win, "movey"), "0").c_str()));
+    win->moveX = static_cast<float>(std::atof(storage::Get(pluginId, PositionKey(*win, MoveX(*win)), "0").c_str()));
+    win->moveY = static_cast<float>(std::atof(storage::Get(pluginId, PositionKey(*win, MoveY(*win)), "0").c_str()));
+}
+
+void SetStatusHandle(Window* win, const std::string& whenOff, const std::string& pluginId) {
+    win->statusOff = whenOff;
+    if (win->statusHandle) return;
+    win->statusHandle = true;
+    win->handle = false;                // (SetHandle then reads where this kind of handle was left)
+    SetHandle(win, true, pluginId);
+}
+
+void SetCollapsed(Window* win, bool collapsed) {
+    if (win->collapsed == collapsed || !win->handle) return;
+    win->collapsed = collapsed;
+    ApplyCollapsed(*win);
+}
+
+Window* StatusWindow() {
+    for (auto& win : gWindows)
+        if (win->visible && HasStatus(*win)) return win.get();
+    return nullptr;
+}
+
+bool StatusPoint(const Window& win, double* x, double* y) {
+    double sw = 0, sh = 0;
+    if (!game::ScreenSize(&sw, &sh)) return false;
+    *x = win.anchorX * sw + win.offsetX + win.hudX + win.moveX + (0.5 - win.pivotX) * win.fullWidth;
+    *y = win.anchorY * sh + win.offsetY + win.hudY + win.moveY - win.pivotY * win.fullHeight;
+    return true;
+}
+
+void MoveStatusPoint(Window& win, double x, double y, bool save) {
+    double atX = 0, atY = 0;
+    if (!StatusPoint(win, &atX, &atY)) return;
+    win.moveX += static_cast<float>(x - atX);
+    win.moveY += static_cast<float>(y - atY);
+    if (!save) return;
+    storage::Set(win.storageOwner, PositionKey(win, MoveX(win)), std::to_string(static_cast<int>(std::lround(win.moveX))));
+    storage::Set(win.storageOwner, PositionKey(win, MoveY(win)), std::to_string(static_cast<int>(std::lround(win.moveY))));
+    hostlog::Info("the recorder's bar moved to " + std::to_string(static_cast<int>(x)) + ", " + std::to_string(static_cast<int>(y)));
 }
 
 void SetMovable(Window* win, bool movable, const std::string& pluginId) {
@@ -1483,12 +1576,11 @@ void SetMovable(Window* win, bool movable, const std::string& pluginId) {
 }
 
 void ResetPositions(const std::string& pluginId) {
-    recstatus::ResetPlace(pluginId);
     for (auto& win : gWindows) {
         if (HasHandle(*win) && win->storageOwner == pluginId) {
             win->moveX = win->moveY = 0;            // (PutInPlace shows it on the next frame)
-            storage::Erase(pluginId, PositionKey(*win, "movex"));
-            storage::Erase(pluginId, PositionKey(*win, "movey"));
+            storage::Erase(pluginId, PositionKey(*win, MoveX(*win)));
+            storage::Erase(pluginId, PositionKey(*win, MoveY(*win)));
         }
         if (!win->movable || win->storageOwner != pluginId) continue;
         win->offsetX = win->defaultOffsetX;
@@ -1513,7 +1605,7 @@ std::vector<HudWindow> HudWindows() {
     std::map<int, int> counts;
     for (auto& win : gWindows) {
         const int n = counts[win->owner]++;
-        if (win->dock != Dock::Screen || !win->visible || !eng::Get(win->border)) continue;
+        if (win->dock != Dock::Screen || !OnScreen(*win) || !eng::Get(win->border)) continue;
         out.push_back({"Window/" + plugins::IdAt(win->owner) + "/" + std::to_string(n), plugins::NameAt(win->owner), win.get()});
     }
     return out;
@@ -1607,7 +1699,7 @@ void Frame() {
             Forget(win);
         }
         const bool built = eng::Get(win.host) != nullptr;
-        if (win.visible && (!built || win.layoutDirty)) {
+        if (OnScreen(win) && (!built || win.layoutDirty)) {
             if (built) {
                 eng::Call(eng::Get(win.host), "RemoveFromParent");
                 Forget(win, input::Down(input::PrimaryButton()));
@@ -1616,18 +1708,19 @@ void Frame() {
         }
         Obj border = eng::Get(win.border);
         // Not shown (hidden, or not built): nothing in it is under the mouse, has the keyboard or is being dragged.
-        if (!border || !win.visible)
+        if (!border || !OnScreen(win))
             for (auto& item : win.items) item->hovered = item->focused = item->dragging = item->wasPressed = false;
         if (!border) continue;
-        if (!win.visible && win.collapsed) {        // closed while shrunk: it opens whole
+        if (!win.visible && win.collapsed && !win.statusHandle) {        // closed while shrunk: it opens whole
             win.collapsed = false;
             ApplyCollapsed(win);
         }
-        if (win.visible != win.shownVisible) {
-            w::SetVisibility(border, win.visible ? w::kSelfHitTestInvisible : w::kCollapsed);
-            win.shownVisible = win.visible;
+        SyncHandle(win);                // (its chevron may collapse it)
+        if (OnScreen(win) != win.shownVisible) {
+            win.shownVisible = OnScreen(win);
+            w::SetVisibility(border, win.shownVisible ? w::kSelfHitTestInvisible : w::kCollapsed);
         }
-        SyncHandle(win);
+        SyncLists(win);
         Drag(win);
         if (win.rectPending)
             if (Obj slot = eng::Get(win.slot)) {
@@ -1747,8 +1840,9 @@ void Frame() {
 bool Typing() { return gTyping; }
 
 bool Hovered(const Window* win) {
-    Obj border = win->visible ? eng::Get(win->border) : nullptr;
+    Obj border = OnScreen(*win) ? eng::Get(win->border) : nullptr;
     if (!border) return false;
+    if (win->listOpen || win->listWasOpen) return true;     // a click on an open list closed it before anyone could ask
     const ux::Rect r = ux::Bounds(border);
     double mx = 0, my = 0;
     if (!r.ok || !game::MousePosition(&mx, &my)) return false;

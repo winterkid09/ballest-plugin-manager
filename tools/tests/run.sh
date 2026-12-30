@@ -73,6 +73,7 @@ program buffered_stream_test "$O/buffered_stream.o"
 program capture_format_utils_test "$O/capture_format_utils.o"
 program input_overlay_test "$O/input_overlay.o $O/capture_format_utils.o"
 program placement_test ""
+program status_window_test "$(host_without status_window)"
 program hitch_watch_test ""
 program left_behind_test ""
 program reencode_plan_test ""
@@ -87,7 +88,7 @@ printf '%s\0' "${BUILDS[@]}" | xargs -0 -P "$(nproc)" -I{} sh -c '{}'
 # --- run -------------------------------------------------------------------------------------------------------------
 TESTS="codec_test models_test modcontainer_test reencode_segments_test pyrowave_capability_test pyrowave_mkv_reader_test
   audio_encoder_test history_test close_guard_test intro_test recording_test capture_stop_test buffered_stream_test
-  capture_format_utils_test input_overlay_test placement_test hitch_watch_test left_behind_test reencode_plan_test reencode_search_test encoder_support_test"
+  capture_format_utils_test input_overlay_test placement_test status_window_test hitch_watch_test left_behind_test reencode_plan_test reencode_search_test encoder_support_test"
 # One at a time: some of them check that something waits only so long.
 for name in $TESTS; do
   code=0; run_exe $OUT/$name.exe > $OUT/log/$name.txt 2>&1 || code=$?

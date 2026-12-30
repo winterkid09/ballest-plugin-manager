@@ -308,8 +308,8 @@ The player's setting is never changed, and all of this ends when the plugin is t
 Recording::ShowInputOverlay(true, false);       // the player sees it, recordings don't have it
 
 == Recording::ShowStatusDuringGameplay
-Whether the recorder's status (its icon with "ready", "recording" and so on) shows over the game while the player plays (true,
-also until called) or only while the cursor does, such as in the pause menu (false). Requires a host newer than 0.40.2.
+Whether the recorder's status bar (its icon with "ready", "recording" and so on) shows over the game while the player plays
+(true, also until called) or only while the cursor does, such as in the pause menu (false). Requires a host newer than 0.40.2.
 --
 Recording::ShowStatusDuringGameplay(false);
 
@@ -1637,6 +1637,27 @@ apply to a window sized to the screen (`SetScreenSize`) or docked in one of the 
 --
 menu.SetBlocksClicks(true);
 menu.handle = true;
+
+== UI::Window.ShowRecorderStatus
+Gives the window a handle (see `handle`) with the recorder's status in it: its icon and "ready", "recording", "warning" or
+"not recording", or `whenOff` while no recorder is on. Call it again to change `whenOff`. Collapsed, nothing of the window is
+left on the game's screen. In its place is a small bar with the status, which recordings don't show: the player drags it, and
+a click on it opens the window again (`collapsed` becomes false). While the player plays, the bar only shows with a recorder on
+(see `Recording::ShowStatusDuringGameplay`). `visible = false` takes the window and its bar away. Requires a host newer than
+0.40.2.
+--
+menu.SetAnchor(0.5, 0);
+menu.SetPivot(0.5, 0);
+menu.SetOffset(0, 2);               // collapsed, it fits above the game's timer
+menu.ShowRecorderStatus("recorder off");
+menu.collapsed = true;
+
+== UI::Window.collapsed
+Whether a window with a handle is shrunk to it. The player changes it with the chevron. One with `handle` opens whole each
+time it is made visible again; one with `ShowRecorderStatus` keeps it. Requires a host newer than 0.40.2.
+--
+if (Input::Pressed(Input::MouseLeft) && !menu.hovered)
+    menu.collapsed = true;
 
 == UI::Window.hovered
 **Read only.** Whether the mouse is over the window, as it was last drawn: for a click on the window not to count as
