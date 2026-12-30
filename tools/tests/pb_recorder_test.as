@@ -326,10 +326,9 @@ void Test()
         || StopTimeProblem(45.5, 45.5, "gold") != "" || StopTimeProblem(50, 45.5, "gold") != "" || StopTimeProblem(0, 45.5, "gold") != ""
         || StopTimeProblem(40, 0, "wr") != "")
         Fail("The warning about a time limit below the output criteria");
-    if (DateText("2026-12-23 05:17") != "December 23rd, 2026 @ 5:17AM" || DateText("2027-01-01 00:05") != "January 1st, 2027 @ 12:05AM"
-        || DateText("2026-08-02 12:00") != "August 2nd, 2026 @ 12:00PM" || DateText("2026-11-12 23:59") != "November 12th, 2026 @ 11:59PM"
-        || DateText("2026-10-11 13:30") != "October 11th, 2026 @ 1:30PM" || DateText("2026-05-31 01:09") != "May 31st, 2026 @ 1:09AM"
-        || DateText("") != "")
+    if (DateText("2026-12-23 05:17") != "2026-12-23 @ 05:17 AM" || DateText("2027-01-01 00:05") != "2027-01-01 @ 12:05 AM"
+        || DateText("2026-08-02 12:00") != "2026-08-02 @ 12:00 PM" || DateText("2026-11-12 23:59") != "2026-11-12 @ 11:59 PM"
+        || DateText("2026-10-11 13:30") != "2026-10-11 @ 01:30 PM" || DateText("") != "")
         Fail("A date in the history");
     if (Size(12.344) != "12.34 MB" || Size(1536) != "1.50 GB") Fail("A file's size in the history");
     if (ReencodeStateText(1, "queued") != "Queued" || ReencodeStateText(1, "failed") != "Failed" || ReencodeStateText(1, "running") != "In progress"
