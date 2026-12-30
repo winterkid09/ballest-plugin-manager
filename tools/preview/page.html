@@ -162,11 +162,11 @@ function widget(it) {
     case "icon":
       el = document.createElement("button");
       el.className = "b icon";
-      el.textContent = {play: "▶", pause: "❚❚", down: "▼", up: "▲", trash: "\u{1F5D1}\uFE0E", plus: "+", lock: "\u{1F512}\uFE0E", folder: "\u{1F4C1}\uFE0E"}[it.text] || it.text;
+      el.textContent = {play: "▶", pause: "❚❚", down: "▼", up: "▲", trash: "\u{1F5D1}\uFE0E", plus: "+", lock: "\u{1F512}\uFE0E", unlock: "\u{1F513}\uFE0E", folder: "\u{1F4C1}\uFE0E"}[it.text] || it.text;
       el.disabled = !it.enabled;
       el.style.background = css(it.background);
       if (it.colorSet) el.style.color = css(it.color);
-      if (["down", "up", "trash", "plus", "lock", "folder"].includes(it.text)) el.style.width = "30px";
+      if (["down", "up", "trash", "plus", "lock", "unlock", "folder"].includes(it.text)) el.style.width = "30px";
       if (it.icon) Object.assign(el.style, {width: it.icon[0] + "px", height: it.icon[1] + "px", padding: "0", boxSizing: "border-box"});
       if (it.icon && it.text.endsWith(".png")) {       // a picture: over the whole button (SetIconFill), or 0.6 of its height
         const part = it.iconFill ? 1 : 0.6;
@@ -339,6 +339,42 @@ function windowEl(w) {
   }
   // Rows, in order: each in its view (or the header), cards gathering theirs into one rounded box.
   const rows = [], cards = new Map(), count = new Map();
+  const cardOf = (card, parent, folded) => {      // the box of a card's rows, made with the card (and the one it is in) for its first row
+    if (cards.has(card)) return cards.get(card);
+    if (w.parents[card] >= 0) parent = cardOf(w.parents[card], parent, folded);
+    let c = document.createElement("div");
+    c.className = "card";
+    const [ownX, ownY, own] = w.colors[card];
+    c.style.background = css(own);
+    c.style.padding = (ownY < 0 ? 10 : ownY) + "px " + (ownX < 0 ? 14 : ownX) + "px";
+    if (w.clickable[card]) {
+      c.classList.add("clickable");
+      c.onclick = (e) => { if (!e.target.closest("button, input, select")) send("card", w.id, card); };
+    }
+    if (folded) c.style.display = "none";
+    if ((count.get(parent) || 0) > 0) c.style.marginTop = w.parents[card] >= 0 ? "6px" : "8px";
+    count.set(parent, (count.get(parent) || 0) + 1);
+    if (w.frames[card]) {
+      const [left, width, color, padX, padY, background] = w.frames[card];
+      Object.assign(c.style, {marginLeft: left + "px", outline: "1px solid " + css(color), outlineOffset: "-1px",
+                              background: css(background), boxSizing: "border-box",
+                              padding: (padY < 0 ? 10 : padY) + "px " + (padX < 0 ? 14 : padX) + "px"});
+      if (width > 0) c.style.width = width + "px";
+    }
+    parent.appendChild(c);
+    const [path, width, height, seconds, ...slides] = w.pictures[card];
+    if (width > 0) {                      // beside the rows, which go into a column of their own
+      Object.assign(c.style, {flexDirection: "row", alignItems: "flex-start", gap: "14px"});
+      const side = picture(path, width, height), column = document.createElement("div");
+      side.style.flex = "none";
+      if (slides.length) slideshow(side, path, slides, seconds);
+      Object.assign(column.style, {display: "flex", flexDirection: "column", flex: "1", minWidth: "0"});
+      c.append(side, column);
+      c = column;
+    }
+    cards.set(card, c);
+    return c;
+  };
   w.rows.forEach(([view, card, retired, minHeight, ownGap, folded], r) => {
     if (retired) return;
     let parent = view < 0 ? header : views[view];
@@ -346,40 +382,7 @@ function windowEl(w) {
     row.className = "row";
     let first;
     if (card >= 0) {
-      let c = cards.get(card);
-      if (!c) {
-        c = document.createElement("div");
-        c.className = "card";
-        const [ownX, ownY, own] = w.colors[card];
-        c.style.background = css(own);
-        c.style.padding = (ownY < 0 ? 10 : ownY) + "px " + (ownX < 0 ? 14 : ownX) + "px";
-        if (w.clickable[card]) {
-          c.classList.add("clickable");
-          c.onclick = (e) => { if (!e.target.closest("button, input, select")) send("card", w.id, card); };
-        }
-        if (folded) c.style.display = "none";
-        if ((count.get(parent) || 0) > 0) c.style.marginTop = "8px";
-        count.set(parent, (count.get(parent) || 0) + 1);
-        if (w.frames[card]) {
-          const [left, width, color, padX, padY, background] = w.frames[card];
-          Object.assign(c.style, {marginLeft: left + "px", outline: "1px solid " + css(color), outlineOffset: "-1px", borderRadius: 0,
-                                  background: css(background), boxSizing: "border-box",
-                                  padding: (padY < 0 ? 10 : padY) + "px " + (padX < 0 ? 14 : padX) + "px"});
-          if (width > 0) c.style.width = width + "px";
-        }
-        parent.appendChild(c);
-        const [path, width, height, seconds, ...slides] = w.pictures[card];
-        if (width > 0) {                      // beside the rows, which go into a column of their own
-          Object.assign(c.style, {flexDirection: "row", alignItems: "flex-start", gap: "14px"});
-          const side = picture(path, width, height), column = document.createElement("div");
-          side.style.flex = "none";
-          if (slides.length) slideshow(side, path, slides, seconds);
-          Object.assign(column.style, {display: "flex", flexDirection: "column", flex: "1", minWidth: "0"});
-          c.append(side, column);
-          c = column;
-        }
-        cards.set(card, c);
-      }
+      const c = cardOf(card, parent, folded);
       parent = c;
       first = !(count.get(c) || 0);
       count.set(c, (count.get(c) || 0) + 1);

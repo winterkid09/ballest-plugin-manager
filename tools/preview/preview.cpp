@@ -189,6 +189,8 @@ std::string ScreenJson() {
         for (size_t c = 0; c < w.cardPicture.size(); ++c)
             j += std::string(c ? "," : "") + "[\"" + Escape(w.cardPicture[c].path) + "\"," + Num(w.cardPicture[c].width) + "," +
                  Num(w.cardPicture[c].height) + "," + Num(w.cardPicture[c].slideSeconds) + SlidesJson(w.cardPicture[c].slides) + "]";
+        j += "],\"parents\":[";
+        for (size_t c = 0; c < w.cardParent.size(); ++c) j += std::string(c ? "," : "") + std::to_string(w.cardParent[c]);
         j += "],\"clickable\":[";
         for (size_t c = 0; c < w.cardClickable.size(); ++c) j += std::string(c ? "," : "") + (w.cardClickable[c] ? "1" : "0");
         j += "],\"colors\":[";

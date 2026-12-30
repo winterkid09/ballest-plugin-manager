@@ -85,27 +85,21 @@ Color CardColorOf(const Window& win, size_t card) {
     return card < win.cardColor.size() && win.cardColor[card].a >= 0 ? win.cardColor[card] : win.cardBackground;
 }
 
-// A card with a thin line around it (SetCardFrame).
+// A card with a thin line around it that follows its rounded corners (SetCardFrame).
 Obj Framed(Obj tree, Obj card, const Window::Frame& frame) {
-    Obj box = w::Spawn("SizeBox", tree), overlay = w::Spawn("Overlay", tree);
-    if (!box || !overlay) return card;
-    if (frame.width > 0) eng::Call(box, "SetWidthOverride", frame.width);
-    w::AddChild(box, overlay);
-    w::AddToOverlay(overlay, card, w::kAlignFill, w::kAlignFill, w::Margin{0, 0, 0, 0});
-    const auto line = [&](const char* thin, uint8_t alignX, uint8_t alignY) {
-        Obj side = w::Spawn("SizeBox", tree), fill = w::Spawn("Border", tree);
-        if (!side || !fill) return;
-        eng::Call(side, thin, 1.0f);
-        eng::Call(fill, "SetBrushColor", frame.color);
-        w::SetVisibility(side, w::kHitTestInvisible);
-        w::AddChild(side, fill);
-        w::AddToOverlay(overlay, side, alignX, alignY, w::Margin{0, 0, 0, 0});
-    };
-    line("SetHeightOverride", w::kAlignFill, w::kAlignLeft);        // top (vertically, the same number is the top)
-    line("SetHeightOverride", w::kAlignFill, w::kAlignEnd);
-    line("SetWidthOverride", w::kAlignLeft, w::kAlignFill);
-    line("SetWidthOverride", w::kAlignEnd, w::kAlignFill);
+    ux::OutlineBrush(card, "Background", 1, frame.color);
+    Obj box = frame.width > 0 ? w::Spawn("SizeBox", tree) : nullptr;
+    if (!box) return card;
+    eng::Call(box, "SetWidthOverride", frame.width);
+    w::AddChild(box, card);
     return box;
+}
+
+// Whether a row is in a card or in a box on it.
+bool InCard(const Window& win, int row, size_t card) {
+    for (int c = win.rowCard[static_cast<size_t>(row)]; c >= 0; c = win.cardParent[static_cast<size_t>(c)])
+        if (static_cast<size_t>(c) == card) return true;
+    return false;
 }
 
 // A PNG or JPG file as a texture, loaded once for as long as it is among the last ones used.
@@ -145,7 +139,7 @@ void ShowImage(Obj image, const std::string& path) {
 
 // An icon that is one of the host's own pictures (`pm-<name>.png`), tinted by the button's text colour.
 bool OwnPicture(const std::string& icon) {
-    for (const char* own : {"cog", "trash", "plus", "folder", "lock"})
+    for (const char* own : {"cog", "trash", "plus", "folder", "lock", "unlock"})
         if (icon == own) return true;
     return false;
 }
@@ -818,6 +812,53 @@ void Build(Window& win) {
     std::vector<int> rowsInCard(static_cast<size_t>(win.cards), 0);
     win.cardOuters.assign(static_cast<size_t>(win.cards), {});
     win.cardShown.assign(static_cast<size_t>(win.cards), -1);
+    // The column of a card's rows, made with the card (and the one it is in) when its first row comes.
+    const auto columnOf = [&](const auto& self, size_t ci, Obj parent, size_t viewSlot) -> Obj {
+        Obj& cardColumn = cardColumns[ci];
+        if (cardColumn) return cardColumn;
+        const int within = win.cardParent[ci];
+        Obj into = within >= 0 ? self(self, static_cast<size_t>(within), parent, viewSlot) : parent;
+        if (!into) return nullptr;
+        Obj box = w::Spawn("Border", tree);
+        cardColumn = w::Spawn("VerticalBox", tree);
+        if (!box || !cardColumn) return nullptr;
+        w::RoundCorners(box, 10);
+        eng::Call(box, "SetBrushColor", CardColorOf(win, ci));
+        // Each of the two paddings on its own: -1 (any negative) keeps that one's default, 14 across, 10 down.
+        const float padX = ci < win.cardPadX.size() && win.cardPadX[ci] >= 0 ? win.cardPadX[ci] : 14.0f;
+        const float padY = ci < win.cardPadY.size() && win.cardPadY[ci] >= 0 ? win.cardPadY[ci] : 10.0f;
+        eng::Call(box, "SetPadding", w::Margin{padX, padY, padX, padY});
+        if (ci < win.cardPicture.size() && win.cardPicture[ci].width > 0) {
+            Window::Picture& picture = win.cardPicture[ci];
+            Obj sides = w::Spawn("HorizontalBox", tree), frame = w::Spawn("SizeBox", tree), image = w::Spawn("Image", tree);
+            if (!sides || !frame || !image) return nullptr;
+            eng::Call(frame, "SetWidthOverride", picture.width);
+            eng::Call(frame, "SetHeightOverride", picture.height);
+            ShowImage(image, picture.path);
+            w::SetVisibility(image, picture.slides.empty() ? w::kHitTestInvisible : w::kVisible);
+            picture.image = eng::MakeWeak(image);
+            picture.slide = -1;
+            w::AddChild(frame, image);
+            // (at the top: a card can be much taller than its picture)
+            if (Obj place = w::AddToRow(sides, frame, 0)) eng::Call(place, "SetVerticalAlignment", w::kAlignLeft);    // (vertically, the same number is the top)
+            w::FillSlot(w::AddToRow(sides, cardColumn, padX));
+            w::AddChild(box, sides);
+        } else w::AddChild(box, cardColumn);
+        const Window::Frame frame = ci < win.cardFrame.size() ? win.cardFrame[ci] : Window::Frame{};
+        Obj outer = frame.on ? Framed(tree, box, frame) : box;
+        Obj cardSlot = eng::Call(into, "AddChildToVerticalBox", outer).ReturnObj();
+        if (!cardSlot) return nullptr;
+        win.cardOuters[ci] = eng::MakeWeak(outer);
+        if (frame.on && frame.width > 0) eng::Call(cardSlot, "SetHorizontalAlignment", w::kAlignLeft);
+        cardSlots[ci] = cardSlot;
+        if (ci < win.cardBoxes.size()) {
+            win.cardBoxes[ci] = eng::MakeWeak(box);
+            win.cardShownHover[ci] = false;
+        }
+        const bool first = within >= 0 ? rowsInCard[static_cast<size_t>(within)]++ == 0 : rowsInView[viewSlot]++ == 0;
+        eng::Call(cardSlot, "SetPadding", w::Margin{frame.left, first ? 0.0f : within >= 0 ? 6.0f : 8.0f, 0, 0});
+        return cardColumn;
+    };
     for (size_t r = 0; r < rows.size(); ++r) {
         if (win.rowRetired[r]) continue;
         Obj row = w::Spawn("HorizontalBox", tree);
@@ -826,48 +867,8 @@ void Build(Window& win) {
         const int card = win.rowCard[r];
         bool firstInParent = rowsInView[viewSlot] == 0;
         if (card >= 0) {
-            Obj& cardColumn = cardColumns[static_cast<size_t>(card)];
-            if (!cardColumn) {
-                Obj box = w::Spawn("Border", tree);
-                cardColumn = w::Spawn("VerticalBox", tree);
-                if (!box || !cardColumn) return;
-                w::RoundCorners(box, 10);
-                const size_t ci = static_cast<size_t>(card);
-                eng::Call(box, "SetBrushColor", CardColorOf(win, ci));
-                // Each of the two paddings on its own: -1 (any negative) keeps that one's default, 14 across, 10 down.
-                const float padX = ci < win.cardPadX.size() && win.cardPadX[ci] >= 0 ? win.cardPadX[ci] : 14.0f;
-                const float padY = ci < win.cardPadY.size() && win.cardPadY[ci] >= 0 ? win.cardPadY[ci] : 10.0f;
-                eng::Call(box, "SetPadding", w::Margin{padX, padY, padX, padY});
-                if (ci < win.cardPicture.size() && win.cardPicture[ci].width > 0) {
-                    Window::Picture& picture = win.cardPicture[ci];
-                    Obj sides = w::Spawn("HorizontalBox", tree), frame = w::Spawn("SizeBox", tree), image = w::Spawn("Image", tree);
-                    if (!sides || !frame || !image) return;
-                    eng::Call(frame, "SetWidthOverride", picture.width);
-                    eng::Call(frame, "SetHeightOverride", picture.height);
-                    ShowImage(image, picture.path);
-                    w::SetVisibility(image, picture.slides.empty() ? w::kHitTestInvisible : w::kVisible);
-                    picture.image = eng::MakeWeak(image);
-                    picture.slide = -1;
-                    w::AddChild(frame, image);
-                    // (at the top: a card can be much taller than its picture)
-                    if (Obj place = w::AddToRow(sides, frame, 0)) eng::Call(place, "SetVerticalAlignment", w::kAlignLeft);    // (vertically, the same number is the top)
-                    w::FillSlot(w::AddToRow(sides, cardColumn, padX));
-                    w::AddChild(box, sides);
-                } else w::AddChild(box, cardColumn);
-                const Window::Frame frame = ci < win.cardFrame.size() ? win.cardFrame[ci] : Window::Frame{};
-                Obj outer = frame.on ? Framed(tree, box, frame) : box;
-                Obj cardSlot = eng::Call(parent, "AddChildToVerticalBox", outer).ReturnObj();
-                if (!cardSlot) return;
-                win.cardOuters[ci] = eng::MakeWeak(outer);
-                if (frame.on && frame.width > 0) eng::Call(cardSlot, "SetHorizontalAlignment", w::kAlignLeft);
-                cardSlots[static_cast<size_t>(card)] = cardSlot;
-                if (static_cast<size_t>(card) < win.cardBoxes.size()) {
-                    win.cardBoxes[static_cast<size_t>(card)] = eng::MakeWeak(box);
-                    win.cardShownHover[static_cast<size_t>(card)] = false;
-                }
-                eng::Call(cardSlot, "SetPadding", w::Margin{frame.left, rowsInView[viewSlot]++ > 0 ? 8.0f : 0.0f, 0, 0});
-            }
-            parent = cardColumn;
+            parent = columnOf(columnOf, static_cast<size_t>(card), parent, viewSlot);
+            if (!parent) return;
             firstInParent = rowsInCard[static_cast<size_t>(card)]++ == 0;
         } else {
             rowsInView[viewSlot]++;
@@ -887,7 +888,7 @@ void Build(Window& win) {
         for (const auto& item : win.items)
             if (!item->retired && !item->inSidebar && item->row == static_cast<int>(r) && item->kind == Kind::TextArea && item->height <= 0) {
                 w::FillSlot(slot);
-                if (card >= 0) w::FillSlot(cardSlots[static_cast<size_t>(card)]);     // the card takes the height too
+                for (int c = card; c >= 0; c = win.cardParent[static_cast<size_t>(c)]) w::FillSlot(cardSlots[static_cast<size_t>(c)]);     // the card takes the height too
             }
         rows[r] = row;
         boxes[r] = box;
@@ -1244,7 +1245,7 @@ void Sync(Widget& item) {
                 } else {
                     const std::string names[5] = {"play", "pause", "down", "up", "cog"};
                     const eng::Weak* icons[5] = {&item.iconA, &item.iconB, &item.iconC, &item.iconD, &item.iconE};
-                    // "trash", "plus", "folder", "lock" or any other name, a picture file, is shown where the cog is; "" shows no icon (a plain button)
+                    // "trash", "plus", "folder", "lock", "unlock" or any other name, a picture file, is shown where the cog is; "" shows no icon (a plain button)
                     const bool picture = !item.text.empty() && std::find(std::begin(names), std::end(names), item.text) == std::end(names);
                     if (Obj image = eng::Get(item.iconPicture)) {
                         if (OwnPicture(item.text)) {
@@ -1523,6 +1524,7 @@ int StartCard(Window* win, bool clickable) {
     win->addingToSidebar = false;
     win->openCard = win->cards++;
     win->cardClickable.push_back(clickable);
+    win->cardParent.push_back(-1);
     win->cardBoxes.emplace_back();
     win->cardPressed.push_back(false);
     win->cardClickPending.push_back(false);
@@ -1589,9 +1591,39 @@ bool CardClicked(Window* win, int card) {
     return true;
 }
 
+int StartBox(Window* win) {
+    EndBox(win);
+    const int card = win->openCard;
+    const size_t row = static_cast<size_t>(win->addRow);
+    if (card >= 0 && !win->addingToSidebar && RowEmpty(win, win->addRow) && win->rowCard[row] == card) win->rowCard[row] = -1;     // (StartCard takes it)
+    const int box = StartCard(win, false);
+    win->cardParent[static_cast<size_t>(box)] = card;
+    return box;
+}
+
+void EndBox(Window* win) {
+    const int card = win->openCard >= 0 ? win->cardParent[static_cast<size_t>(win->openCard)] : -1;
+    if (card < 0) return;
+    const int box = win->openCard;
+    win->openCard = card;
+    // The empty row a NewRow left at the box's end is the card's next one, unless it is all there is in the box.
+    if (RowEmpty(win, win->addRow) && std::count(win->rowCard.begin(), win->rowCard.end(), box) > 1) {
+        win->rowCard[static_cast<size_t>(win->addRow)] = card;
+        win->layoutDirty = true;
+    } else NewRow(win);
+}
+
 void EndCard(Window* win) {
+    EndBox(win);
     if (win->openCard < 0) return;
+    const int card = win->openCard;
     win->openCard = -1;
+    // After a card's last box nothing follows in it: the empty row there would only make it taller.
+    if (RowEmpty(win, win->addRow) && std::count(win->cardParent.begin(), win->cardParent.end(), card) > 0) {
+        win->rowCard[static_cast<size_t>(win->addRow)] = -1;
+        win->layoutDirty = true;
+        return;
+    }
     AddRow(win, win->rowView[static_cast<size_t>(win->addRow)]);
 }
 
@@ -1925,7 +1957,7 @@ void Frame() {
                 bool hovered = box && eng::Call(box, "IsHovered").ReturnBool();
                 bool onButton = false;
                 for (const auto& item : win.items)
-                    if (!item->retired && item->hovered && item->row >= 0 && win.rowCard[static_cast<size_t>(item->row)] == static_cast<int>(c))
+                    if (!item->retired && item->hovered && item->row >= 0 && InCard(win, item->row, c))
                         onButton = true;
                 hovered = hovered && !onButton;
                 if (input::Pressed(mouse)) win.cardPressed[c] = win.cardShownHover[c] && !onButton;
@@ -1957,8 +1989,9 @@ void Frame() {
             for (size_t r = 0; r < any.size(); ++r) {
                 const int fold = win.rowFold[r];
                 const bool folded = fold >= 0 && !win.foldOpen[static_cast<size_t>(fold)];
-                if (const int card = win.rowCard[r]; card >= 0 && !win.rowRetired[r] && static_cast<size_t>(card) < cards.size())
-                    cards[static_cast<size_t>(card)] = !folded || cards[static_cast<size_t>(card)] == 1 ? 1 : 0;
+                if (!win.rowRetired[r])
+                    for (int card = win.rowCard[r]; card >= 0 && static_cast<size_t>(card) < cards.size(); card = win.cardParent[static_cast<size_t>(card)])
+                        cards[static_cast<size_t>(card)] = !folded || cards[static_cast<size_t>(card)] == 1 ? 1 : 0;
                 const int8_t shown = any[r] == 0 || folded ? 0 : 1;
                 if (shown == win.rowShown[r]) continue;
                 // a row is built visible: only one that was collapsed here is set back

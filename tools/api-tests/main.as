@@ -1750,7 +1750,7 @@ void RegisterUi()
                            Is(uArea.visible && uImage.visible, "TextArea.visible/Image.visible false")};
         return All(c);
     });
-    Add("ui", "UI views, cards, sidebar and scrolling", "Window.StartView,Window.ShowView,Window.ClearView,Window.SetScrolling,Window.StartSidebar,Window.StartMain,Window.StartHeader,Window.StartCard,Window.EndCard,Window.StartFold,Window.EndFold,Window.SetFoldOpen,Window.SetCardBackground,Window.CardClicked,Window.SetCardStyle,Window.SetCardFrame,Window.SetCardPicture,Window.SetCardSlideshow,Button.SetTooltip", function() {
+    Add("ui", "UI views, cards, sidebar and scrolling", "Window.StartView,Window.ShowView,Window.ClearView,Window.SetScrolling,Window.StartSidebar,Window.StartMain,Window.StartHeader,Window.StartCard,Window.EndCard,Window.StartBox,Window.EndBox,Window.StartFold,Window.EndFold,Window.SetFoldOpen,Window.SetCardBackground,Window.CardClicked,Window.SetCardStyle,Window.SetCardFrame,Window.SetCardPicture,Window.SetCardSlideshow,Button.SetTooltip", function() {
         if (step == 0)
         {
             UI::Window@ w = UI::CreateWindow();
@@ -1768,6 +1768,9 @@ void RegisterUi()
             array<string> slides = {"no-such-slide.jpg", "host:achievement-gold.png"};
             w.SetCardSlideshow(pictured, slides, 0.1f);
             w.AddText("api card", 14);
+            w.SetCardFrame(w.StartBox());
+            w.AddText("api box", 14);
+            w.EndBox();
             w.EndCard();
             uCard = w.StartCard(true);
             w.SetCardStyle(uCard, 0, 0, 0, 0, 0, 2);

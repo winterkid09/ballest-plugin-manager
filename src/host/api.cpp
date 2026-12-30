@@ -676,6 +676,8 @@ void WinSetCardSlideshow(ui::Window* w, int card, const CScriptArray& paths, flo
     ui::SetCardSlideshow(w, card, files, seconds);
 }
 void WinEndCard(ui::Window* w) { ui::EndCard(w); }
+int WinStartBox(ui::Window* w) { return ui::StartBox(w); }
+void WinEndBox(ui::Window* w) { ui::EndBox(w); }
 int WinStartFold(ui::Window* w, bool open) { return ui::StartFold(w, open); }
 void WinEndFold(ui::Window* w) { ui::EndFold(w); }
 void WinSetFoldOpen(ui::Window* w, int fold, bool open) { ui::SetFoldOpen(w, fold, open); }
@@ -1130,6 +1132,8 @@ void RegisterUi() {
     Method("Window", "void SetCardPicture(int card, const string &in path, float width, float height)", asFUNCTION(WinSetCardPicture));
     Method("Window", "void SetCardSlideshow(int card, const array<string> &in paths, float seconds)", asFUNCTION(WinSetCardSlideshow));
     Method("Window", "void EndCard()", asFUNCTION(WinEndCard));
+    Method("Window", "int StartBox()", asFUNCTION(WinStartBox));
+    Method("Window", "void EndBox()", asFUNCTION(WinEndBox));
     Method("Window", "int StartFold(bool open = true)", asFUNCTION(WinStartFold));
     Method("Window", "void EndFold()", asFUNCTION(WinEndFold));
     Method("Window", "void SetFoldOpen(int fold, bool open)", asFUNCTION(WinSetFoldOpen));

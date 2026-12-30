@@ -1534,7 +1534,8 @@ UI::Button@ resetButton = window.AddButton("reset");
 Adds a button that shows a drawn icon: `"play"`, `"pause"`, `"down"` or `"up"` (arrows, for showing and hiding
 more of a window). Change it with `icon`. From host 0.31.0 the icon can also be a picture file (a full path to a PNG,
 tinted by `SetTextColor`), or `""` for a plain button of its `SetSize`. `"trash"`, a trash can,
-`"plus"` and `"folder"` require a host newer than 0.40.2; `"lock"` one newer than 0.40.7.
+`"plus"` and `"folder"` require a host newer than 0.40.2; `"lock"` and `"unlock"`,
+a closed and an open padlock, one newer than 0.40.7.
 --
 UI::Button@ playButton = window.AddIconButton("pause");
 // later: playButton.icon = paused ? "play" : "pause";
@@ -1699,6 +1700,22 @@ window.AddText("Show timer", 19);
 window.EndCard();
 window.StartCard();                     // the next card
 window.AddText("Time size", 19);
+window.EndCard();
+
+== UI::Window.StartBox UI::Window.EndBox
+A rounded box on the open card, for rows that belong together: rows added after this go into it until `EndBox()`, the next box or
+`EndCard()`. Returns a card's number, for `SetCardStyle` and `SetCardFrame`. Requires a host newer than 0.40.7.
+--
+window.StartCard();
+window.AddText("The Tower", 17);
+for (uint i = 0; i < 3; i++)
+{
+    const int box = window.StartBox();
+    window.SetCardStyle(box, 0, 0, 0, i % 2 == 0 ? 0.0f : 0.15f, 8, 4);
+    window.SetCardFrame(box);
+    window.AddText("run " + (i + 1), 14);
+    window.EndBox();
+}
 window.EndCard();
 
 == UI::Window.StartFold
@@ -2029,7 +2046,7 @@ window.AddText("local only", 19);
 window.EndCard();
 
 == UI::Window.SetCardFrame
-A thin line around a card, in the colour of `AddLine` or your own. The card starts `left` pixels into the row and is `width`
+A thin line around a card, along its rounded corners, in the colour of `AddLine` or your own. The card starts `left` pixels into the row and is `width`
 pixels wide (0: the rest of the row). Requires a host newer than 0.40.2.
 --
 int box = window.StartCard();

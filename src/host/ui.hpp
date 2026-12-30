@@ -256,6 +256,7 @@ struct Window {
     int cards = 0;
     // Clickable cards (StartCard(true)): a click on the card anywhere but its buttons
     std::vector<bool> cardClickable;
+    std::vector<int> cardParent;                // the card a box (StartBox) is on, or -1
     std::vector<eng::Weak> cardBoxes;
     std::vector<bool> cardPressed, cardClickPending, cardShownHover;
     std::vector<Color> cardColor;               // SetCardStyle: this card's own colour (alpha < 0: the window's)
@@ -274,7 +275,7 @@ struct Window {
         float left = 0, width = 0;              // where it starts in the row, and how wide it is (0: the rest of it)
         Color color;
     };
-    std::vector<Frame> cardFrame;               // SetCardFrame: a thin line around the card
+    std::vector<Frame> cardFrame;               // SetCardFrame: a thin line around the card, along its rounded corners
     std::vector<Picture> cardPicture;           // SetCardPicture: left of the card's rows; none while the width is 0
     Color cardBackground{0.12f, 0.13f, 0.16f, 1};
     int addRow = 0;                             // the row new widgets go into
@@ -317,6 +318,10 @@ void SetCardFrame(Window* w, int card, float left, float width, Color color);
 void SetCardPicture(Window* w, int card, const std::string& path, float width, float height);
 void SetCardSlideshow(Window* w, int card, const std::vector<std::string>& paths, float seconds);
 void EndCard(Window* w);
+// A rounded box on the open card, for rows that belong together, until EndBox, the next box or EndCard. It is a card for all of the
+// functions above. Without an open card it is a card of its own.
+int StartBox(Window* w);
+void EndBox(Window* w);
 // A fold: rows added after this, cards among them, are shown and hidden together (SetFoldOpen), until EndFold or a new
 // view. Hidden they take no room. Opening one changes only visibility; nothing is rebuilt.
 int StartFold(Window* w, bool open);
