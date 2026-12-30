@@ -1911,6 +1911,17 @@ void Run(const std::string& cmd) {
              gFrameWaits.push_back({gHostFrames + std::max(1, std::atoi(Arg(a, 1).c_str())), c, Defer()});
          }},
         {"agentstate", [](const Args&, const std::string&) { Report("agentstate " + AgentState()); }},
+        {"runtimes", [](const Args&, const std::string& c) { Report(c + " -> " + race::RunReport()); }},   // the game's own run times
+        {"burn", [](const Args& a, const std::string& c) {        // burn <seconds> | burn reset: the ball's laser-death look (no death)
+             eng::Obj ball = race::PlayedBallActor();
+             eng::Obj look = ball ? eng::ReadObj(ball, "DeathPresentation") : nullptr;
+             if (!look) return Report(c + " -> no ball");
+             if (Arg(a, 1) == "reset") return Report(c + (eng::Call(look, "ResetDeathPresentation").Invoked() ? " -> ok" : " -> failed"));
+             eng::Params p(eng::FunctionOn(look, "MulticastStartPresentation"));
+             p.Set("DurationSeconds", static_cast<float>(std::atof(Arg(a, 1).c_str())));
+             Report(c + (eng::Invoke(look, p) ? " -> ok, active " : " -> failed, active ") +
+                    (eng::Call(look, "IsDeathPresentationActive").ReturnBool() ? "1" : "0"));
+         }},
         {"jumpevent", [](const Args& a, const std::string& c) {   // jumpevent <n>: the ball's IA_Jump input event <n>, pressed
              Report(c + (JumpEvent(race::PlayedBallActor(), std::atoi(Arg(a, 1).c_str())) ? " -> ok" : " -> failed"));
          }},
@@ -2353,7 +2364,8 @@ void Run(const std::string& cmd) {
                         " skin " + (skin && eng::IsLive(skin) ? eng::ObjName(skin) + (hidden ? " hidden" : " SHOWN") : std::string("none")) +
                         " sphere " + (eng::Call(sphere, "IsVisible").ReturnBool() ? "visible" : "hidden") + " mesh " +
                         eng::ObjName(eng::ReadObj(sphere, "StaticMesh")) + " material " +
-                        eng::ObjName(eng::Call(sphere, "GetMaterial", int32_t{0}).ReturnObj()));
+                        eng::ObjName(eng::Call(sphere, "GetMaterial", int32_t{0}).ReturnObj()) + " parts " +
+                        std::to_string(cosmetics::ModelActorsOn(o).size()));
                  return true;
              });
              eng::Obj menu = eng::FindClass("BP_MenuBall_C");          // and the menu balls' hats: mesh and size

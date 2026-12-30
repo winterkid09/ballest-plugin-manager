@@ -8,10 +8,10 @@
 
 namespace plugins {
 
-constexpr const char* kHostVersion = "0.40.2";
+constexpr const char* kHostVersion = "0.40.7";
 // This build of it: the stock version merged here and the number of the recording release, raised for each one. The
 // game shows it, and updates of the plugin manager and plugins' min_host go by it.
-constexpr const char* kBuildVersion = "0.40.2.3";
+constexpr const char* kBuildVersion = "0.40.7.4";
 
 void LoadAll(const std::wstring& pluginsDir);
 void Frame(float dt);

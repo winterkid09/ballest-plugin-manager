@@ -3446,6 +3446,12 @@ void RegisterRace()
                 names.insertLast("api ghost " + (i + 1));
                 recordings.insertLast(replay);
             }
+            // of four, the first as a recording the host didn't make: the game's "pre patch" stays on that one only
+            int marker = replay.findFirst("\"recordedBy\"");
+            if (marker < 0)
+                return "Runs::Replay doesn't say the host recorded it";
+            if (id1 == 4)
+                recordings[0] = replay.substr(0, marker) + "\"was" + replay.substr(marker + 1);
             if (!Replay::PrepareGhosts(names, recordings))
                 return "Replay::PrepareGhosts(" + id1 + ") failed: " + Replay::GhostError();
             array<string> c = {Is(Replay::GhostCount() == id1, "Replay::GhostCount " + Replay::GhostCount() + ", want " + id1),
@@ -3462,10 +3468,21 @@ void RegisterRace()
             t0 = Host::Time();
             return WAIT;
         }
-        if (step == 3)
+        if (step == 3 || step == 8)
         {
             if (!Replay::GhostsReady())
                 return Elapsed() > 15 ? "the " + id1 + " replay ghosts did not become ready: " + Replay::GhostError() : WAIT;
+            if (step == 3 && id1 == 3)
+            {
+                // prepared again without a stop in between: the race's own ghost must still come back after it
+                array<string> names = {"api ghost 1", "api ghost 2", "api ghost 3"};
+                array<string> recordings = {replay, replay, replay};
+                if (!Replay::PrepareGhosts(names, recordings))
+                    return "a second Replay::PrepareGhosts(3) failed: " + Replay::GhostError();
+                step = 8;
+                t0 = Host::Time();
+                return WAIT;
+            }
             if (!Replay::StartGhosts())
                 return "Replay::StartGhosts(" + id1 + ") failed: " + Replay::GhostError();
             step = 4;
@@ -3490,6 +3507,12 @@ void RegisterRace()
             for (int i = 0; i < id1; i++)
                 if (tags.findFirst("api ghost " + (i + 1)) < 0)
                     return "the " + id1 + "-ghost playback has the wrong names: " + tags;
+            for (int i = 0; i < id1; i++)
+            {
+                bool want = id1 == 4 && i == 0;
+                if ((tags.findFirst("api ghost " + (i + 1) + " shown, pre patch") >= 0) != want)
+                    return "ghost " + (i + 1) + " of " + id1 + (want ? " lost" : " has") + " the game's pre patch label: " + tags;
+            }
             id2 = Race::RunId();
             id3 = Race::Restarts();
             d2 = Runs::Elapsed();
@@ -4314,6 +4337,30 @@ void RegisterEditor()
         Editor::Select(none);
         array<string> c = {Is(gone1 && gone2, "Prefabs::Delete: " + r1 + " / " + r2), Is(Prefabs::List().find("api_tests_copy") < 0, "Prefabs::List still has the copy"),
                            Is(Prefabs::Read("api_tests_copy") == "", "Prefabs::Read of a deleted prefab")};
+        return All(c);
+    });
+    // The game can't place a prefab inside an open undo step (#57): refused with a reason, and nothing is placed.
+    Add("editor", "Prefabs spawn refused inside an undo step", "Prefabs::Spawn,Editor::BeginUndoStep,Editor::EndUndoStep", function() {
+        array<int>@ pieces = Editor::Pieces();
+        array<int> two;
+        for (uint i = 0; i < pieces.length() && two.length() < 2; i++)
+            if (Editor::PieceClass(pieces[i]) != "MP_PlayerStart_C")
+                two.insertLast(pieces[i]);
+        Editor::Select(two);
+        string reply, spawned, r;
+        if (!Prefabs::Save("api_tests_step", true, reply))
+            return "Prefabs::Save false: " + reply;
+        uint count = Editor::Pieces().length();
+        if (!Editor::BeginUndoStep("api prefab step"))
+            return "Editor::BeginUndoStep false in the editor";
+        array<int>@ made = Prefabs::Spawn("api_tests_step", spawned);
+        Editor::EndUndoStep();
+        Prefabs::Delete("api_tests_step", r);
+        array<int> none;
+        Editor::Select(none);
+        array<string> c = {Is(made.length() == 0, "Prefabs::Spawn inside an undo step returned " + made.length() + " pieces"),
+                           Is(spawned.findFirst("undo step") >= 0, "Prefabs::Spawn inside an undo step says '" + spawned + "'"),
+                           Is(Editor::Pieces().length() == count, "Prefabs::Spawn inside an undo step left " + Editor::Pieces().length() + " pieces, want " + count)};
         return All(c);
     });
     // A window as a tab of its own in the editor's left panel: shut until opened, open after OpenTab.

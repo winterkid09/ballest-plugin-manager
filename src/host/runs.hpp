@@ -8,6 +8,7 @@
 // any time: the race's own clock while racing (Elapsed), the replay's while watching one. Game thread only.
 #pragma once
 #include <string>
+#include <vector>
 
 namespace runs {
 
@@ -18,12 +19,23 @@ int Count();                            // runs kept, newest first
 std::string Id(int i);                  // a run's own name, the same while it's kept (its place moves as runs come and go)
 std::string TrackKey(int i);            // race::Track.key of the track it was on
 std::string TrackName(int i);
+// Every recording made here says so. It has none of the game's captureMetadata, which the game reads as "Pre Patch".
+constexpr const char* kRecorderField = "recordedBy";
+constexpr const char* kRecorder = "ballest-plugin-manager";
+bool HostRecorded(const std::string& replayJson);
 double Time(int i);                     // how long it lasted (the finish time for a finished run), seconds
 bool Finished(int i);
 double Age(int i);                      // seconds since it ended
 // Pinned runs are kept whatever comes after them and don't count toward Keep (unpinning one lets the oldest go again).
 bool Pinned(int i);
 void SetPinned(int i, bool pinned);
+// The longest unfinished attempts since the open map was loaded, longest first, whether or not they were kept: the
+// game's own ghost on a track without a best is the longest one (measured 2026-12-29; it was the latest before).
+struct Attempt {
+    double time;
+    std::string replay;                 // as ReplayText
+};
+std::vector<Attempt> LongestAttempts();
 double Elapsed();                       // the run going on now: seconds since its start; -1 without one
 
 std::string ReplayText(int i);          // the run's replay file as written (the game's ghost JSON), "" if it can't be read
