@@ -6,7 +6,7 @@ Versions are [PB Recorder](https://github.com/winterkid09/ballest-PB-Recorder)'s
 
 ## [1.0.0-beta.4] - 2026-12-30
 
-Shown in the game as 0.40.7.7.
+Shown in the game as 0.40.7.8.
 
 ### Added
 
