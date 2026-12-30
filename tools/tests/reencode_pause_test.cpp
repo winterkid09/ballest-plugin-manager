@@ -180,6 +180,35 @@ int main() {
         two.join();
         assert(made.empty() && other == whole && !history::Busy());
     }
+    // A faster run on its map stops the one under way for good, at its next frame. Locked just in time, it goes on; once it is done
+    // nothing is left to cancel.
+    {
+        const auto run = [&](double time) {
+            Clip made = clip;
+            made.map = "custom:1:Map";
+            made.time = time;
+            const uint64_t id = history::AddSource(kPlugin, made, options);
+            history::SourceOnDisk(id, made.target, 1);
+            return id;
+        };
+        const uint64_t slow = run(20), fast = run(19), first = history::AddJob(slow, options), second = add();
+        Bytes other;
+        std::thread two([&] { other = Encode(second); });
+        assert(Encode(first, [&](int i) {
+            if (i == 20) {
+                history::CancelSlower(fast);
+                assert(history::SetLocked(first, true) && history::SetLocked(first, false));
+            }
+            if (i == 40) history::CancelSlower(fast);
+            assert(i <= 40);
+        }).empty());
+        two.join();
+        assert(other == whole && history::Cancelled(first) && history::Jobs(slow).empty() && history::TakeDropped(slow) == options.deleteOriginal);
+        const uint64_t last = history::AddJob(slow, options);
+        assert(Encode(last, [&](int i) { if (i == kFrames - 1) return; }) == whole);
+        history::CancelSlower(fast);
+        assert(JobOf(last).state == JS::Finished && !history::Busy());
+    }
     // Memory running short: the try is given up, the job keeps its place and is still paused.
     {
         const uint64_t first = add(), second = add();

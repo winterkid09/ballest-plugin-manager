@@ -1475,6 +1475,16 @@ bool AllOnDisk(const std::vector<std::wstring>& files) {
     return !files.empty();
 }
 
+// Deletes a source, wherever it is. "" or why it is still there.
+std::string RemoveSource(uint64_t id) {
+    history::Release(id);                       // (waits for it to be written to disk, if that is going on)
+    history::Source now;
+    const bool onDisk = history::Find(id, now) && now.state == history::SourceState::Disk;
+    if (onDisk && !DeleteFileW(now.path.c_str()) && FileExists(now.path)) return "the original could not be deleted: " + Utf8(now.path);
+    history::SourceRemoved(id);
+    return {};
+}
+
 // The encoding of a job's source, from memory or its file, into files with their final names. Throws Failure.
 void EncodeJob(const history::Job& job, const history::Source& source, IStream* memory, JobResult& result) {
     Options options = job.options;
@@ -1515,12 +1525,8 @@ void EncodeJob(const history::Job& job, const history::Source& source, IStream* 
     history::Job latest;
     const bool mayGo = options.deleteOriginal || (history::FindJob(job.id, latest) && latest.options.deleteOriginal);
     if (result.error.empty() && mayGo && AllOnDisk(made) && history::MayDelete(source.id) && !history::PassDeletionOn(source.id)) {
-        history::Release(source.id);            // (waits for it to be written to disk, if that is going on)
-        history::Source now;
-        const bool onDisk = history::Find(source.id, now) && now.state == history::SourceState::Disk;
-        const bool removed = !onDisk || DeleteFileW(now.path.c_str()) || !FileExists(now.path);
-        if (removed) history::SourceRemoved(source.id);
-        else result.error = "Re-encoded, but the original could not be deleted: " + Utf8(now.path);
+        const std::string problem = RemoveSource(source.id);
+        if (!problem.empty()) result.error = "Re-encoded, but " + problem;
     }
 }
 
@@ -1556,7 +1562,15 @@ JobResult RunJobHere(uint64_t id, bool background) {
     const uint64_t sourceId = job.source;
     const auto cancelled = [&] {
         hostlog::Write("info", "re-encoder", "Re-encode cancelled");
-        if (!history::Needed(sourceId)) result.error = KeepSource(sourceId, saved);
+        history::Source of;
+        if (history::Find(sourceId, of)) DeleteTries(of.path, id);
+        // Cancelled for a faster run: its source goes as it would have after the re-encode, without reaching the disk.
+        const bool dropped = history::TakeDropped(sourceId);
+        if (history::Needed(sourceId)) return result;
+        if (dropped && history::MayDrop(sourceId)) {
+            result.error = RemoveSource(sourceId);
+            if (result.error.empty()) hostlog::Write("info", "recorder", "The slower run's source was discarded with its re-encode" + (of.path.empty() ? "" : ": " + Utf8(of.path)));
+        } else result.error = KeepSource(sourceId, saved);
         return result;
     };
     history::Source source;
@@ -1630,6 +1644,7 @@ JobResult RunJobHere(uint64_t id, bool background) {
         if (!problem.empty()) result.error += (result.error.empty() ? "" : "; ") + problem;
         ForgetKeptFrames(id, FramesFile(JobStem(source.path.substr(0, source.path.find_last_of(L'.')), id)));
         history::JobEnded(id, result.error.empty(), result.outputs, result.error);
+        history::TakeDropped(job.source);       // (it was done before CancelSlower could stop it)
         for (const std::wstring& file : result.outputs)
             if (result.error.empty())
                 hostlog::Write("info", "re-encoder", "Re-encode finished in " + LengthText(static_cast<int64_t>(GetTickCount64() - began - (turn ? turn->StoodStill() : 0)) * 10000) +
@@ -1696,6 +1711,7 @@ void SavePb(const std::shared_ptr<CaptureState>& state, ComPtr<BufferedStream> b
                 else if (history::Find(clip.source, source)) showSaved(Utf8(source.path));
             }
             job = history::AddJob(clip.source, options);
+            history::CancelSlower(clip.source);
         } else {
             const HRESULT flushed = buffer->Finish();
             if (FAILED(flushed)) throw Failure{"could not write PB recording; partial file retained at " + Utf8(clip.path)};
@@ -1713,9 +1729,10 @@ void SavePb(const std::shared_ptr<CaptureState>& state, ComPtr<BufferedStream> b
                 preview.Make();
                 // A recording already an MP4 that is within the cap needs no second file.
                 options.deleteOriginal = options.deleteOriginal && history::MayDelete(clip.source);
-                if (options.reencode && (!options.mp4 || !FitsAsIs(FileBytes(original), options.maxBytes)))
+                if (options.reencode && (!options.mp4 || !FitsAsIs(FileBytes(original), options.maxBytes))) {
                     job = history::AddJob(clip.source, options);
-                else
+                    history::CancelSlower(clip.source);
+                } else
                     hostlog::Write("info", "re-encoder", options.reencode ? "No re-encode: the recording is already an MP4 within the maximum file size"
                                                                           : "No re-encode: re-encoding after a run is off");
             }

@@ -774,6 +774,155 @@ void ChangedDuringRun() {
     history::RunActive() = false;
 }
 
+uint64_t AddRun(const char* track, const char* map, double time, Achievement achievement = Achievement::PersonalBest, const char* board = "",
+                bool kept = false, const char* day = "") {
+    static int number = 0;
+    Clip clip;
+    clip.target = kDir + L"\\run" + std::to_wstring(++number) + L".mkv";
+    clip.track = track;
+    clip.map = map;
+    clip.board = board;
+    clip.clip = kept;
+    clip.daily = day;
+    clip.time = time;
+    clip.achievement = achievement;
+    Options options = Settings();
+    options.deleteOriginal = true;
+    const uint64_t source = history::AddSource(kPlugin, clip, options);
+    Write(clip.target, "not a video");
+    history::SourceOnDisk(source, clip.target, 11);
+    return source;
+}
+using Ids = std::vector<uint64_t>;
+
+// Which runs are on one map, and which of them is its best.
+void MapsAndRuns() {
+    Clean();
+    assert(history::MapId("custom:123:File_Maker") == "custom:123" && history::MapId("custom:123:") == "custom:123");
+    assert(history::MapId("custom:local:123") == "custom:local:123" && history::MapId("map:Level:1") == "map:Level:1" && history::MapId("").empty());
+    const uint64_t old = AddRun("Eclipsed", "", 30), slow = AddRun("Eclipsed", "custom:1:Eclipsed_A", 29), best = AddRun("Eclipsed", "custom:1:Renamed_A", 28),
+                   other = AddRun("\u00c4pfel", "custom:local:Apfel", 50), notBest = AddRun("Eclipsed", "custom:1:Eclipsed_A", 20, Achievement::None);
+    assert((history::Maps(kPlugin) == Ids{best, other}) && history::Maps("other").empty());
+    assert((history::RunsOfMap(old) == Ids{best, notBest, slow, old}) && (history::RunsOfMap(other) == Ids{other}));
+    assert((history::Maps(kPlugin, "ECLIP") == Ids{best}) && (history::Maps(kPlugin, "\u00e4PF") == Ids{other}) && history::Maps(kPlugin, "x").empty());
+    assert(history::MapKey(old) == "custom:1:Eclipsed_A" && history::MapBoard(old).empty());
+    // Two maps of that name: it isn't known which one the old run is on, until one is entered on which no run was faster.
+    const uint64_t second = AddRun("Eclipsed", "map:Eclipsed", 60);
+    assert((history::Maps(kPlugin) == Ids{second, best, other, old}) && history::MapKey(old).empty());
+    const auto unknown = history::UnknownMaps(kPlugin);
+    assert(unknown.size() == 1 && unknown[0].track == "Eclipsed" && unknown[0].best == 30 && unknown[0].source == old);
+    history::NoteMap("map:Eclipsed", "Eclipsed", 60, "Board A");
+    assert(history::MapKey(old).empty() && history::MapBoard(second) == "Board A");
+    history::NoteMap("custom:1:Eclipsed_A", "Eclipsed", 0, "");
+    assert(history::MapKey(old).empty());
+    history::NoteMap("custom:1:Eclipsed_A", "Eclipsed", 28, "");
+    assert(history::MapKey(old) == "custom:1:Eclipsed_A" && history::UnknownMaps(kPlugin).empty());
+    const uint64_t named = AddRun("Never entered", "", 12);
+    history::SetMap(named, "custom:77:");
+    history::ReloadForTest();
+    assert(history::MapKey(named) == "custom:77:" && history::MapBoard(second) == "Board A" && (history::RunsOfMap(best) == Ids{best, notBest, slow, old}));
+}
+
+// A map's new personal best takes the re-encodes of its slower runs out of the queue, and their sources as the settings say.
+void Slower() {
+    Clean();
+    Options options = Settings();
+    options.deleteOriginal = true;
+    options.reencodeDuringRun = RunPolicy::Pause;
+    const auto until = [](auto&& done) {
+        for (int i = 0; i < 500 && !done(); ++i) Sleep(10);
+        assert(done());
+    };
+    const char* const map = "custom:5:Hill";
+    const uint64_t running = AddRun("Hill", map, 40, Achievement::PersonalBest, "Hill"), queued = AddRun("Hill", map, 39), asked = AddRun("Hill", map, 38),
+                   locked = AddRun("Hill", map, 37), daily = AddRun("Hill", map, 36, Achievement::PersonalBest, "Daily"), elsewhere = AddRun("Dale", "custom:6:Dale", 99),
+                   clip = AddRun("Hill", map, 50, Achievement::None), big = AddRun("Hill", map, 35.5),
+                   scissors = AddRun("Hill", map, 45, Achievement::PersonalBest, "Hill", true),
+                   today = AddRun("Hill", map, 46, Achievement::PersonalBest, "", false, "2026-12-30");
+    history::RunActive() = true;
+    std::vector<uint64_t> jobs;
+    std::vector<std::thread> threads;
+    for (const uint64_t source : {running, queued, asked, locked, daily, elsewhere, clip, big, scissors, today}) jobs.push_back(history::AddJob(source, options, source == asked));
+    for (const uint64_t job : jobs) threads.emplace_back(RunJob, job);
+    until([&] { return history::Current().job == jobs[0]; });
+    std::string error;
+    assert(history::SetLocked(jobs[3], true) && JobOf(jobs[3]).locked && !history::Cancel(jobs[3], error) && !error.empty());
+    assert(history::SetLocked(queued, true) && !history::SetLocked(12345, true));
+    // No personal best: nothing happens. The same for a run no faster than any.
+    history::CancelSlower(clip);
+    history::CancelSlower(running);
+    assert(history::Jobs(running).size() == 1 && history::Jobs(queued).size() == 1);
+    const uint64_t best = AddRun("Hill", map, 35, Achievement::PersonalBest, "Hill");
+    history::CancelSlower(best);
+    until([&] { return history::Jobs(running).empty() && history::Jobs(queued).empty() && history::Jobs(big).empty(); });
+    for (const uint64_t source : {asked, locked, daily, elsewhere, clip, scissors, today}) assert(history::Jobs(source).size() == 1);
+    until([&] { return SourceOf(running).state == SS::Removed && SourceOf(big).state == SS::Removed; });
+    assert(!Exists(SourceOf(running).path) && SourceOf(queued).state == SS::Disk && Exists(SourceOf(queued).path));      // (locked)
+    history::RunActive() = false;
+    for (auto& thread : threads) thread.join();
+    assert(history::Current().job == 0);
+    // Locked: neither deleted by hand nor by a re-encode, also in a later session.
+    history::ReloadForTest();
+    assert(SourceOf(queued).locked && JobOf(jobs[3]).locked && !history::MayDelete(queued));
+    error.clear();
+    assert(!history::MarkDeleted(queued, error) && error.find("locked") != std::string::npos);
+    assert(history::SetLocked(queued, false) && history::MayDelete(queued));
+    error.clear();
+    assert(history::MarkDeleted(queued, error));
+    history::DeleteMarked(queued);
+    // Kept by the sizes: the re-encode goes, the source stays; one only in memory is written then.
+    history::KeepSizes sizes;
+    sizes.fill(11);
+    history::SetKeepSizes(kPlugin, sizes);
+    // The player's own choice for these sources (SetSlowerSource) goes before the sizes.
+    using history::SlowerSource;
+    double time = 20;
+    for (const auto& [large, what, keep] : {std::tuple{true, SlowerSource::Rules, true}, {false, SlowerSource::Rules, false},
+                                            {true, SlowerSource::Delete, false}, {false, SlowerSource::Keep, true}}) {
+        history::SetKeepSizes(kPlugin, large ? sizes : history::KeepSizes{});
+        history::SetSlowerSource(kPlugin, what);
+        const uint64_t memory = AddRun("Lake", "custom:7:Lake", time--);
+        DeleteFileW(SourceOf(memory).path.c_str());
+        history::Hold(memory, Memory("not a video").Get());
+        const uint64_t job = history::AddJob(memory, options);
+        history::RunActive() = true;
+        std::thread run(RunJob, job);
+        until([&] { return history::Current().job == job; });
+        history::CancelSlower(AddRun("Lake", "custom:7:Lake", time--));
+        run.join();
+        history::RunActive() = false;
+        assert(SourceOf(memory).state == (keep ? SS::Disk : SS::Removed) && Exists(SourceOf(memory).path) == keep && !history::Held(memory));
+    }
+    history::SetSlowerSource(kPlugin, SlowerSource::Delete);
+    const uint64_t kept = AddRun("Lake", "custom:7:Lake", 5);
+    assert(history::MayDrop(kept) && history::SetLocked(kept, true) && !history::MayDrop(kept));
+    history::SetSlowerSource(kPlugin, SlowerSource::Rules);
+}
+
+// Re-encodes in the order they were done, as their files are numbered; then those to come, in the order they will be made.
+void Order() {
+    Clean();
+    const uint64_t source = AddOnDisk(L"order"), other = AddOnDisk(L"other");
+    Ids jobs;
+    for (int i = 0; i < 4; ++i) jobs.push_back(history::AddJob(i == 1 ? other : source, Settings()));
+    const auto order = [&] {
+        Ids ids;
+        for (const auto& job : history::Jobs(source)) ids.push_back(job.id);
+        return ids;
+    };
+    std::string error;
+    assert((order() == Ids{jobs[0], jobs[2], jobs[3]}));
+    assert(history::SwitchTo(jobs[3], error) && (order() == Ids{jobs[3], jobs[0], jobs[2]}));
+    history::JobStarted(jobs[3]);
+    history::JobEnded(jobs[3], true, {kDir + L"\\order_Enc01_SW_AV1.mp4"}, "");
+    assert((order() == Ids{jobs[3], jobs[0], jobs[2]}));
+    history::JobStarted(jobs[0]);
+    history::JobEnded(jobs[0], true, {kDir + L"\\order_Enc02_SW_AV1.mp4"}, "");
+    assert((order() == Ids{jobs[3], jobs[0], jobs[2]}) && history::Jobs(other).size() == 1);
+    history::ReloadForTest();
+    assert((order() == Ids{jobs[3], jobs[0], jobs[2]}) && JobOf(jobs[1]).source == other);
+}
+
 // Which sources a successful re-encode may delete.
 void KeepSizes() {
     Clean();
@@ -1079,6 +1228,9 @@ int main() {
     Failing();
     Switching();
     ChangedDuringRun();
+    MapsAndRuns();
+    Slower();
+    Order();
     KeepSizes();
     Intro();
     SaveKept();

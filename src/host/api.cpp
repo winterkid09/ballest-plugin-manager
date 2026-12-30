@@ -45,6 +45,7 @@
 #include "recorder/common.hpp"
 #include "recorder/history.hpp"
 #include "recorder/history_preview.hpp"
+#include "recorder/map_spot.hpp"
 #include "recorder/recorder_status.hpp"
 #include "recorder/recording.hpp"
 #include "recorder/run_time.hpp"
@@ -1473,6 +1474,52 @@ bool RecordingHistorySource(unsigned id, std::string& map, double& seconds, std:
     error = s.error;
     return true;
 }
+CScriptArray* RecordingHistoryMaps(const std::string& search) {
+    {
+        plugins::GameWork work;
+        recording::mapspot::Identify(plugins::CurrentId());
+    }
+    return UIntArrayOf(history::Maps(plugins::CurrentId(), search));
+}
+CScriptArray* RecordingHistoryRuns(unsigned id) {
+    history::Source source;
+    return UIntArrayOf(OwnSource(id, source) ? history::RunsOfMap(id) : std::vector<uint64_t>{});
+}
+int RecordingMapRank(unsigned id, int& players) {
+    plugins::GameWork work;
+    history::Source source;
+    players = 0;
+    return OwnSource(id, source) ? recording::mapspot::Rank(id, players) : 0;
+}
+bool RecordingCanPlayMap(unsigned id) {
+    history::Source source;
+    return OwnSource(id, source) && recording::mapspot::CanPlay(id);
+}
+bool RecordingPlayMap(unsigned id, std::string& error) {
+    plugins::GameWork work;
+    history::Source source;
+    error = "";
+    if (OwnSource(id, source)) return recording::mapspot::Play(id, error);
+    error = "There is no such recording";
+    return false;
+}
+// The source, or that of the re-encode, that has this id, when it is the plugin's.
+bool OwnEntry(unsigned id, history::Source& source, history::Job& job, bool& reencode) {
+    reencode = history::FindJob(id, job);
+    return OwnSource(reencode ? static_cast<unsigned>(job.source) : id, source);
+}
+bool RecordingHistoryLocked(unsigned id) {
+    history::Source source;
+    history::Job job;
+    bool reencode = false;
+    return OwnEntry(id, source, job, reencode) && (reencode ? job.locked : source.locked);
+}
+bool RecordingLockHistory(unsigned id, bool locked) {
+    history::Source source;
+    history::Job job;
+    bool reencode = false;
+    return OwnEntry(id, source, job, reencode) && history::SetLocked(id, locked);
+}
 std::string RecordingHistoryAchievement(unsigned id) {
     static const char* const names[] = {"none", "pb", "bronze", "silver", "gold", "author", "top10", "wr", ""};
     history::Source source;
@@ -1627,6 +1674,12 @@ void RecordingShowHistoryFolder(unsigned id) {
     for (const auto& job : history::Jobs(id)) files.insert(files.end(), job.outputs.begin(), job.outputs.end());
     recording::ShowFolder(files);
 }
+bool RecordingSetSlowerSources(const std::string& what) {
+    using history::SlowerSource;
+    if (what != "rules" && what != "keep" && what != "delete") return false;
+    history::SetSlowerSource(plugins::CurrentId(), what == "keep" ? SlowerSource::Keep : what == "delete" ? SlowerSource::Delete : SlowerSource::Rules);
+    return true;
+}
 void RecordingSetSingleFolder(bool on) { recording::SetSingleFolder(plugins::CurrentId(), on); }
 int RecordingFilesToMove(const std::string& directory, bool single) { return recording::FilesToMove(plugins::CurrentId(), directory, single); }
 bool RecordingMoveFiles(const std::string& directory, bool single) { return recording::MoveFiles(plugins::CurrentId(), directory, single); }
@@ -1655,6 +1708,7 @@ void RegisterRecording() {
            "double customSeconds = 0, bool atDeath = false, int unfocusedSeconds = -1)", asFUNCTION(RecordingSetStopRules));
     Global("bool RequestClip()", asFUNCTION(RecordingRequestClip));
     Global("double StopTimeLimit(const string &in timeLimit, const string &in save = \"pb\")", asFUNCTION(recording::StopTimeLimit));
+    Global("bool SetSlowerSources(const string &in what)", asFUNCTION(RecordingSetSlowerSources));
     Global("void SetSingleFolder(bool on)", asFUNCTION(RecordingSetSingleFolder));
     Global("int FilesToMove(const string &in directory, bool single)", asFUNCTION(RecordingFilesToMove));
     Global("bool MoveFiles(const string &in directory, bool single)", asFUNCTION(RecordingMoveFiles));
@@ -1689,6 +1743,13 @@ void RegisterRecording() {
     Global("bool HistorySource(uint source, string &out map, double &out seconds, string &out recorded, string &out path, "
            "string &out state, double &out megabytes, int &out width, int &out height, int &out fps, int &out audioKbps, "
            "string &out codec, string &out error)", asFUNCTION(RecordingHistorySource));
+    Global("array<uint>@ HistoryMaps(const string &in search = \"\")", asFUNCTION(RecordingHistoryMaps));
+    Global("array<uint>@ HistoryRuns(uint source)", asFUNCTION(RecordingHistoryRuns));
+    Global("int MapRank(uint source, int &out players)", asFUNCTION(RecordingMapRank));
+    Global("bool CanPlayMap(uint source)", asFUNCTION(RecordingCanPlayMap));
+    Global("bool PlayMap(uint source, string &out error)", asFUNCTION(RecordingPlayMap));
+    Global("bool HistoryLocked(uint sourceOrReencode)", asFUNCTION(RecordingHistoryLocked));
+    Global("bool LockHistory(uint sourceOrReencode, bool locked)", asFUNCTION(RecordingLockHistory));
     Global("string HistoryAchievement(uint source)", asFUNCTION(RecordingHistoryAchievement));
     Global("int HistoryRank(uint source)", asFUNCTION(RecordingHistoryRank));
     Global("string HistoryDaily(uint source)", asFUNCTION(RecordingHistoryDaily));

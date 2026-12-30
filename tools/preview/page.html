@@ -162,10 +162,11 @@ function widget(it) {
     case "icon":
       el = document.createElement("button");
       el.className = "b icon";
-      el.textContent = {play: "▶", pause: "❚❚", down: "▼", up: "▲", trash: "\u{1F5D1}\uFE0E", plus: "+"}[it.text] || it.text;
+      el.textContent = {play: "▶", pause: "❚❚", down: "▼", up: "▲", trash: "\u{1F5D1}\uFE0E", plus: "+", lock: "\u{1F512}\uFE0E", search: "\u{1F50D}\uFE0E", folder: "\u{1F4C1}\uFE0E"}[it.text] || it.text;
       el.disabled = !it.enabled;
       el.style.background = css(it.background);
-      if (["down", "up", "trash", "plus"].includes(it.text)) el.style.width = "30px";
+      if (it.colorSet) el.style.color = css(it.color);
+      if (["down", "up", "trash", "plus", "lock", "search", "folder"].includes(it.text)) el.style.width = "30px";
       if (it.icon) Object.assign(el.style, {width: it.icon[0] + "px", height: it.icon[1] + "px", padding: "0", boxSizing: "border-box"});
       if (it.icon && it.text.endsWith(".png")) {       // a picture: over the whole button (SetIconFill), or 0.6 of its height
         const part = it.iconFill ? 1 : 0.6;
@@ -369,7 +370,7 @@ function windowEl(w) {
         parent.appendChild(c);
         const [path, width, height, seconds, ...slides] = w.pictures[card];
         if (width > 0) {                      // beside the rows, which go into a column of their own
-          Object.assign(c.style, {flexDirection: "row", alignItems: "center", gap: "14px"});
+          Object.assign(c.style, {flexDirection: "row", alignItems: "flex-start", gap: "14px"});
           const side = picture(path, width, height), column = document.createElement("div");
           side.style.flex = "none";
           if (slides.length) slideshow(side, path, slides, seconds);

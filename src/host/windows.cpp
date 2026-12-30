@@ -143,6 +143,13 @@ void ShowImage(Obj image, const std::string& path) {
     if (image) eng::Call(image, "SetColorAndOpacity", texture ? ui::Color{1, 1, 1, 1} : ui::Color{0.02f, 0.022f, 0.03f, 1});
 }
 
+// An icon that is one of the host's own pictures (`pm-<name>.png`), tinted by the button's text colour.
+bool OwnPicture(const std::string& icon) {
+    for (const char* own : {"cog", "trash", "plus", "folder", "lock", "search"})
+        if (icon == own) return true;
+    return false;
+}
+
 // Play is a right-pointing triangle built from stacked bars; pause is two bars. Drawn from rectangles rather
 // than glyphs the game's font may not have. Icons never take hits, so the button under them gets the click.
 Obj BuildIconButton(Obj tree, Widget& item) {
@@ -158,7 +165,7 @@ Obj BuildIconButton(Obj tree, Widget& item) {
     const Color ink = item.colorSet ? item.color : kWhite;
     const bool arrow = item.text == "down" || item.text == "up";
     const bool sized = item.iconW > 0 && item.iconH > 0;
-    eng::Call(frame, "SetWidthOverride", sized ? item.iconW : (arrow || item.text == "trash" || item.text == "plus" || item.text == "folder" ? 30.0f : 56.0f));
+    eng::Call(frame, "SetWidthOverride", sized ? item.iconW : (arrow || (item.text != "cog" && OwnPicture(item.text)) ? 30.0f : 56.0f));
     eng::Call(frame, "SetHeightOverride", sized ? item.iconH : 22.0f);
     const float scale = sized ? item.iconH / 40.0f : 18.0f / 18.0f;   // icons drawn for a 40 px tall button when sized
     const float barW = sized ? 6.0f * scale : 5.0f, barH = sized ? 18.0f * scale : 18.0f, gap = sized ? 6.0f * scale : 5.0f;
@@ -842,7 +849,8 @@ void Build(Window& win) {
                     picture.image = eng::MakeWeak(image);
                     picture.slide = -1;
                     w::AddChild(frame, image);
-                    w::AddToRow(sides, frame, 0);
+                    // (at the top: a card can be much taller than its picture)
+                    if (Obj place = w::AddToRow(sides, frame, 0)) eng::Call(place, "SetVerticalAlignment", w::kAlignLeft);    // (vertically, the same number is the top)
                     w::FillSlot(w::AddToRow(sides, cardColumn, padX));
                     w::AddChild(box, sides);
                 } else w::AddChild(box, cardColumn);
@@ -1236,10 +1244,10 @@ void Sync(Widget& item) {
                 } else {
                     const std::string names[5] = {"play", "pause", "down", "up", "cog"};
                     const eng::Weak* icons[5] = {&item.iconA, &item.iconB, &item.iconC, &item.iconD, &item.iconE};
-                    // "trash", "plus", "folder" or any other name, a picture file, is shown where the cog is; "" shows no icon (a plain button)
+                    // "trash", "plus", "folder", "lock", "search" or any other name, a picture file, is shown where the cog is; "" shows no icon (a plain button)
                     const bool picture = !item.text.empty() && std::find(std::begin(names), std::end(names), item.text) == std::end(names);
                     if (Obj image = eng::Get(item.iconPicture)) {
-                        if (item.text == "cog" || item.text == "trash" || item.text == "plus" || item.text == "folder") {
+                        if (OwnPicture(item.text)) {
                             if (Obj texture = ux::Picture(("pm-" + item.text + ".png").c_str()))
                                 eng::Call(image, "SetBrushFromTexture", texture, uint8_t{0});
                             if (item.text != "cog") eng::Call(image, "SetColorAndOpacity", item.colorSet ? item.color : kWhite);

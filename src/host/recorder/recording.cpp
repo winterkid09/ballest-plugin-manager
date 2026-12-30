@@ -28,6 +28,7 @@
 #include "input_overlay.hpp"
 #include "common.hpp"
 #include "intro_parts.hpp"
+#include "map_spot.hpp"
 #include "record_check.hpp"
 #include "reencode.hpp"
 #include "../localrecords.hpp"
@@ -188,10 +189,11 @@ struct StopWatch {
     double pausedSince = -1, freeCamSince = -1, unfocusedSince = -1;    // game::Seconds(), -1 while it isn't
 };
 StopWatch gStopWatch;
+double DailyBest(const std::string& board);
+}
 // The best time the game's profile holds for the track, in seconds; 0 when there is none. Workshop maps are kept by their
 // id, the player's own by name. The game's own tracks may be kept by their map's name instead of the one on screen
 // ("01"), which a custom map can have too: that name goes first.
-double DailyBest(const std::string& board);
 double PersonalBest(const race::Track& track) {
     if (track.daily) return DailyBest(track.dailyBoard);
     static const std::string kCustom = "custom:", kOfficial = "map:";
@@ -203,6 +205,7 @@ double PersonalBest(const race::Track& track) {
         localrecords::Read(track.key.substr(kOfficial.size()), &best, &splits, &samples) && best > 0) return best;
     return localrecords::Read(track.name, &best, &splits, &samples) && best > 0 ? best : 0;
 }
+namespace {
 uint64_t gFetchId = 0, gFetchedBoard = 0;
 double gFetchedAt = 0;
 // What a finished PB is judged against, taken when it is seen: by the time its clip ends the track may be another.
@@ -434,6 +437,7 @@ void End(bool pb, double time = 0, const std::string& why = "") {     // why: th
                    pb ? (gActive.clip ? "Clip kept for saving" : "PB attempt kept for saving") : why.empty() ? "Attempt discarded: it ended without a finish" : why);
     if (pb) {
         const bool best = gUndecided > 0;       // (only a clip is kept without being a personal best)
+        if (best) mapspot::Raced(gActive.map);
         gActive.target = Target(gActive, time > 0 ? time : gClock);
         gActive.achievement = best ? Achieved(time, gKeptMedals) : Achievement::None;
         const bool placed = gActive.achievement == Achievement::Top10 || gActive.achievement == Achievement::WorldRecord;
@@ -1006,6 +1010,7 @@ bool RequestClip(int owner) {
     }
     gActive.clip = true;
     if (!gKeptIntro) gKeptIntro = introparts::Now();        // (once the run has ended the map may be another)
+    gKeptBoard = gDaily.on ? gDaily.board : ghosts::ActiveLeaderboardName();
     hostlog::Write("info", "recorder", "Clip requested at " + ClockText(race::RaceElapsed()) + " on " + gActive.track +
                                            ": this run is kept however it ends");
     return true;
@@ -1133,6 +1138,7 @@ void Frame() {
     // Re-encodes (their own threads) pause or slow down while a race is on; this is the one place that knows. Counting
     // down counts too: the recorder starts capturing at the 3-2-1, so a re-encode must not compete with it for frames
     // from there.
+    if (!gLeaving) mapspot::Frame();
     history::RunActive() = race::OnTrack() && (race::Active() || race::Countdown()) && !race::Complete();
     for (auto it = gRetiring.begin(); it != gRetiring.end();) {
         if (!(*it)->finished || (*it)->saves) { ++it; continue; }
@@ -1345,6 +1351,7 @@ void Frame() {
                (gAttempt.mp4 ? L".mp4" : L".mkv"), track.name, 0, {}, {}};
     gDaily = {track.daily, track.dailyBoard, track.dailyDate};
     gActive.daily = gDaily.date;
+    gActive.map = track.key;
     gFinishNoted = gUnreadTold = false;
     if (const double expected = ExpectedSeconds(gAttempt.save); expected > 0) gActive.expected = expected + kAroundRunSeconds;
     StartFetch();
@@ -1471,7 +1478,7 @@ uint64_t ReencodeAgain(const std::string& plugin, uint64_t id, const std::string
     options.minVmaf = static_cast<unsigned>(minVmaf);
     options.reencodeDuringRun = duringRun == "throttle" ? RunPolicy::Throttle : RunPolicy::Pause;
     history::SetRunPolicy(plugin, options.reencodeDuringRun);
-    const uint64_t job = history::AddJob(id, options);
+    const uint64_t job = history::AddJob(id, options, true);
     if (StartJob(job)) return job;
     error = "Could not start the re-encode";
     return 0;
@@ -1483,7 +1490,7 @@ uint64_t RetryReencode(const std::string& plugin, uint64_t id, std::string& erro
     if (!history::FindJob(id, job) || job.state != history::JobState::Failed) error = "There is no such failed re-encode";
     else SourceUsable(plugin, job.source, source, error);
     if (!error.empty()) return 0;
-    const uint64_t again = history::AddJob(job.source, job.options);
+    const uint64_t again = history::AddJob(job.source, job.options, true);
     if (StartJob(again)) return again;
     error = "Could not start the re-encode";
     return 0;

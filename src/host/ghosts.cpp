@@ -281,16 +281,16 @@ bool ActiveLeaderboardReady() {
     return ActiveLeaderboard(&handle, &name) && handle != 0;
 }
 
+std::string ActiveLeaderboardName() {
+    uint64_t handle = 0;
+    std::string name;
+    return ActiveLeaderboard(&handle, &name) ? name : std::string();
+}
+
 uint64_t ActiveLeaderboardHandle() {
     uint64_t handle = 0;
     std::string name;
     return ActiveLeaderboard(&handle, &name) ? handle : 0;
-}
-
-std::string ActiveLeaderboardName() {
-    uint64_t handle = 0;
-    std::string name;
-    return ActiveLeaderboard(&handle, &name) ? name : "";
 }
 
 void ForgetCrowds();

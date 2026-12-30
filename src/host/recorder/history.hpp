@@ -29,6 +29,7 @@ enum class JobState { Queued, Running, Finished, Failed };
 struct Source {
     uint64_t id = 0;
     std::string plugin, track, error;
+    std::string map;                    // race::Track::key of its map; "" for one recorded before it was kept, until SetMap
     double time = 0;                    // the run's, in seconds
     int64_t recordedAt = 0;             // seconds since 1970
     std::wstring path;                  // its file; for one in memory, the file it would be saved as
@@ -42,6 +43,7 @@ struct Source {
     int64_t countdown = -1;             // Clip::countdown
     bool keep = false;                  // the player asked for its file (Keep)
     bool clip = false;                  // Clip::clip: `keep` is set too, and `time` is 0 for a run that never finished
+    bool locked = false;                // by the player (SetLocked): its file is never deleted
     uint64_t frames = 0, dropped = 0;   // Clip::frames; 0 for one recorded before they were kept
 };
 // A finished try at a file that has to get under the cap: `size` is what the search goes by, `bytes` the size of its file
@@ -72,6 +74,8 @@ struct Job {
     unsigned crashes = 0;               // times the game ended without closing normally while it ran
     bool paused = false;                // by the player (Pause): it waits until they start it again, also in a later session
     bool held = false;                  // it was waiting when another was paused, and waits until the player starts one of them
+    bool asked = false;                 // by hand, not made by itself after the run: a new personal best leaves it alone
+    bool locked = false;                // by the player (SetLocked): neither cancelled nor deleted
     int reached = -1;                   // how far its try was, in thousandths, while it stands still (Turn::GiveWay); else -1
 };
 // A re-encode stopped this many times by the game crashing is not started by itself again: it may be the cause.
@@ -86,7 +90,7 @@ void SourceRemoved(uint64_t source);
 std::wstring IntroFile(uint64_t source);
 std::wstring FormerIntroFile(uint64_t source);      // a world record's card for once it has been beaten
 // Adds a re-encode of `source` with `options` to the end of the queue; its id.
-uint64_t AddJob(uint64_t source, const Options& options);
+uint64_t AddJob(uint64_t source, const Options& options, bool asked = false);
 bool JobStarted(uint64_t job);          // false when it was cancelled: it must not run
 void JobStopped(uint64_t job);          // its encoding was given up (see Turn::GiveWay): queued again, what it finished kept
 void JobParts(uint64_t job, uint64_t parts);
@@ -112,7 +116,8 @@ std::vector<Source> Sources(const std::string& plugin);     // newest first
 // The ids of those that still have something to show, newest first: a file on disk (its own or a re-encode's), one only in
 // memory or being saved, or a re-encode to come.
 std::vector<uint64_t> WithFiles(const std::string& plugin);
-std::vector<Job> Jobs(uint64_t source);                     // oldest first
+// Those that ended first, in the order they did, as their files are numbered; then those to come, in the queue's order.
+std::vector<Job> Jobs(uint64_t source);
 // Changes whenever anything above does (and when the file of a source or re-encode is found to be gone, or back: looked
 // at in the background, every few seconds at most, while this is being asked).
 unsigned Version();
@@ -122,6 +127,29 @@ void Changed();                         // something shown with the history did,
 std::wstring PreviewFile(uint64_t source);
 std::wstring OldPreviewFile(uint64_t source);       // an earlier version's, always the first frame
 std::wstring FramesFolder(uint64_t source);
+
+// --- maps ------------------------------------------------------------------------------------------------------------------
+// What a map goes by: its key without what can change about it (a workshop map's file name).
+std::string MapId(const std::string& key);
+// One run of each map that WithFiles has any of, the map played last first: its fastest, or without a personal best its
+// newest. `search`: only the maps whose name contains it, in any case.
+std::vector<uint64_t> Maps(const std::string& plugin, const std::string& search = "");
+// The runs WithFiles has on the map of `source`: the one Maps gives first, then the others, newest first.
+std::vector<uint64_t> RunsOfMap(uint64_t source);
+// The key of the map of `source`, also when only another run on it has one; "" when it isn't known.
+std::string MapKey(uint64_t source);
+std::string MapBoard(uint64_t source);              // the board of a run on it, "" when none is known
+// Runs recorded before the map was kept, by the names of their maps.
+struct Unknown {
+    std::string track;
+    double best = 0;
+    uint64_t source = 0;                            // one of them
+};
+std::vector<Unknown> UnknownMaps(const std::string& plugin);
+void SetMap(uint64_t source, const std::string& key);           // for every run without a map that has the name of this one's
+// The map `key` was entered, on which the player's best is `best` seconds (0: none): runs without a map that have its
+// name are its, unless one is faster than that. `board` ("": unknown) goes to its runs that have none.
+void NoteMap(const std::string& key, const std::string& track, double best, const std::string& board);
 
 // --- where the files are ---------------------------------------------------------------------------------------------------
 // Whether what `plugin` records from now on goes straight into its output folder, instead of a folder for each map there.
@@ -144,6 +172,13 @@ bool HasKeepSizes(const std::string& plugin);
 // Whether the sizes, as they are now, let `source` be deleted after a successful re-encode. True for a plugin that never
 // set any. It says nothing about whether a re-encode succeeded: that is for the caller to know.
 bool MayDelete(uint64_t source);
+// What becomes of a slower run's source when CancelSlower cancels its re-encode. Rules: as after the re-encode (the sizes above,
+// the default). Delete goes for any size, but never for a locked source or one the player saved.
+enum class SlowerSource { Rules, Keep, Delete };
+void SetSlowerSource(const std::string& plugin, SlowerSource what);
+bool MayDrop(uint64_t source);
+// The player locked a source (its file is never deleted) or a re-encode (neither cancelled nor deleted), or unlocked it.
+bool SetLocked(uint64_t sourceOrJob, bool locked);
 // The player asked for this source's file: MayDelete says no from now on. They can still delete it themselves.
 void Keep(uint64_t source);
 
@@ -194,7 +229,13 @@ void SkipQueue(uint64_t job);           // it runs without waiting for its turn
 // Takes a queued re-encode out of the queue and the history, with the parts it had finished. What waits for its turn finds
 // out by Cancelled, and must then see to a source that is only in memory. False, with the reason, when it isn't queued.
 bool Cancel(uint64_t job, std::string& error);
-bool Cancelled(uint64_t job);
+bool Cancelled(uint64_t job);           // (one CancelSlower asked to stop is, from here on)
+// `source` is a new personal best: takes the re-encodes of slower runs on its map out of the queue, the one under way too
+// (it stops at its next frame, unless it is done first). Not those that are locked or were asked for by hand, nor those of runs that count on another
+// leaderboard. A source that no re-encode needs then, and that would have been
+// deleted after its re-encode, may go (or as SetSlowerSource says): see TakeDropped and MayDrop.
+void CancelSlower(uint64_t source);
+bool TakeDropped(uint64_t source);      // whether CancelSlower said so; asked once, by what ran the re-encode
 // Makes a queued or paused re-encode the next one, before all others, and asks the one whose turn it is to stand still and
 // wait right behind it (Progress::stop). The queue moves again if it stood still. False, with the reason, when `job` isn't queued.
 bool SwitchTo(uint64_t job, std::string& error);

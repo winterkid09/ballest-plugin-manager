@@ -46,5 +46,8 @@ std::vector<uint64_t> Finished();
 // how many players have a time on it (0 until known).
 int MyRank(uint64_t id);
 int Players(uint64_t id);
+// The Steam name of the map's leaderboard; "" while Steam is still being asked about the map (asking for it starts that), or
+// when the game knows of none.
+std::string BoardName(uint64_t id);
 
 }  // namespace workshop

@@ -127,6 +127,10 @@ bool ActiveLeaderboardReady() { return fixture::leaderboard; }
 uint64_t ActiveLeaderboardHandle() { return fixture::leaderboard ? 7 : 0; }
 std::string ActiveLeaderboardName() { return fixture::leaderboard ? "Map_Test" : ""; }
 }
+namespace recording::mapspot {
+void Frame() {}
+void Raced(const std::string&) {}
+}
 namespace race {
 eng::Obj RaceUi() { return &fixture::ui; }
 bool OnTrack() { return true; }

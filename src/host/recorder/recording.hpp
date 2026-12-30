@@ -2,6 +2,10 @@
 #include <string>
 #include <vector>
 
+namespace race {
+struct Track;
+}
+
 namespace recording {
 // save: which PBs are kept ("wr", "top10", "author", "gold", "silver", "bronze" or "pb"). audioKbps: one of 32, 64, 96,
 // 128, 160, 192, 256 or 320. reencode: after a kept run,
@@ -147,6 +151,8 @@ bool LoweredFps(int owner, int& fps);
 // Once each time the recorder was replaced because the same video encoder hung for the second time or more since the game
 // started, or when four or more of them hang while closing (those don't stop the recorder): which one ("h264", "h265", "av1" or "pyrowave").
 bool FrozenEncoder(int owner, std::string& codec);
+// The player's best time on a track in the game's own save, in seconds; 0 when there is none. Game thread only.
+double PersonalBest(const race::Track& track);
 // What the recorder's status icon shows, whichever plugin turned it on; false when none is enabled. `text` is the status
 // line (empty when all is well). A recorder that stopped for good, or that is not recording the attempt in progress,
 // counts as blocked; one recording an attempt that will not be clean (frames repeated, audio glitching) is degraded.

@@ -110,8 +110,9 @@ struct Clip {
     int64_t countdown = -1; // how far into the recording that was, in 100 ns units (-1: not known)
     bool introWanted = false;                               // re-encodes open with it, not only the history shows it
     uint64_t frames = 0, dropped = 0;                       // how many it should have, and how many of those are missing
+    std::string map = {};   // race::Track::key, "": not known
     double expected = 0;    // the longest the recording is expected to get, in seconds (ExpectedSeconds), 0: unknown
-    std::string board = {}; // its map's leaderboard, by its name on Steam; "" when there was none
+    std::string board = {}; // the leaderboard it counts on, by its name on Steam; "" when there was none
     bool clip = false;      // the player asked for this run (RequestClip): always kept. `time` is 0 if it never finished
 };
 struct Command {

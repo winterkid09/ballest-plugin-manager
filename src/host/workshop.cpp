@@ -329,4 +329,18 @@ int Players(uint64_t id) {
     return it == gRanks.end() ? 0 : it->second.players;
 }
 
+std::string BoardName(uint64_t id) {
+    static std::map<uint64_t, double> asked;
+    constexpr double kAskAgain = 60;
+    if (const steam::Details* item = Item(id)) return LeaderboardName(*item);
+    const double now = game::Seconds();
+    const auto [last, first] = asked.try_emplace(id, now);
+    if (first || now - last->second > kAskAgain) {
+        last->second = now;
+        std::string error;
+        FindIds({id}, &error);
+    }
+    return "";
+}
+
 }  // namespace workshop

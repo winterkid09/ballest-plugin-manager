@@ -16,6 +16,12 @@ Shown in the game as 0.40.7.4.
 - The title card says "Former WR" for a world record that has been beaten by the time the re-encode starts.
 - The title card of a run in the Daily challenge has a calendar icon before the map's name.
 - `Recording::HistoryDaily`: the day of the Daily challenge a recorded run was raced in.
+- `Recording::HistoryMaps` and `HistoryRuns`: the recordings by map, with a search. `MapRank` gives the player's place on a map's
+  leaderboard, and `PlayMap` starts the map.
+- `Recording::LockHistory` and `HistoryLocked`: a locked recording or re-encode is neither deleted nor cancelled. The icons `"lock"`
+  and `"search"` for buttons.
+- A new personal best cancels the re-encodes of slower runs on the same map and leaderboard that a personal best had started. Those
+  the player asked for, and locked ones, go on. `Recording::SetSlowerSources` says what becomes of their sources.
 
 ### Changed
 
@@ -23,6 +29,8 @@ Shown in the game as 0.40.7.4.
 - Based on the stock plugin manager 0.40.7 (was 0.40.2). From its changes: a custom ball finishes at the same moment as the
   game's own, and is no longer left charred after the laser. The race's own ghost comes back after a plugin's playback, also
   with the game's update of December 29. Looking up thousands of pieces in the editor is fast.
+- `Recording::HistoryReencodes` lists the finished ones in the order they were finished, then those to come in the order they will
+  be made. A card's picture is at the top of the card.
 
 ### Fixed
 

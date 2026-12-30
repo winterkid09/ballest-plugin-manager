@@ -351,6 +351,24 @@ void Test()
     if (Shortened("Park", 4) != "Park" || Shortened("Parks", 4) != "Park..." || Shortened("P\u00e4rk", 4) != "P\u00e4rk"
         || Shortened("P\u00e4rks", 2) != "P\u00e4...")
         Fail("A long map name in the history");
+
+    // The map cards' texts, and what is kept of clicks on them.
+    if (Thousands(7) != "7" || Thousands(999) != "999" || Thousands(1204) != "1,204" || Thousands(1234567) != "1,234,567") Fail("Thousands");
+    if (SpotText(37, 1204) != "#37 of 1,204" || SpotText(1500, 0) != "#1,500" || SpotText(0, 1204) != "" || SpotText(-1, 0) != "...")
+        Fail("The place on the leaderboard");
+    if (SearchNote(0, "x") == "" || SearchNote(0, "") == SearchNote(0, "x") || SearchNote(kSearchResults, "") != ""
+        || SearchNote(kSearchResults + 3, "").findFirst("3 more") < 0)
+        Fail("What the search says");
+    ToggleRun(5);
+    ToggleRun(6);
+    ToggleRun(5);
+    if (runsToggled.length() != 1 || runsToggled[0] != 6) Fail("Opening and closing a run");
+    MapView view;
+    view.run = 8;
+    mapViews.insertLast(view);
+    if (ViewOf(array<uint> = {7, 8}) !is view || ViewOf(array<uint> = {7}) !is null) Fail("A map card's view is found by any of its runs");
+    const array<uint> none;
+    if (PageBefore(none, 0) != 0) Fail("The page before the first");
 }
 
 void LongMap(double seconds, int wantFps, int wantHeight, const string &in what)

@@ -40,6 +40,7 @@ std::map<uint64_t, HeldTry> gHeldTries;         // by job
 std::set<uint64_t> gBeingSaved;                 // sources SaveHeld is writing
 std::set<uint64_t> gBeingDeleted;               // sources and jobs marked as deleted, until their files are gone
 std::map<std::string, KeepSizes> gKeepSizes;    // by plugin
+std::map<std::string, SlowerSource> gSlowerSource;
 std::map<std::string, RunPolicy> gRunPolicies;  // by plugin, once it has said (SetRunPolicy)
 std::set<std::string> gSingleFolder;            // the plugins whose recordings go straight into the output folder
 // Where a plugin's files in `folder` were last asked to be (MoveFiles). Kept in the history's file: what could not be moved
@@ -62,6 +63,7 @@ bool gBusy = false;
 std::set<uint64_t> gPaused;                     // those the player paused: Job::paused
 std::set<uint64_t> gHeldBack;                   // Job::held: they don't start as long as there is a paused one
 bool gClosing = false;                          // StopForClosing: nothing starts
+std::set<uint64_t> gToCancel, gDropped;         // CancelSlower: jobs under way that are to stop for good, and sources that may go
 std::set<uint64_t> gStanding, gGiveUp;          // the jobs in Turn::GiveWay, and those of them that are to give up their try
 
 std::wstring FilePath() { return hostlog::DataDir() + L"\\recordings.json"; }
@@ -220,7 +222,8 @@ void WriteFileLocked() {
                 Name(s.achievement) + "\",\"rank\":" + std::to_string(s.rank) +
                 (s.board.empty() ? "" : ",\"board\":" + Quote(s.board)) +
                 (s.frames ? ",\"frames\":" + std::to_string(s.frames) + ",\"dropped\":" + std::to_string(s.dropped) : "") +
-                (s.daily.empty() ? "" : ",\"daily\":" + Quote(s.daily)) + (s.keep ? ",\"keep\":1" : "") + (s.clip ? ",\"clip\":1" : "") + (s.countdown < 0 ? "" : ",\"countdown\":" + std::to_string(s.countdown)) +
+                (s.map.empty() ? "" : ",\"map\":" + Quote(s.map)) + (s.daily.empty() ? "" : ",\"daily\":" + Quote(s.daily)) +
+                (s.locked ? ",\"locked\":1" : "") + (s.keep ? ",\"keep\":1" : "") + (s.clip ? ",\"clip\":1" : "") + (s.countdown < 0 ? "" : ",\"countdown\":" + std::to_string(s.countdown)) +
                 ",\"options\":" + Write(s.options) + "}";
     }
     text += "],\"reencodes\":[";
@@ -229,7 +232,8 @@ void WriteFileLocked() {
                 std::to_string(j.source) + ",\"state\":\"" + Name(j.state) + "\",\"outputs\":" + List(j.outputs) +
                 ",\"bytes\":" + std::to_string(j.outputBytes) + ",\"error\":" + Quote(j.error) + ",\"parts\":" +
                 std::to_string(j.parts) + ",\"partsDone\":" + List(j.partsDone) + ",\"tries\":" + Write(j.tries) +
-                ",\"sooner\":" + std::to_string(j.sooner) + (j.paused ? ",\"paused\":1" : "") + (j.held ? ",\"held\":1" : "") + ",\"crashes\":" +
+                ",\"sooner\":" + std::to_string(j.sooner) + (j.paused ? ",\"paused\":1" : "") + (j.held ? ",\"held\":1" : "") +
+                (j.asked ? ",\"asked\":1" : "") + (j.locked ? ",\"locked\":1" : "") + ",\"crashes\":" +
                 std::to_string(j.crashes) + ",\"options\":" + Write(j.options) + "}";
     text += "],\"layouts\":[";
     for (const auto& [plugin, layout] : gLayouts)
@@ -301,6 +305,8 @@ void LoadLocked() {
             s.keep = Number(v, "keep") != 0;
             s.daily = v.Str("daily");
             s.clip = Number(v, "clip") != 0;
+            s.locked = Number(v, "locked") != 0;
+            s.map = v.Str("map");
             s.frames = Number(v, "frames");
             s.dropped = Number(v, "dropped");
             const std::string state = v.Str("state");
@@ -325,6 +331,8 @@ void LoadLocked() {
             j.crashes = static_cast<unsigned>(Number(v, "crashes"));
             j.paused = Number(v, "paused") != 0;
             j.held = Number(v, "held") != 0;
+            j.asked = Number(v, "asked") != 0;
+            j.locked = Number(v, "locked") != 0;
             j.options = ReadOptions(v.Get("options"));
             const std::string state = v.Str("state");
             j.state = state == "finished" ? JobState::Finished : state == "failed" ? JobState::Failed : JobState::Queued;
@@ -371,8 +379,8 @@ bool Unended(const Job& j) { return j.state == JobState::Queued || j.state == Jo
 void ForgetOldestLocked() {
     for (auto it = gSources.begin(); gSources.size() > kMostSources && it != gSources.end();) {
         const uint64_t id = it->id;
-        const bool busy = it->state == SourceState::Saving || it->state == SourceState::Memory ||
-                          std::any_of(gJobs.begin(), gJobs.end(), [&](const Job& j) { return j.source == id && Unended(j); });
+        const bool busy = it->state == SourceState::Saving || it->state == SourceState::Memory || it->locked ||
+                          std::any_of(gJobs.begin(), gJobs.end(), [&](const Job& j) { return j.source == id && (Unended(j) || j.locked); });
         if (busy) {
             ++it;
             continue;
@@ -778,6 +786,7 @@ uint64_t AddSource(const std::string& plugin, const Clip& clip, const Options& o
     DropIntro(s.id);            // (one left from a history that was started anew)
     s.plugin = plugin;
     s.track = clip.track;
+    s.map = clip.map;
     DropPreviews(s.id);         // (ones left from a history that was started anew)
     s.time = clip.time;
     s.recordedAt = static_cast<int64_t>(std::time(nullptr));
@@ -823,7 +832,7 @@ void SourceRemoved(uint64_t source) {
     DropIntro(source);
     ChangedLocked();
 }
-uint64_t AddJob(uint64_t source, const Options& options) {
+uint64_t AddJob(uint64_t source, const Options& options, bool asked) {
     uint64_t id = 0;
     {
         std::lock_guard lock(gLock);
@@ -832,6 +841,7 @@ uint64_t AddJob(uint64_t source, const Options& options) {
         j.id = id = ++gLastId;
         j.source = source;
         j.options = options;
+        j.asked = asked;
         // The options are as old as the recording (or, for a retry, the failed re-encode): what was said since counts.
         if (const Source* s = SourceAt(source))
             if (const auto said = gRunPolicies.find(s->plugin); said != gRunPolicies.end())
@@ -948,6 +958,14 @@ void JobEnded(uint64_t job, bool ok, const std::vector<std::wstring>& outputs, c
                 Moves moves;
                 PlaceLocked(*s, layout->second, moves);
             }
+        // Behind the others of its recording that ended, which may have been asked for after it.
+        auto to = gJobs.begin() + (j - gJobs.data());
+        const uint64_t source = j->source;
+        for (auto it = to + 1; it != gJobs.end(); ++it)
+            if (it->source == source && !Unended(*it)) {
+                std::rotate(to, to + 1, it + 1);
+                to = it;
+            }
         ChangedLocked();
     }
 }
@@ -977,15 +995,19 @@ std::vector<Source> Sources(const std::string& plugin) {
         if (it->plugin == plugin) list.push_back(*it);
     return list;
 }
+namespace {
+bool ShownLocked(const Source& s) {
+    return (s.state != SourceState::Removed && s.state != SourceState::Lost) ||
+           std::any_of(gJobs.begin(), gJobs.end(), [&](const Job& j) { return j.source == s.id && (Unended(j) || !j.there.empty()); });
+}
+}
 std::vector<uint64_t> WithFiles(const std::string& plugin) {
     std::lock_guard lock(gLock);
     LoadLocked();
     std::vector<uint64_t> list;
     for (auto it = gSources.rbegin(); it != gSources.rend(); ++it) {
         if (it->plugin != plugin) continue;
-        const bool own = it->state != SourceState::Removed && it->state != SourceState::Lost;
-        if (own || std::any_of(gJobs.begin(), gJobs.end(), [&](const Job& j) { return j.source == it->id && (Unended(j) || !j.there.empty()); }))
-            list.push_back(it->id);
+        if (ShownLocked(*it)) list.push_back(it->id);
     }
     return list;
 }
@@ -995,6 +1017,11 @@ std::vector<Job> Jobs(uint64_t source) {
     std::vector<Job> list;
     for (const auto& j : gJobs)
         if (j.source == source) list.push_back(j);
+    std::stable_sort(list.begin(), list.end(), [](const Job& a, const Job& b) {
+        const auto place = [](const Job& j) { return j.state == JobState::Running ? 1 : j.state == JobState::Queued ? 2 : 0; };
+        if (place(a) != place(b)) return place(a) < place(b);
+        return place(a) == 2 && a.sooner != b.sooner ? a.sooner > b.sooner : place(a) == 2 && a.id < b.id;
+    });
     return list;
 }
 void Changed() { ++gVersion; }
@@ -1023,6 +1050,141 @@ unsigned Version() {
         }
     }
     return gVersion;
+}
+
+// --- maps ------------------------------------------------------------------------------------------------------------------
+std::string MapId(const std::string& key) {
+    constexpr size_t kPrefix = 7;       // "custom:"
+    if (key.rfind("custom:", 0) != 0) return key;
+    const size_t end = key.find(':', kPrefix);
+    const bool workshop = end != std::string::npos && end > kPrefix && key.find_first_not_of("0123456789", kPrefix) == end;
+    return workshop ? key.substr(0, end) : key;
+}
+namespace {
+// Whether a run has a time that was a personal best, so that it can be its map's best.
+bool Counts(const Source& s) { return s.time > 0 && s.achievement != Achievement::None; }
+bool Faster(const Source& a, const Source& b) {
+    if (Counts(a) != Counts(b)) return Counts(a);
+    return Counts(a) && a.time != b.time ? a.time < b.time : a.id > b.id;
+}
+// Which map every run of `plugin` is on: MapId, or for a run without a map that of the only one known by its name, else the name.
+std::map<uint64_t, std::string> MapsLocked(const std::string& plugin) {
+    std::map<std::string, std::set<std::string>> named;
+    for (const Source& s : gSources)
+        if (s.plugin == plugin && !s.map.empty()) named[s.track].insert(MapId(s.map));
+    std::map<uint64_t, std::string> maps;
+    for (const Source& s : gSources) {
+        if (s.plugin != plugin) continue;
+        const auto known = named.find(s.track);
+        maps[s.id] = !s.map.empty() ? MapId(s.map) : known != named.end() && known->second.size() == 1 ? *known->second.begin() : "name:" + s.track;
+    }
+    return maps;
+}
+std::wstring Lower(const std::string& text) {
+    std::wstring wide = Wide(text);
+    CharLowerBuffW(wide.data(), static_cast<DWORD>(wide.size()));
+    return wide;
+}
+}
+std::vector<uint64_t> Maps(const std::string& plugin, const std::string& search) {
+    const std::wstring wanted = Lower(search);
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    const auto maps = MapsLocked(plugin);
+    std::map<std::string, size_t> at;
+    std::vector<const Source*> best;
+    for (auto it = gSources.rbegin(); it != gSources.rend(); ++it) {
+        if (it->plugin != plugin || !ShownLocked(*it) || Lower(it->track).find(wanted) == std::wstring::npos) continue;
+        const auto [entry, first] = at.emplace(maps.at(it->id), best.size());
+        if (first) best.push_back(&*it);
+        else if (Faster(*it, *best[entry->second])) best[entry->second] = &*it;
+    }
+    std::vector<uint64_t> list;
+    for (const Source* s : best) list.push_back(s->id);
+    return list;
+}
+std::vector<uint64_t> RunsOfMap(uint64_t source) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    const Source* one = SourceAt(source);
+    if (!one) return {};
+    const auto maps = MapsLocked(one->plugin);
+    std::vector<const Source*> runs;
+    for (auto it = gSources.rbegin(); it != gSources.rend(); ++it)
+        if (it->plugin == one->plugin && maps.at(it->id) == maps.at(source) && ShownLocked(*it)) runs.push_back(&*it);
+    const auto best = std::min_element(runs.begin(), runs.end(), [](const Source* a, const Source* b) { return Faster(*a, *b); });
+    if (best != runs.end()) std::rotate(runs.begin(), best, best + 1);
+    std::vector<uint64_t> list;
+    for (const Source* s : runs) list.push_back(s->id);
+    return list;
+}
+namespace {
+// The first of the runs on the map of `source`, newest first, for which `of` gives anything.
+template <typename Of>
+std::string OnMap(uint64_t source, Of of) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    const Source* one = SourceAt(source);
+    if (!one) return {};
+    if (const std::string own = of(*one); !own.empty()) return own;
+    const auto maps = MapsLocked(one->plugin);
+    for (auto it = gSources.rbegin(); it != gSources.rend(); ++it)
+        if (it->plugin == one->plugin && maps.at(it->id) == maps.at(source))
+            if (const std::string found = of(*it); !found.empty()) return found;
+    return {};
+}
+}
+std::string MapKey(uint64_t source) { return OnMap(source, [](const Source& s) { return s.map; }); }
+std::string MapBoard(uint64_t source) { return OnMap(source, [](const Source& s) { return s.daily.empty() ? s.board : std::string(); }); }
+std::vector<Unknown> UnknownMaps(const std::string& plugin) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    const auto maps = MapsLocked(plugin);
+    std::map<std::string, Unknown> found;
+    for (const Source& s : gSources) {
+        if (s.plugin != plugin || maps.at(s.id).rfind("name:", 0) != 0 || !ShownLocked(s) || !Counts(s)) continue;
+        Unknown& u = found[s.track];
+        if (!u.source || s.time < u.best) u = {s.track, s.time, s.id};
+    }
+    std::vector<Unknown> list;
+    for (auto& [track, u] : found) list.push_back(std::move(u));
+    return list;
+}
+void SetMap(uint64_t source, const std::string& key) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    const Source* one = SourceAt(source);
+    if (!one || key.empty()) return;
+    const std::string plugin = one->plugin, track = one->track;
+    bool changed = false;
+    for (Source& s : gSources)
+        if (s.plugin == plugin && s.track == track && s.map.empty()) {
+            s.map = key;
+            changed = true;
+        }
+    if (changed) ChangedLocked();
+}
+void NoteMap(const std::string& key, const std::string& track, double best, const std::string& board) {
+    if (key.empty() || track.empty()) return;
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    // (written with three decimals by earlier versions, which can be a little less than the time was)
+    constexpr double kRounding = 0.001;
+    const bool other = std::any_of(gSources.begin(), gSources.end(), [&](const Source& s) {
+        return s.map.empty() && s.track == track && Counts(s) && (best <= 0 || s.time < best - kRounding);
+    });
+    bool changed = false;
+    for (Source& s : gSources) {
+        if (s.map.empty() && s.track == track && !other) {
+            s.map = key;
+            changed = true;
+        }
+        if (!board.empty() && s.board.empty() && s.daily.empty() && !s.map.empty() && MapId(s.map) == MapId(key)) {
+            s.board = board;
+            changed = true;
+        }
+    }
+    if (changed) ChangedLocked();
 }
 
 // --- where the files are ---------------------------------------------------------------------------------------------------
@@ -1104,13 +1266,49 @@ bool MayDelete(uint64_t source) {
     std::lock_guard lock(gLock);
     LoadLocked();
     const Source* s = SourceAt(source);
-    if (!s || s->keep) return false;
+    if (!s || s->keep || s->locked) return false;
     const auto sizes = gKeepSizes.find(s->plugin);
     if (sizes == gKeepSizes.end()) return true;
     const KeepSizes& largest = sizes->second;
     return s->bytes > largest[std::min(static_cast<size_t>(s->achievement), largest.size() - 1)];
 }
 
+SlowerSource SlowerSourceLocked(const std::string& plugin) {
+    const auto set = gSlowerSource.find(plugin);
+    return set == gSlowerSource.end() ? SlowerSource::Rules : set->second;
+}
+void SetSlowerSource(const std::string& plugin, SlowerSource what) {
+    std::lock_guard lock(gLock);
+    gSlowerSource[plugin] = what;
+}
+bool MayDrop(uint64_t source) {
+    {
+        std::lock_guard lock(gLock);
+        LoadLocked();
+        const Source* s = SourceAt(source);
+        if (!s) return false;
+        const SlowerSource what = SlowerSourceLocked(s->plugin);
+        if (what != SlowerSource::Rules) return what == SlowerSource::Delete && !s->keep && !s->locked;
+    }
+    return MayDelete(source);
+}
+
+bool SetLocked(uint64_t id, bool locked) {
+    std::lock_guard lock(gLock);
+    LoadLocked();
+    Source* s = SourceAt(id);
+    Job* j = s ? nullptr : JobAt(id);
+    if (!s && !j) return false;
+    bool& now = s ? s->locked : j->locked;
+    if (now == locked) return true;
+    now = locked;
+    if (j && locked) {
+        std::lock_guard queue(gQueueLock);
+        if (gToCancel.erase(id) && Current().stop == id && !j->paused) Current().stop = 0;      // just in time
+    }
+    ChangedLocked();
+    return true;
+}
 void Keep(uint64_t source) {
     std::lock_guard lock(gLock);
     LoadLocked();
@@ -1230,6 +1428,7 @@ Turn::~Turn() {
             gPaused.erase(job_);
             gHeldBack.erase(job_);
         }
+        gToCancel.erase(job_);
         if (has_) {
             gBusy = false;
             Current().job = 0;
@@ -1245,7 +1444,7 @@ bool Turn::GiveWay() {
     {
         std::scoped_lock lock(gLock, gQueueLock);
         Job* j = JobAt(job_);
-        if (!j) return false;               // cancelled
+        if (!j || gToCancel.count(job_)) return false;      // cancelled
         if (now.stop != job_) return true;  // the player thought better of it
         started = j->state == JobState::Running;
         paused = j->paused;
@@ -1296,6 +1495,7 @@ bool MarkDeleted(uint64_t source, std::string& error) {
     LoadLocked();
     Source* s = SourceAt(source);
     if (!s || s->state != SourceState::Disk) error = "The source recording is not on disk";
+    else if (s->locked) error = "This source recording is locked";
     else if (std::any_of(gJobs.begin(), gJobs.end(), [&](const Job& j) { return j.source == source && Unended(j); }))
         error = "A re-encode still needs this source recording";
     if (!error.empty()) return false;
@@ -1341,6 +1541,7 @@ bool MarkJobDeleted(uint64_t job, std::string& error) {
     Job* j = JobAt(job);
     if (!j || j->there.empty()) error = "The re-encode is not on disk";
     else if (Unended(*j)) error = "The re-encode is not done yet";
+    else if (j->locked) error = "This re-encode is locked";
     if (!error.empty()) return false;
     gBeingDeleted.insert(job);
     j->there.clear();
@@ -1400,6 +1601,27 @@ void SkipQueue(uint64_t job) {
     }
     gQueueMoved.notify_all();
 }
+namespace {
+// Takes a re-encode out of the queue and the history; the parts it had finished are the caller's to delete. Under both locks.
+std::vector<std::wstring> EraseLocked(uint64_t job) {
+    const Job* j = JobAt(job);
+    if (!j) return {};
+    std::vector<std::wstring> parts = j->partsDone;
+    gJobs.erase(gJobs.begin() + (j - gJobs.data()));
+    gLeftOver.erase(job);
+    gHeldTries.erase(job);
+    gWaiting.erase(job);
+    gPaused.erase(job);
+    gHeldBack.erase(job);
+    gToCancel.erase(job);
+    if (Current().job == job) Current().stop = job;     // its turn has come, and it waits for a race to end
+    ChangedLocked();
+    return parts;
+}
+void DeleteParts(const std::vector<std::wstring>& parts) {
+    for (const auto& file : parts) DeleteFileW(file.c_str());
+}
+}
 bool Cancel(uint64_t job, std::string& error) {
     std::vector<std::wstring> parts;
     {
@@ -1410,23 +1632,67 @@ bool Cancel(uint64_t job, std::string& error) {
             error = "The re-encode is not waiting in the queue any more";
             return false;
         }
-        parts = j->partsDone;
-        gJobs.erase(gJobs.begin() + (j - gJobs.data()));
-        gLeftOver.erase(job);
-        gHeldTries.erase(job);
-        gWaiting.erase(job);
-        gPaused.erase(job);
-        gHeldBack.erase(job);
-        if (Current().job == job) Current().stop = job;     // its turn has come, and it waits for a race to end
-        ChangedLocked();
+        if (j->locked) {
+            error = "This re-encode is locked";
+            return false;
+        }
+        parts = EraseLocked(job);
     }
     gQueueMoved.notify_all();
-    for (const auto& file : parts) DeleteFileW(file.c_str());
+    DeleteParts(parts);
     return true;
 }
 bool Cancelled(uint64_t job) {
-    std::lock_guard lock(gLock);
-    return !JobAt(job);
+    std::vector<std::wstring> parts;
+    {
+        std::scoped_lock lock(gLock, gQueueLock);
+        if (!gToCancel.count(job)) return !JobAt(job);
+        parts = EraseLocked(job);
+    }
+    gQueueMoved.notify_all();
+    DeleteParts(parts);
+    return true;
+}
+void CancelSlower(uint64_t source) {
+    std::vector<std::wstring> parts;
+    unsigned cancelled = 0;
+    std::string track;
+    {
+        std::scoped_lock lock(gLock, gQueueLock);
+        const Source* best = SourceAt(source);
+        if (!best || !Counts(*best)) return;
+        track = best->track;
+        const auto maps = MapsLocked(best->plugin);
+        std::vector<uint64_t> slower;
+        for (const Job& j : gJobs) {
+            const Source* s = SourceAt(j.source);
+            if (!s || !Unended(j) || j.locked || j.asked || s->clip || s->plugin != best->plugin || maps.at(s->id) != maps.at(source)) continue;
+            if (!Counts(*s) || s->time <= best->time || (!s->board.empty() && !best->board.empty() && s->board != best->board)) continue;
+            if (s->daily.empty() != best->daily.empty()) continue;          // (a Daily challenge has bests of its own)
+            slower.push_back(j.id);
+        }
+        for (const uint64_t id : slower) {
+            const Job* j = JobAt(id);
+            if (j->state == JobState::Running && Current().job != id) continue;     // not in the queue (SkipQueue)
+            if (j->options.deleteOriginal || SlowerSourceLocked(best->plugin) == SlowerSource::Delete) gDropped.insert(j->source);
+            ++cancelled;
+            if (j->state == JobState::Running) {
+                gToCancel.insert(id);
+                Current().stop = id;
+                continue;
+            }
+            const auto done = EraseLocked(id);
+            parts.insert(parts.end(), done.begin(), done.end());
+        }
+    }
+    if (!cancelled) return;
+    gQueueMoved.notify_all();
+    DeleteParts(parts);
+    hostlog::Write("info", "re-encoder", "A new personal best on " + track + ": " + std::to_string(cancelled) + " re-encode(s) of slower runs cancelled");
+}
+bool TakeDropped(uint64_t source) {
+    std::lock_guard lock(gQueueLock);
+    return gDropped.erase(source) != 0;
 }
 bool SwitchTo(uint64_t job, std::string& error) {
     {
@@ -1440,6 +1706,7 @@ bool SwitchTo(uint64_t job, std::string& error) {
         const uint64_t running = Current().job;
         j->paused = false;
         gPaused.erase(job);
+        gToCancel.erase(job);
         gHeldBack.clear();                                  // the player wants re-encodes to run again
         for (Job& other : gJobs) other.held = false;
         uint64_t top = 0;
@@ -1640,12 +1907,15 @@ void ReloadForTest() {
     gHeldTries.clear();
     gBeingSaved.clear();
     gKeepSizes.clear();
+    gSlowerSource.clear();
     gRunPolicies.clear();
     gSingleFolder.clear();
     gLayouts.clear();
     gWaiting.clear();
     gPaused.clear();
     gHeldBack.clear();
+    gToCancel.clear();
+    gDropped.clear();
     gClosing = gBusy = false;
 }
 }
