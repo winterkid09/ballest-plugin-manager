@@ -191,7 +191,9 @@ StopWatch gStopWatch;
 // The best time the game's profile holds for the track, in seconds; 0 when there is none. Workshop maps are kept by their
 // id, the player's own by name. The game's own tracks may be kept by their map's name instead of the one on screen
 // ("01"), which a custom map can have too: that name goes first.
+double DailyBest(const std::string& board);
 double PersonalBest(const race::Track& track) {
+    if (track.daily) return DailyBest(track.dailyBoard);
     static const std::string kCustom = "custom:", kOfficial = "map:";
     if (track.key.rfind(kCustom, 0) == 0)
         if (const uint64_t id = std::strtoull(track.key.c_str() + kCustom.size(), nullptr, 10)) return workshop::MyBest(id);
@@ -265,10 +267,70 @@ Cutoffs TopTen(std::vector<steam::Entry> entries) {
     for (const auto& entry : entries) cutoffs.board.push_back(entry.score);
     return cutoffs;
 }
+// The Daily challenge has a leaderboard of its own, on a map that also has its usual one. In a daily everything about places
+// and personal bests goes by the Daily's: the game's own record of the map would discard a run that wins the day.
+struct Daily {
+    bool on = false;
+    std::string board, date;            // race::Track's
+};
+Daily gDaily;                           // the attempt's, as it was when it began
+// The Steam handle of the leaderboard the current track is raced on: the Daily's, found by its name, or the map's. 0 while
+// it isn't known; the map's never stands in for the Daily's.
+constexpr double kFindBoardSeconds = 2, kAskBoardSeconds = 10;
+struct FoundBoard {
+    std::string name;
+    uint64_t handle = 0;
+    double askedAt = 0;
+};
+FoundBoard gDailyBoard;
+uint64_t BoardHandle() {
+    const auto& track = race::CurrentTrack();
+    if (!track.daily) return ghosts::ActiveLeaderboardReady() ? ghosts::ActiveLeaderboardHandle() : 0;
+    if (track.dailyBoard.empty()) return 0;
+    const double now = game::Seconds();
+    if (gDailyBoard.name == track.dailyBoard &&
+        (gDailyBoard.handle || (now >= gDailyBoard.askedAt && now - gDailyBoard.askedAt < kFindBoardSeconds))) return gDailyBoard.handle;
+    gDailyBoard = {track.dailyBoard, 0, now};
+    steam::FindLeaderboard(track.dailyBoard, [name = track.dailyBoard](uint64_t handle) {
+        if (handle && gDailyBoard.name == name) gDailyBoard.handle = handle;
+    });
+    return gDailyBoard.handle;
+}
+// The player's own time on a Daily's leaderboard, in its units; 0: none there yet.
+struct OwnTime {
+    std::string board;
+    int64_t score = 0;
+};
+OwnTime gOwnTime;
+std::string gAskedOwn;
+double gAskedOwnAt = 0;
+Fetch gOwnFetch = Fetch::None;                  // the attempt's: only a Daily's attempt asks
+std::map<std::string, int64_t> gDailyTimes;     // the best finish on each Daily seen here: Steam may not have it yet
+// The finish of the attempt in progress, once it is in gDailyTimes: what stood there before it.
+bool gFinishNoted = false, gUnreadTold = false;
+int64_t gDailyBefore = 0;
+bool gNoPB = false;                             // Judge discarded a Daily's finish because it is no PB there
+void AskOwnTime(uint64_t handle, const std::string& board, std::function<void(bool)> done) {
+    gAskedOwn = board;
+    gAskedOwnAt = game::Seconds();
+    steam::DownloadOwnEntry(handle, [board, done = std::move(done)](bool ok, std::vector<steam::Entry> entries) {
+        if (ok) gOwnTime = {board, entries.empty() ? 0 : entries.front().score};
+        done(ok);
+    });
+}
+int64_t Faster(int64_t a, int64_t b) { return a > 0 && b > 0 ? std::min(a, b) : std::max(a, b); }     // (0: none)
+// The player's best time in a Daily, in seconds; 0 when there is none or it isn't known (yet).
+double DailyBest(const std::string& board) {
+    const double now = game::Seconds();
+    if (gOwnTime.board != board && !(gAskedOwn == board && now >= gAskedOwnAt && now - gAskedOwnAt < kAskBoardSeconds))
+        if (const uint64_t handle = race::CurrentTrack().dailyBoard == board ? BoardHandle() : 0) AskOwnTime(handle, board, [](bool) {});
+    const auto seen = gDailyTimes.find(board);
+    return static_cast<double>(Faster(gOwnTime.board == board ? gOwnTime.score : 0, seen == gDailyTimes.end() ? 0 : seen->second)) /
+           kScoreUnitsPerSecond;
+}
 // Whether gKnownBoard is the current map's; asks for it when it isn't, at most every kAskBoardSeconds.
-constexpr double kAskBoardSeconds = 10;
 bool BoardKnown() {
-    const uint64_t handle = ghosts::ActiveLeaderboardReady() ? ghosts::ActiveLeaderboardHandle() : 0;
+    const uint64_t handle = BoardHandle();
     if (!handle) return false;
     if (gKnownBoard.handle == handle) return true;
     const double now = game::Seconds();
@@ -286,29 +348,37 @@ constexpr double kReuseFetchSeconds = 60;
 // How often a leaderboard that could not be read is asked again while the attempt goes on.
 constexpr double kRetryFetchSeconds = 2;
 void StartFetch() {
-    const uint64_t handle = ghosts::ActiveLeaderboardHandle();
+    const uint64_t handle = BoardHandle();
+    const auto underWay = [](Fetch fetch) { return fetch == Fetch::Ready || fetch == Fetch::Loading; };
     if (gSave != Save::WorldRecord && gSave != Save::Top10) {
         const double age = game::Seconds() - gFetchedAt;
         if (handle && handle == gFetchedBoard && age >= 0 && age < kReuseFetchSeconds &&
-            (gFetch == Fetch::Ready || gFetch == Fetch::Loading))
+            underWay(gFetch) && (!gDaily.on || underWay(gOwnFetch)))
             return;
     }
     ++gFetchId;
-    gFetch = Fetch::None;
+    gFetch = gOwnFetch = Fetch::None;
     gCutoffs = {};
     const bool limited = gStopRules.owner == gOwner &&
                          (gStopRules.limit == TimeLimit::WorldRecord || gStopRules.limit == TimeLimit::Top10);
     if (gSave != Save::WorldRecord && gSave != Save::Top10 && !limited && !history::HasKeepSizes(gPlugin) &&
-        !gIntros.count(gPlugin))
+        !gIntros.count(gPlugin) && !gDaily.on)
         return;
     gFetchedBoard = handle;
     gFetchedAt = game::Seconds();
     if (!handle) {
         gFetch = Fetch::Failed;
+        if (gDaily.on) gOwnFetch = Fetch::Failed;
         return;
     }
     gFetch = Fetch::Loading;
     const uint64_t id = gFetchId;
+    if (gDaily.on) {
+        gOwnFetch = Fetch::Loading;
+        AskOwnTime(handle, gDaily.board, [id](bool ok) {
+            if (id == gFetchId) gOwnFetch = ok ? Fetch::Ready : Fetch::Failed;
+        });
+    }
     steam::DownloadEntries(handle, 1, 10, [id, handle](bool ok, std::vector<steam::Entry> entries) {
         if (id != gFetchId) return;
         if (!ok) {
@@ -486,6 +556,8 @@ std::string CriterionText() {
     const double limit = CriterionSeconds(gSave, gCutoffs, gFetch == Fetch::Ready, 0);
     return SaveName(gSave) + (limit > 0 ? ", under " + ClockText(limit) : std::string());
 }
+// The player's best before this attempt, 0: none known. A Daily's is only asked for when the attempt begins.
+double BestBefore() { return gDaily.on ? DailyBest(gDaily.board) : gStopWatch.personalBest; }
 // ... and when the attempt that begins is discarded early: "; discarded early when the timer passes 0:57.000 (PB), ...".
 std::string StopRulesText() {
     const StopRules& rules = gStopRules;
@@ -493,7 +565,7 @@ std::string StopRulesText() {
     std::string text;
     const auto add = [&](const std::string& rule) { text += (text.empty() ? "; discarded early when " : ", ") + rule; };
     if (rules.limit != TimeLimit::Never) {
-        const double limit = TimeLimitSeconds(rules.limit, gCutoffs, gFetch == Fetch::Ready, gStopWatch.personalBest, gSave);
+        const double limit = TimeLimitSeconds(rules.limit, gCutoffs, gFetch == Fetch::Ready, BestBefore(), gSave);
         add("the timer passes " + (limit > 0 ? ClockText(limit) : std::string("a time not known yet")) + " (" + LimitName(rules.limit) + ")");
     }
     if (rules.pausedSeconds >= 0) add("paused" + DelayText(rules.pausedSeconds));
@@ -515,6 +587,7 @@ void NoteMissedFinish() {
     gFinishSeen = run;
     std::string why = gSkipped;
     const char* level = "warn";
+    gFetchedBoard = 0;          // its time may be on the leaderboard now: the next attempt asks again
     {
         std::lock_guard lock(gCapture->mutex);
         if (gStoppedByRule) {
@@ -541,7 +614,7 @@ std::string StopReason() {
         return "in free-cam" + DelayText(rules.freeCamSeconds);
     if (rules.unfocusedSeconds >= 0 && Lasted(!game::InFront(), rules.unfocusedSeconds, gStopWatch.unfocusedSince))
         return "not focused" + DelayText(rules.unfocusedSeconds);
-    const double limit = TimeLimitSeconds(rules.limit, gCutoffs, gFetch == Fetch::Ready, gStopWatch.personalBest, gSave);
+    const double limit = TimeLimitSeconds(rules.limit, gCutoffs, gFetch == Fetch::Ready, BestBefore(), gSave);
     if (limit > 0 && race::Active() && race::RaceElapsed() > limit + kTimeLimitGrace)
         return "the timer passed " + ClockText(limit) + " (" + LimitName(rules.limit) + ")";
     return "";
@@ -582,16 +655,48 @@ Result Finished(double& elapsed) {
                        (eligible.ReturnBool() ? "yes" : "no") + (why.empty() ? "" : ", " + why));
         return Result::NotPB;
     }
+    // In a daily the game's word may be about the map: every finish is judged by the Daily's own leaderboard (Judge).
+    if (gDaily.on) return Result::PB;
     bool pb = false;
     if (!eng::ReadBool(ui, "NativeIsPersonalBest", &pb)) return Result::Error;
     return pb ? Result::PB : Result::NotPB;
 }
 
 enum class Verdict { Keep, Discard, Wait };
+// Whether a finish in a daily is the player's best there (Keep), by their own time on its leaderboard and the ones made since.
+// Without an answer it counts as one, unless a faster one was seen here: nothing is discarded because the call failed.
+Verdict JudgeDaily(double seconds, bool last) {
+    const int64_t score = std::max<int64_t>(1, std::llround(seconds * kScoreUnitsPerSecond));
+    if (!gFinishNoted) {
+        gFinishNoted = true;
+        gDailyBefore = 0;
+        if (!gDaily.board.empty()) {            // (one without a name can't be told from another day's)
+            int64_t& best = gDailyTimes[gDaily.board];
+            gDailyBefore = best;
+            best = Faster(best, score);
+        }
+    }
+    if (gDailyBefore > 0 && score > gDailyBefore) return Verdict::Discard;
+    if (gOwnFetch == Fetch::Loading && !last) return Verdict::Wait;
+    if (gOwnFetch != Fetch::Ready) {
+        if (!std::exchange(gUnreadTold, true))
+            hostlog::Write("warn", gPlugin.empty() ? "recording" : gPlugin,
+                           "your time on the Daily's leaderboard could not be read; this run counts as a PB there");
+        return Verdict::Keep;
+    }
+    // (An equal time is this very finish, should Steam have had it before it answered.)
+    return gOwnTime.board == gDaily.board && gOwnTime.score > 0 && score > gOwnTime.score ? Verdict::Discard : Verdict::Keep;
+}
 // Whether a finished PB (its map's medals in gKeptMedals) is one the chosen save criterion keeps; Wait while the
 // leaderboard's cutoffs are still coming, unless this is the `last` chance to tell. WR and Top 10 without the leaderboard
 // go by the author medal's time instead, and on a map that has none every PB is kept.
 Verdict Judge(double seconds, bool last) {
+    gNoPB = false;
+    if (gDaily.on) {
+        const Verdict best = JudgeDaily(seconds, last);
+        gNoPB = best == Verdict::Discard;
+        if (best != Verdict::Keep) return best;
+    }
     if (gSave == Save::WorldRecord || gSave == Save::Top10) {
         if (gFetch == Fetch::Loading && !last) return Verdict::Wait;
         if (gFetch != Fetch::Ready) {
@@ -618,6 +723,7 @@ Verdict Judge(double seconds, bool last) {
 }
 // The log's line for a PB that the output criteria doesn't keep.
 std::string NotKeptText(double seconds) {
+    if (gNoPB) return "Attempt discarded: finished in " + ExactTime(seconds) + ", which is no PB in the Daily challenge";
     return "Attempt discarded: finished in " + ExactTime(seconds) + ", a PB, but not one the output criteria keeps (" + CriterionText() + ")";
 }
 // Ends the attempt in progress when something else is taking it away (the track changed, a new attempt began, the
@@ -1101,7 +1207,7 @@ void Frame() {
                 gUndecided = elapsed;
                 gKeptMedals = MedalCutoffs();
                 gKeptIntro = introparts::Now();
-                gKeptBoard = ghosts::ActiveLeaderboardName();
+                gKeptBoard = gDaily.on ? gDaily.board : ghosts::ActiveLeaderboardName();
             }
             const bool last = game::Seconds() - gFinishAt > kResultSeconds;
             const Verdict verdict = result == Result::PB ? Judge(elapsed, last) : Verdict::Discard;
@@ -1132,9 +1238,15 @@ void Frame() {
             gActive.clockAt = CaptureClock() - std::llround(elapsed * 10000000);
     }
     if (gActive.id) {
+        // The game said only now that this is the Daily (or which leaderboard it has).
+        if (const auto& track = race::CurrentTrack(); track.daily && (!gDaily.on || gDaily.board != track.dailyBoard)) {
+            gDaily = {true, track.dailyBoard, track.dailyDate};
+            gActive.daily = gDaily.date;
+            StartFetch();
+        }
         // Failed for now: the game may not have had the map's leaderboard yet, or the connection was gone for a moment.
         const double asked = game::Seconds() - gFetchedAt;
-        if (gFetch == Fetch::Failed && (asked < 0 || asked >= kRetryFetchSeconds)) StartFetch();
+        if ((gFetch == Fetch::Failed || gOwnFetch == Fetch::Failed) && (asked < 0 || asked >= kRetryFetchSeconds)) StartFetch();
         const std::string why = StopReason();
         if (!why.empty()) {
             End(false, 0, "Stopped recording the current run on " + gActive.track + " at " + ClockText(race::RaceElapsed()) + ": " + why);
@@ -1185,13 +1297,17 @@ void Frame() {
     if (!ParseSave(gAttempt.save, gSave)) gSave = Save::PersonalBest;
     gActive = {++gSerial, gAttempt.directory + L"\\.attempt-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
                std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(gSerial) +
-               (gAttempt.mp4 ? L".mp4" : L".mkv"), track.name, 0, {}};
+               (gAttempt.mp4 ? L".mp4" : L".mkv"), track.name, 0, {}, {}};
+    gDaily = {track.daily, track.dailyBoard, track.dailyDate};
+    gActive.daily = gDaily.date;
+    gFinishNoted = gUnreadTold = false;
     if (const double expected = ExpectedSeconds(gAttempt.save); expected > 0) gActive.expected = expected + kAroundRunSeconds;
     StartFetch();
-    gStopWatch = {race::Falls(), PersonalBest(track)};
+    gStopWatch = {race::Falls(), gDaily.on ? 0 : PersonalBest(track)};
     gCapture->error.clear();
     gLoggedError.clear();
-    hostlog::Write("info", "recorder", "Attempt " + std::to_string(gSerial) + " begins on " + track.name + ": " + DescribeRecording(gAttempt) +
+    hostlog::Write("info", "recorder", "Attempt " + std::to_string(gSerial) + " begins on " + track.name +
+                                           (gDaily.on ? " (Daily challenge of " + gDaily.date + ")" : std::string()) + ": " + DescribeRecording(gAttempt) +
                                            "; kept if it is a PB (output criteria: " + CriterionText() + ")" + StopRulesText());
     gCapture->commands.push_back({Command::Begin, gActive, false, CaptureClock()});
 }

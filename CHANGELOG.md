@@ -12,6 +12,8 @@ Shown in the game as 0.40.7.4.
 
 - The title card has the day of the run in its upper right corner, as 2026-12-28.
 - The title card says "Former WR" for a world record that has been beaten by the time the re-encode starts.
+- The title card of a run in the Daily challenge has a calendar icon before the map's name.
+- `Recording::HistoryDaily`: the day of the Daily challenge a recorded run was raced in.
 
 ### Changed
 
@@ -19,6 +21,12 @@ Shown in the game as 0.40.7.4.
 - Based on the stock plugin manager 0.40.7 (was 0.40.2). From its changes: a custom ball finishes at the same moment as the
   game's own, and is no longer left charred after the laser. The race's own ghost comes back after a plugin's playback, also
   with the game's update of December 29. Looking up thousands of pieces in the editor is fast.
+
+### Fixed
+
+- In a Daily challenge, WR, Top 10 and PB go by the Daily's own leaderboard for the output criteria, the stop rules and the
+  sizes of kept sources. They could go by the map's usual leaderboard and personal best, which discarded a run that was good
+  only in the Daily.
 
 ## [1.0.0-beta.3] - 2026-12-30
 

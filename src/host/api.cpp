@@ -1481,6 +1481,10 @@ int RecordingHistoryRank(unsigned id) {
     history::Source source;
     return OwnSource(id, source) ? source.rank : 0;
 }
+std::string RecordingHistoryDaily(unsigned id) {
+    history::Source source;
+    return OwnSource(id, source) ? source.daily : "";
+}
 std::string RecordingHistoryPreview(unsigned id) {
     history::Source source;
     return OwnSource(id, source) ? history::Utf8(history::Preview(id)) : "";
@@ -1681,6 +1685,7 @@ void RegisterRecording() {
            "string &out codec, string &out error)", asFUNCTION(RecordingHistorySource));
     Global("string HistoryAchievement(uint source)", asFUNCTION(RecordingHistoryAchievement));
     Global("int HistoryRank(uint source)", asFUNCTION(RecordingHistoryRank));
+    Global("string HistoryDaily(uint source)", asFUNCTION(RecordingHistoryDaily));
     Global("bool HistoryDropped(uint source, int &out dropped, int &out frames)", asFUNCTION(RecordingHistoryDropped));
     Global("void ShowHistoryFile(uint sourceOrReencode)", asFUNCTION(RecordingShowHistoryFile));
     Global("string TimeText(double seconds, bool exact = false)", asFUNCTION(RecordingTimeText));

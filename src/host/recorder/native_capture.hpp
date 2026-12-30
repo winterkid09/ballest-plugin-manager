@@ -101,6 +101,7 @@ struct Clip {
     std::string track;
     double time = 0;
     std::wstring target;
+    std::string daily;      // the day of the Daily challenge it was raced in ("2026-12-30", UTC), "" outside one
     uint64_t source = 0;    // its entry in the recorder's history (history.hpp), once it is kept
     Achievement achievement = Achievement::Unknown;
     int rank = 0;           // its place on the leaderboard, 1 to 10 for a world record or a top 10 place, else 0

@@ -27,6 +27,11 @@ bool Logged(const std::string& line) {
     return once;
 }
 std::string key = "map:test";
+bool daily = false, ownOk = true, ownSilent = false;    // a Daily challenge, on leaderboard 8, and the player's time there
+std::string dailyBoard = "ballest_v1_42_Daily_x";
+int64_t own = 0;                                        // 0: no entry
+uint64_t askedBoard = 0;                                // the leaderboard whose top ten was asked for last
+std::function<void()> answerOwn;                        // the silent request's answer
 double workshopBest = 0;                                // the profile's best for workshop item 42
 double clock = 0;                                       // the race clock
 std::vector<std::pair<std::string, double>> records;    // the profile's best times, by level name
@@ -95,7 +100,18 @@ bool InFront() { return fixture::inFront; }
 namespace steam {
 uint64_t OwnSteamId() { return 1; }
 std::string PersonaName(uint64_t) { return "Player"; }
-void DownloadEntries(uint64_t, int, int, std::function<void(bool, std::vector<Entry>)> done) {
+void FindLeaderboard(const std::string& name, std::function<void(uint64_t)> done) {
+    done(name == fixture::dailyBoard && !name.empty() && fixture::leaderboard ? 8 : 0);
+}
+void DownloadOwnEntry(uint64_t handle, std::function<void(bool, std::vector<Entry>)> done) {
+    assert(handle == 8);
+    std::vector<Entry> entries(fixture::own > 0 ? 1 : 0);
+    if (fixture::own > 0) entries[0].score = static_cast<int>(fixture::own);
+    fixture::answerOwn = [done, entries] { done(fixture::ownOk, entries); };
+    if (!fixture::ownSilent) fixture::answerOwn();
+}
+void DownloadEntries(uint64_t handle, int, int, std::function<void(bool, std::vector<Entry>)> done) {
+    fixture::askedBoard = handle;
     std::vector<Entry> entries;
     for (const int64_t score : fixture::board) {
         Entry entry;
@@ -127,6 +143,9 @@ bool RunTainted(std::string*) { return fixture::tainted; }
 const Track& CurrentTrack() {
     static Track track;
     track.key = fixture::key;
+    track.daily = fixture::daily;
+    track.dailyBoard = fixture::daily ? fixture::dailyBoard : "";
+    track.dailyDate = fixture::daily ? "2026-12-30" : "";
     track.name = "test";
     track.authorTime = fixture::author;
     track.goldTime = fixture::gold;
@@ -1231,6 +1250,160 @@ int main() {
     recording::Frame();
     assert(recording::gFetchId == asked + 2);
     std::puts("recording_test: what a kept run achieved: ok");
+
+    // A Daily challenge goes by its own leaderboard, for places and for personal bests, whatever the game says about the map.
+    {
+        const auto fresh = [] {
+            recording::gDailyTimes.clear();
+            recording::gOwnTime = {};
+            recording::gAskedOwn.clear();
+            recording::gDailyBoard = {};
+            recording::gKnownBoard = {};
+            recording::gFetch = recording::Fetch::None;
+            fixture::ownOk = true;
+            fixture::ownSilent = false;
+            fixture::own = 0;
+            fixture::daily = true;
+        };
+        const auto daily = [&](const char* save, std::vector<int64_t> board, int64_t own, bool mapPb, bool kept, Achievement achieved) {
+            fresh();
+            Start();
+            recording::gFetch = recording::Fetch::None;     // not Start's answer
+            recording::gCapture->options.save = save;
+            fixture::board = std::move(board);
+            fixture::own = own;
+            fixture::pb = mapPb;
+            Restart();
+            assert(fixture::askedBoard == 8);
+            recording::Frame();
+            fixture::seconds += recording::kResultsHoldSeconds;
+            recording::Frame();
+            const auto& commands = recording::gCapture->commands;
+            assert(commands.size() == 1 && commands.front().pb == kept);
+            assert(commands.front().clip.daily == "2026-12-30");
+            assert(!kept || commands.front().clip.board == fixture::dailyBoard);
+            assert(!kept || commands.front().clip.achievement == achieved);
+        };
+        // 12.345 s. The map's own best is faster (the game says no PB), but in the Daily it is one, and may win the day.
+        daily("pb", full, 1300000, false, true, Achievement::PersonalBest);
+        daily("pb", full, 0, false, true, Achievement::PersonalBest);
+        daily("wr", {1300000, 1400000}, 1400000, false, true, Achievement::WorldRecord);
+        daily("top10", {1000000, 1300000}, 1300000, false, true, Achievement::Top10);
+        daily("top10", full, 0, true, false, Achievement::None);
+        daily("wr", {1200000}, 0, true, false, Achievement::None);
+        // Slower than the player's time in the Daily: no PB there, whatever the game says.
+        daily("pb", full, 1200000, true, false, Achievement::None);
+        daily("wr", {1300000}, 1200000, true, false, Achievement::None);
+        // Steam already has this finish.
+        daily("pb", full, 1234500, true, true, Achievement::PersonalBest);
+        // Without the player's time there the run counts as a PB; one slower than a finish seen here doesn't.
+        const auto unread = [&](int64_t seen, bool silent, bool kept) {
+            fresh();
+            Start();
+            recording::gFetch = recording::Fetch::None;     // not Start's answer
+            recording::gCapture->options.save = "pb";
+            fixture::pb = false;
+            fixture::ownOk = false;
+            fixture::ownSilent = silent;
+            if (seen) recording::gDailyTimes[fixture::dailyBoard] = seen;
+            Restart();
+            recording::Frame();
+            if (silent && kept) {
+                assert(recording::gCapture->commands.empty() && recording::gHoldUntil < 0);     // it has some time to answer
+                fixture::seconds += recording::kResultSeconds + 0.1;
+            }
+            ExpectFinish(kept);
+        };
+        for (const bool silent : {false, true}) {
+            unread(0, silent, true);
+            unread(1300000, silent, true);
+            unread(1200000, silent, false);
+        }
+        // Restarted before the answer: judged there and then, and kept.
+        fresh();
+        Start();
+        recording::gFetch = recording::Fetch::None;     // not Start's answer
+        recording::gCapture->options.save = "pb";
+        fixture::pb = false;
+        fixture::ownSilent = true;
+        Restart();
+        recording::Frame();
+        const auto capture = recording::gCapture;
+        recording::RemoveOwner(1);
+        assert(capture->commands.size() == 1 && capture->commands.front().pb);
+        capture->finished = true;
+        recording::gRetiring.clear();
+        // The leaderboard has no name or can't be found: never the map's instead. WR falls back to the author time.
+        for (const bool named : {true, false}) {
+            fresh();
+            Start();
+            recording::gFetch = recording::Fetch::None;     // not Start's answer
+            const std::string name = fixture::dailyBoard;
+            if (!named) fixture::dailyBoard.clear();
+            fixture::leaderboard = !named;
+            recording::gDailyBoard = {};            // (Start found it)
+            fixture::askedBoard = 0;
+            recording::gCapture->options.save = "wr";
+            fixture::author = 13;
+            fixture::board = {100000};
+            Restart();
+            ExpectFinish(true);
+            assert(fixture::askedBoard == 0);
+            fixture::dailyBoard = name;
+        }
+        // The second finish of a day is held against the first one, although Steam's answer is from before it.
+        fresh();
+        Start();
+        recording::gFetch = recording::Fetch::None;     // not Start's answer
+        recording::gCapture->options.save = "pb";
+        Restart();
+        ExpectFinish(true);
+        const double first = fixture::elapsed;
+        fixture::elapsed = first + 1;
+        fixture::complete = false;
+        fixture::active = true;
+        fixture::acceptedAttempt = 1;
+        fixture::run = 1;
+        recording::gCapture->commands.clear();
+        recording::Frame();
+        recording::gCapture->commands.clear();
+        fixture::active = false;
+        fixture::complete = true;
+        recording::Frame();
+        assert(recording::gCapture->commands.size() == 1 && !recording::gCapture->commands.front().pb);
+        fixture::elapsed = first;
+        // The expected length and the time an attempt is discarded at are the Daily's too.
+        fresh();
+        Start();
+        recording::gFetch = recording::Fetch::None;     // not Start's answer
+        fixture::board = full;
+        fixture::own = 1500000;
+        recording::gOwnTime = {};                   // (Start asked before there was one)
+        recording::gAskedOwn.clear();
+        recording::gKnownBoard = {};
+        recording::gAskedBoard = 0;
+        fixture::records = {{"test", 11}};
+        assert(std::abs(recording::ExpectedSeconds("pb") - 15) < 1e-6 && std::abs(recording::StopTimeLimit("pb", "pb") - 15) < 1e-6);
+        assert(std::abs(recording::StopTimeLimit("wr", "pb") - 10) < 1e-6 && std::abs(recording::StopTimeLimit("save", "pb") - 15) < 1e-6);
+        fixture::daily = false;
+        assert(std::abs(recording::ExpectedSeconds("pb") - 11) < 1e-6);
+        // The game says it is the Daily only after the attempt began.
+        Start();
+        recording::gFetch = recording::Fetch::None;     // not Start's answer
+        fixture::run = 2;
+        fixture::complete = false;
+        fixture::active = true;
+        recording::Frame();
+        assert(recording::gActive.daily.empty());
+        fixture::daily = true;
+        recording::Frame();
+        assert(recording::gActive.daily == "2026-12-30" && fixture::askedBoard == 8);
+        fixture::daily = false;
+        fixture::records.clear();
+        recording::gFetch = recording::Fetch::None;
+        recording::gKnownBoard = {};
+    }
+    std::puts("recording_test: a Daily challenge goes by its own leaderboard: ok");
 
     // How long a kept run may get: the criterion's time, or the best one if that is faster; without either, a guess from
     // the slowest medal.

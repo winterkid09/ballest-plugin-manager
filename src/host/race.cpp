@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <set>
 #include <cmath>
 #include <cstdio>
@@ -217,7 +218,28 @@ struct GameIdentity {
     bool inDaily = false;               // bInDailyChallenge
     std::string dailyLevel;             // the daily's LevelDisplayName
     long long dailyId = 0;              // the daily's PublishedFileId (a string in the game's struct)
+    std::string dailyBoard;             // the daily's LeaderboardName: a Steam leaderboard of its own, not the map's
+    std::string dailyDate;              // the UTC day it started, "2026-12-30"
 };
+std::string Day(std::chrono::sys_days at) {
+    const std::chrono::year_month_day day{at};
+    char text[32];
+    std::snprintf(text, sizeof text, "%04d-%02u-%02u", static_cast<int>(day.year()), static_cast<unsigned>(day.month()), static_cast<unsigned>(day.day()));
+    return text;
+}
+// The day of a time in the game's own types: a DateTime (100 ns ticks since the year 1) or a text that starts with it.
+std::string DayOf(const uint8_t* value, const eng::Prop& prop) {
+    if (eng::KindOf(prop) == "StrProperty") {
+        const std::string text = eng::ReadFString(value);
+        return text.size() >= 10 && text[4] == '-' && text[7] == '-' ? text.substr(0, 10) : "";
+    }
+    int64_t ticks = 0;
+    if (prop.size != 8) return "";
+    std::memcpy(&ticks, value, sizeof ticks);
+    constexpr int64_t kTicksPerDay = 864000000000ll;
+    if (ticks < 730000 * kTicksPerDay || ticks > 1100000 * kTicksPerDay) return "";
+    return Day(std::chrono::sys_days{std::chrono::year{1} / 1 / 1} + std::chrono::days{ticks / kTicksPerDay});
+}
 GameIdentity ReadGameIdentity(Obj instance) {
     GameIdentity g;
     if (!instance) return g;
@@ -234,16 +256,35 @@ GameIdentity ReadGameIdentity(Obj instance) {
             const eng::Prop name = eng::FindProp(st, "LevelDisplayName"), id = eng::FindProp(st, "PublishedFileId");
             if (name) g.dailyLevel = eng::ReadFString(instance + p.offset + name.offset);
             if (id) g.dailyId = std::atoll(eng::ReadFString(instance + p.offset + id.offset).c_str());
+            if (const eng::Prop board = eng::FindProp(st, "LeaderboardName"); board && eng::KindOf(board) == "StrProperty")
+                g.dailyBoard = eng::ReadFString(instance + p.offset + board.offset);
+            if (const eng::Prop starts = eng::FindProp(st, "StartsAt")) g.dailyDate = DayOf(instance + p.offset + starts.offset, starts);
         }
+    // The leaderboard the race itself goes by: the daily's while in one, should the challenge not have named it.
+    if (const eng::Prop p = eng::FindProp(cls, "CurrentLeaderboardIdentity"); g.inDaily && g.dailyBoard.empty() && p)
+        if (Obj st = eng::StructOf(p))
+            if (const eng::Prop board = eng::FindProp(st, "LeaderboardName"); board && eng::KindOf(board) == "StrProperty")
+                if (const std::string name = eng::ReadFString(instance + p.offset + board.offset); name.find("_Daily_") != std::string::npos)
+                    g.dailyBoard = name;
     return g;
 }
 
 // The workshop item behind a map read without its workshop folder: the game's own identity for it, only when that
 // identity names this map (a stale identity from the last workshop map must never give a map of the player's own a
 // leaderboard), else 0.
-long long GameWorkshopId(const GameIdentity& g, const std::string& file, const std::string& title) {
-    auto names = [&](const std::string& level) { return !level.empty() && (level == file || level == title); };
-    if (g.inDaily && g.dailyId > 0 && names(g.dailyLevel)) return g.dailyId;
+// (Names without the spaces around them: the map "Eclipsed " was launched with its last one.)
+std::string Trimmed(const std::string& text) {
+    const size_t from = text.find_first_not_of(' ');
+    return from == std::string::npos ? "" : text.substr(from, text.find_last_not_of(' ') - from + 1);
+}
+// `bare`: launched by its name alone, without a folder. In a daily that is the daily, whatever it calls the level: the player's
+// own maps are launched from their file.
+long long GameWorkshopId(const GameIdentity& g, const std::string& file, const std::string& title, bool bare) {
+    auto names = [&](const std::string& level) {
+        const std::string name = Trimmed(level);
+        return !name.empty() && (name == Trimmed(file) || name == Trimmed(title));
+    };
+    if (g.inDaily && g.dailyId > 0 && (bare || names(g.dailyLevel))) return g.dailyId;
     if (g.ugcId > 0 && names(g.linkedLevel)) return g.ugcId;
     return 0;
 }
@@ -302,12 +343,13 @@ void ReadTrack() {
         }
         if (const size_t amp = file.find('&'); amp != std::string::npos) file = file.substr(amp + 1);
         if (const size_t dot = file.rfind('.'); dot != std::string::npos) file = file.substr(0, dot);
+        const GameIdentity g = ReadGameIdentity(instance);
         if (id == "local") {
             // Not in a workshop folder: the game may still be racing a workshop item (a daily). Its own identity says
             // which; the key and file are then the item's, as when it is raced from its workshop folder.
-            const GameIdentity g = ReadGameIdentity(instance);
             const std::string launched = path;
-            if (const long long item = GameWorkshopId(g, file, t.name)) {
+            const bool bare = slash == std::string::npos;
+            if (const long long item = GameWorkshopId(g, file, t.name, bare)) {
                 id = std::to_string(item);
                 std::string folder = steam::ItemFolder(static_cast<uint64_t>(item));
                 for (char& c : folder)
@@ -327,6 +369,23 @@ void ReadTrack() {
             }
         }
         t.key = file.empty() ? "" : "custom:" + id + ":" + file;
+        if (static std::string unknown; id == "local" && slash == std::string::npos && !file.empty() && unknown != file) {
+            unknown = file;
+            hostlog::Info("race: \"" + file + "\" was launched by its name alone, and the game doesn't say which workshop item it is: in the daily " +
+                          (g.inDaily ? "yes" : "no") + ", daily \"" + g.dailyLevel + "\" " + std::to_string(g.dailyId) + ", identity \"" + g.linkedLevel +
+                          "\" " + std::to_string(g.ugcId));
+        }
+        t.daily = g.inDaily && g.dailyId > 0 && id == std::to_string(g.dailyId);
+        t.dailyBoard = t.daily ? g.dailyBoard : "";
+        t.dailyDate = !t.daily ? "" : g.dailyDate.empty() ? Day(std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())) : g.dailyDate;
+        static std::string told;
+        if (const std::string now = t.key + "|" + g.dailyBoard + (t.daily ? "|1" : "|0"); g.inDaily && now != told) {
+            told = now;
+            hostlog::Info("race: the game is in the Daily challenge \"" + g.dailyLevel + "\" (workshop item " + std::to_string(g.dailyId) +
+                          ", " + (g.dailyDate.empty() ? "day unknown" : g.dailyDate) + ", leaderboard " +
+                          (g.dailyBoard.empty() ? "not named" : g.dailyBoard) + "); " +
+                          (t.daily ? "this map is it" : "this map isn't it: " + t.key));
+        }
         t.file = path;
         // The picture the game keeps beside the map ("<track>_<author>.jpg", measured in workshop folders; a local map
         // has one once it has been published).
@@ -338,7 +397,7 @@ void ReadTrack() {
     } else {
         t.key = "map:" + worldName;
     }
-    const bool changed = t.key != gTrack.key || t.name != gTrack.name || t.author != gTrack.author || t.authorTime != gTrack.authorTime;
+    const bool changed = t.key != gTrack.key || t.daily != gTrack.daily || t.name != gTrack.name || t.author != gTrack.author || t.authorTime != gTrack.authorTime;
     gTrack = t;
     // Read until the race has started: before that, the race UI can still show placeholders.
     gTrackDone = gActive && !t.key.empty() && !t.name.empty() && t.authorTime > 0;
@@ -1630,7 +1689,8 @@ std::string DescribeRun() {
     return std::string(buf) + " | upload guard " + (tainted ? "refuses (" + why + ")" : std::string("lets it through")) + " | finishes watched " + std::to_string(gFinishesWatched) + " live run " + std::to_string(gLiveRunId) +
            " finished run " + std::to_string(gFinishedRunId) + " | track " + gTrack.key + " target \"" +
            (target ? eng::ReadFString(instance + target.offset) : std::string()) + "\" identity \"" + g.linkedLevel + "\" " +
-           std::to_string(g.ugcId) + " daily " + std::to_string(g.inDaily) + " \"" + g.dailyLevel + "\" " + std::to_string(g.dailyId);
+           std::to_string(g.ugcId) + " daily " + std::to_string(g.inDaily) + " \"" + g.dailyLevel + "\" " + std::to_string(g.dailyId) +
+           " " + g.dailyDate + " board \"" + g.dailyBoard + "\"";
 }
 
 }  // namespace race

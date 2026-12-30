@@ -436,6 +436,14 @@ than 0.40.2.
 const int rank = Recording::HistoryRank(sources[0]);
 if (rank >= 2) window.AddImage("host:achievement-top10-" + rank + ".png", 20, 20);
 
+== Recording::HistoryDaily
+The day of the Daily challenge a recording's run was raced in, as `2026-12-30` (UTC). Empty for a run on the same map outside
+the Daily, when it isn't known (recorded by an older host) and for an id that is not this plugin's. The achievement and rank of
+such a run are the Daily's own leaderboard's. Requires a host newer than 0.40.7.
+--
+const string day = Recording::HistoryDaily(sources[0]);
+if (day != "") window.AddText("Daily challenge of " + day);
+
 == Recording::HistoryDropped
 How many frames are missing from a recording because the recorder came too late for them, and how many it would have with
 them. False when it isn't known (recorded by an older host) and for an id that is not this plugin's. A frame that repeats

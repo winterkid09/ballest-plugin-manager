@@ -45,7 +45,7 @@ double gSeenAt = 0;
 eng::Weak gTexture;                 // the picture of one of the game's own tracks
 
 std::string Player() { return steam::PersonaName(steam::OwnSteamId()); }
-std::string Signature(const race::Track& track) { return track.key + "\n" + track.name + "\n" + track.author; }
+std::string Signature(const race::Track& track) { return track.key + "\n" + track.name + "\n" + track.author + (track.daily ? "\ndaily" : ""); }
 
 // Draws with the game's canvas into a texture of width x height, black to begin with, and reads it back: blue, green,
 // red and alpha, a byte each. Empty if the game wouldn't.
@@ -333,6 +333,7 @@ void Gather(const race::Track& track) {
     parts->file = eng::Widen(PictureFile(track));
     if (parts->file.empty()) parts->picture = TexturePicture();
     parts->avatar = Avatar();
+    if (track.daily) ux::PictureBytes("achievement-daily-256.png", &parts->nameIcon, &parts->nameIconSize);
     Writing writing;
     writing.Add(track.name, L"Regular", parts->name);
     writing.Add("Ran By", L"Semilight", parts->ranBy);

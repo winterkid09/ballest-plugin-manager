@@ -727,7 +727,7 @@ void RegisterCore()
     Add("core", "Open full log", "Log::OpenFile", function() {
         return "SKIP: opens the player's external log viewer; checked by hand";
     });
-    Add("core", "Recording history", "Recording::HistoryVersion,Recording::HistorySources,Recording::HistoryReencodes,Recording::HistorySource,Recording::HistoryAchievement,Recording::HistoryRank,Recording::HistoryPreview,Recording::HistorySlides,Recording::HistoryReencode,Recording::HistorySettings,Recording::ReencodeProgress,Recording::Reencode,Recording::RetryReencode,Recording::ResumeReencodes,Recording::SaveSource,Recording::DeleteSource,Recording::DeleteReencode,Recording::CancelReencode,Recording::SwitchToReencode,Recording::PauseReencode,Recording::ReencodesBusy,Recording::ReencodeStoppedAt,Recording::KeepSources", function() {
+    Add("core", "Recording history", "Recording::HistoryVersion,Recording::HistorySources,Recording::HistoryReencodes,Recording::HistorySource,Recording::HistoryAchievement,Recording::HistoryRank,Recording::HistoryDaily,Recording::HistoryPreview,Recording::HistorySlides,Recording::HistoryReencode,Recording::HistorySettings,Recording::ReencodeProgress,Recording::Reencode,Recording::RetryReencode,Recording::ResumeReencodes,Recording::SaveSource,Recording::DeleteSource,Recording::DeleteReencode,Recording::CancelReencode,Recording::SwitchToReencode,Recording::PauseReencode,Recording::ReencodesBusy,Recording::ReencodeStoppedAt,Recording::KeepSources", function() {
         // This plugin never records, and another plugin's recordings are not its to see.
         if (Recording::HistoryVersion() == 0) return "Recording::HistoryVersion returned 0";
         if (Recording::HistorySources().length() != 0 || Recording::HistoryReencodes(1).length() != 0)
@@ -743,6 +743,7 @@ void RegisterCore()
                 return "Recording::HistorySource gave a recording that is not this plugin's";
             if (Recording::HistoryAchievement(id) != "" || Recording::HistoryPreview(id) != "" || Recording::HistorySlides(id).length() != 0)
                 return "Recording::HistoryAchievement, HistoryPreview or HistorySlides told of a recording that is not this plugin's";
+            if (Recording::HistoryDaily(id) != "") return "Recording::HistoryDaily told of a recording that is not this plugin's";
             if (Recording::HistoryRank(id) != 0) return "Recording::HistoryRank told of a recording that is not this plugin's";
             if (Recording::HistoryReencode(id, state, path, files, megabytes, error) || files != 0 || path != "")
                 return "Recording::HistoryReencode gave a re-encode that is not this plugin's";

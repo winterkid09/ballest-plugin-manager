@@ -38,6 +38,7 @@ struct Source {
     Achievement achievement = Achievement::Unknown;
     int rank = 0;                       // Clip::rank; also 0 for one recorded before it was kept
     std::string board;                  // Clip::board; also "" for one recorded before it was kept
+    std::string daily;                  // Clip::daily; also "" for one recorded before it was kept
     int64_t countdown = -1;             // Clip::countdown
     bool keep = false;                  // the player asked for its file (Keep)
     uint64_t frames = 0, dropped = 0;   // Clip::frames; 0 for one recorded before they were kept

@@ -105,6 +105,10 @@ struct Track {
     double goldTime = 0, silverTime = 0, bronzeTime = 0;   // the other medals' times (the goals group's ActiveMedalTimeMap, else its rows), 0 if unknown
     bool custom = false;
     std::string file;               // custom tracks: the map file the game loaded (its full path)
+    // Raced as the Daily challenge, which has a leaderboard of its own: that one's name on Steam, and the challenge's day
+    // ("2026-12-30", UTC). `daily` is set in every daily, `dailyBoard` only when the game told its name.
+    bool daily = false;
+    std::string dailyBoard, dailyDate;
 };
 const Track& CurrentTrack();
 
