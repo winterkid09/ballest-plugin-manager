@@ -131,7 +131,8 @@ std::wstring FramesFolder(uint64_t source);
 // --- maps ------------------------------------------------------------------------------------------------------------------
 // What a map goes by: its key without what can change about it (a workshop map's file name).
 std::string MapId(const std::string& key);
-// One run of each map that WithFiles has any of, the map played last first: its fastest, or without a personal best its
+// One run of each map that WithFiles has any of, and of each Daily challenge, which counts as a map of its own everywhere
+// here (Source::daily). The map played last first: its fastest, or without a personal best its
 // newest. `search`: only the maps whose name contains it, in any case.
 std::vector<uint64_t> Maps(const std::string& plugin, const std::string& search = "");
 // The runs WithFiles has on the map of `source`: the one Maps gives first, then the others, newest first.

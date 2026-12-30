@@ -821,6 +821,14 @@ void MapsAndRuns() {
     history::SetMap(named, "custom:77:");
     history::ReloadForTest();
     assert(history::MapKey(named) == "custom:77:" && history::MapBoard(second) == "Board A" && (history::RunsOfMap(best) == Ids{best, notBest, slow, old}));
+    // A Daily challenge is a map of its own, whatever map it is on, and so is the next day's.
+    const auto daily = [](double time, const char* day, const char* board) { return AddRun("Eclipsed", "custom:1:Eclipsed_A", time, Achievement::PersonalBest, board, false, day); };
+    const uint64_t slower = daily(25, "2026-12-29", ""), faster = daily(24, "2026-12-29", "Daily A"), next = daily(27, "2026-12-30", "Daily B");
+    assert((history::Maps(kPlugin, "eclipsed") == Ids{next, faster, second, best}) && (history::RunsOfMap(slower) == Ids{faster, slower}));
+    assert((history::RunsOfMap(best) == Ids{best, notBest, slow, old}) && (history::RunsOfMap(next) == Ids{next}));
+    assert(history::MapKey(next) == "custom:1:Eclipsed_A" && history::MapBoard(slower) == "Daily A" && history::MapBoard(next) == "Daily B" && history::MapBoard(best).empty());
+    AddRun("No map", "", 9, Achievement::PersonalBest, "", false, "2026-12-30");
+    assert(history::UnknownMaps(kPlugin).empty());
 }
 
 // A map's new personal best takes the re-encodes of its slower runs out of the queue, and their sources as the settings say.

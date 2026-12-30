@@ -17,7 +17,8 @@ Shown in the game as 0.40.7.5.
 - The title card of a run in the Daily challenge has a calendar icon before the map's name.
 - `Recording::HistoryDaily`: the day of the Daily challenge a recorded run was raced in.
 - `Recording::HistoryMaps` and `HistoryRuns`: the recordings by map, with a search. `MapRank` gives the player's place on a map's
-  leaderboard, and `PlayMap` starts the map.
+  leaderboard, and `PlayMap` starts the map. Each Daily challenge counts as a map of its
+  own.
 - `Recording::LockHistory` and `HistoryLocked`: a locked recording or re-encode is neither deleted nor cancelled. The icon
   `"lock"` for buttons.
 - A new personal best cancels the re-encodes of slower runs on the same map and leaderboard that a personal best had started. Those

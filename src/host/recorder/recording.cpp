@@ -437,7 +437,7 @@ void End(bool pb, double time = 0, const std::string& why = "") {     // why: th
                    pb ? (gActive.clip ? "Clip kept for saving" : "PB attempt kept for saving") : why.empty() ? "Attempt discarded: it ended without a finish" : why);
     if (pb) {
         const bool best = gUndecided > 0;       // (only a clip is kept without being a personal best)
-        if (best) mapspot::Raced(gActive.map);
+        if (best) mapspot::Raced(gActive.map, gActive.daily);
         gActive.target = Target(gActive, time > 0 ? time : gClock);
         gActive.achievement = best ? Achieved(time, gKeptMedals) : Achievement::None;
         const bool placed = gActive.achievement == Achievement::Top10 || gActive.achievement == Achievement::WorldRecord;

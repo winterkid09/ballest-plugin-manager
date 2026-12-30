@@ -1068,6 +1068,7 @@ bool Faster(const Source& a, const Source& b) {
     return Counts(a) && a.time != b.time ? a.time < b.time : a.id > b.id;
 }
 // Which map every run of `plugin` is on: MapId, or for a run without a map that of the only one known by its name, else the name.
+// A Daily challenge counts as a map of its own: its bests and leaderboard are not the map's.
 std::map<uint64_t, std::string> MapsLocked(const std::string& plugin) {
     std::map<std::string, std::set<std::string>> named;
     for (const Source& s : gSources)
@@ -1077,6 +1078,7 @@ std::map<uint64_t, std::string> MapsLocked(const std::string& plugin) {
         if (s.plugin != plugin) continue;
         const auto known = named.find(s.track);
         maps[s.id] = !s.map.empty() ? MapId(s.map) : known != named.end() && known->second.size() == 1 ? *known->second.begin() : "name:" + s.track;
+        if (!s.daily.empty()) maps[s.id] += "|daily:" + s.daily;
     }
     return maps;
 }
@@ -1135,14 +1137,14 @@ std::string OnMap(uint64_t source, Of of) {
 }
 }
 std::string MapKey(uint64_t source) { return OnMap(source, [](const Source& s) { return s.map; }); }
-std::string MapBoard(uint64_t source) { return OnMap(source, [](const Source& s) { return s.daily.empty() ? s.board : std::string(); }); }
+std::string MapBoard(uint64_t source) { return OnMap(source, [](const Source& s) { return s.board; }); }
 std::vector<Unknown> UnknownMaps(const std::string& plugin) {
     std::lock_guard lock(gLock);
     LoadLocked();
     const auto maps = MapsLocked(plugin);
     std::map<std::string, Unknown> found;
     for (const Source& s : gSources) {
-        if (s.plugin != plugin || maps.at(s.id).rfind("name:", 0) != 0 || !ShownLocked(s) || !Counts(s)) continue;
+        if (s.plugin != plugin || !s.daily.empty() || maps.at(s.id).rfind("name:", 0) != 0 || !ShownLocked(s) || !Counts(s)) continue;
         Unknown& u = found[s.track];
         if (!u.source || s.time < u.best) u = {s.track, s.time, s.id};
     }
@@ -1676,7 +1678,6 @@ void CancelSlower(uint64_t source) {
             const Source* s = SourceAt(j.source);
             if (!s || !Unended(j) || j.locked || j.asked || s->clip || s->plugin != best->plugin || maps.at(s->id) != maps.at(source)) continue;
             if (!Counts(*s) || s->time <= best->time || (!s->board.empty() && !best->board.empty() && s->board != best->board)) continue;
-            if (s->daily.empty() != best->daily.empty()) continue;          // (a Daily challenge has bests of its own)
             slower.push_back(j.id);
         }
         for (const uint64_t id : slower) {

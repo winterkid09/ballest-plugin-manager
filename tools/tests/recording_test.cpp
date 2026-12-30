@@ -129,7 +129,7 @@ std::string ActiveLeaderboardName() { return fixture::leaderboard ? "Map_Test" :
 }
 namespace recording::mapspot {
 void Frame() {}
-void Raced(const std::string&) {}
+void Raced(const std::string&, const std::string&) {}
 }
 namespace race {
 eng::Obj RaceUi() { return &fixture::ui; }

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <ctime>
 #include <map>
 #include <set>
 #include <vector>
@@ -28,10 +29,26 @@ struct Place {
     double askAt = 0;                       // game::Seconds()
     bool asking = false;
 };
-std::map<std::string, Place> gPlaces;       // by history::MapId
+std::map<std::string, Place> gPlaces;       // by PlaceId
 int gAsking = 0;
 constexpr int kAtOnce = 2;
 constexpr double kAskAgain = 300, kAskAfterFailure = 60, kAskAfterRun = 15;     // (the game needs a moment to send a new time)
+
+std::string PlaceId(const std::string& key, const std::string& daily) {
+    return history::MapId(key) + (daily.empty() ? "" : "|daily:" + daily);
+}
+std::string DailyOf(uint64_t source) {
+    history::Source found;
+    return history::Find(source, found) ? found.daily : "";
+}
+// Whether the Daily challenge of a day (UTC, "2026-12-30") may still be going on.
+bool Running(const std::string& daily) {
+    const std::time_t now = std::time(nullptr);
+    std::tm utc{};
+    char today[16] = "";
+    if (!gmtime_s(&utc, &now)) std::strftime(today, sizeof today, "%Y-%m-%d", &utc);
+    return !daily.empty() && daily >= today;
+}
 
 uint64_t WorkshopId(const std::string& key) {
     return key.rfind(kCustom, 0) == 0 ? std::strtoull(key.c_str() + kCustom.size(), nullptr, 10) : 0;
@@ -45,7 +62,7 @@ void Answer(const std::string& map, bool ok, int rank, int players) {
     if (ok) {
         place.rank = rank;
         place.players = players;
-    }
+    } else if (place.rank < 0) place.rank = 0;
 }
 void Ask(const std::string& map, const std::string& board) {
     gPlaces[map].asking = true;
@@ -112,8 +129,8 @@ void Frame() {
     TakeNames();
 }
 
-void Raced(const std::string& key) {
-    const auto place = gPlaces.find(history::MapId(key));
+void Raced(const std::string& key, const std::string& daily) {
+    const auto place = gPlaces.find(PlaceId(key, daily));
     if (place != gPlaces.end()) place->second.askAt = game::Seconds() + kAskAfterRun;
 }
 
@@ -121,25 +138,33 @@ int Rank(uint64_t source, int& players) {
     players = 0;
     const std::string key = history::MapKey(source);
     if (key.empty() || key.rfind(kLocal, 0) == 0) return 0;
-    const std::string map = history::MapId(key);
+    const std::string daily = DailyOf(source), map = PlaceId(key, daily);
     Place& place = gPlaces[map];
     if (!place.asking && gAsking < kAtOnce && game::Seconds() >= place.askAt) {
-        const uint64_t id = WorkshopId(key);
+        const uint64_t id = daily.empty() ? WorkshopId(key) : 0;
         const std::string board = id ? workshop::BoardName(id) : history::MapBoard(source);
         if (!board.empty()) Ask(map, board);
-        else if (!id) return 0;                         // one of the game's own, not entered since boards are kept
+        else if (!id) return 0;                         // a Daily the game didn't name, or one of its own maps, not entered since boards are kept
     }
     players = place.players;
     return place.rank;
 }
 
-bool CanPlay(uint64_t source) { return !history::MapKey(source).empty(); }
+bool CanPlay(uint64_t source) { return !history::MapKey(source).empty() && !Running(DailyOf(source)); }
 
 bool Play(uint64_t source, std::string& error) {
     error.clear();
     const std::string key = history::MapKey(source);
     if (key.empty()) {
         error = "It isn't known which map this is. Play it once more, and it is from then on.";
+        return false;
+    }
+    if (Running(DailyOf(source))) {
+        error = "Start today's Daily from the game's menu.";
+        return false;
+    }
+    if (race::OnTrack() && race::CurrentTrack().daily) {
+        error = "Leave the Daily first.";
         return false;
     }
     if (race::OnTrack() && !race::EditorTesting() && history::MapId(race::CurrentTrack().key) == history::MapId(key)) return true;
