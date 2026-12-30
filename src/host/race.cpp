@@ -213,6 +213,7 @@ namespace {
 // so the upload guard took it for a never-published map of the player's own and refused every finish after the
 // first). Members by name in the game's own types.
 struct GameIdentity {
+    std::string dailyStarts, dailyEnds; // the daily's StartsAt and EndsAt, for the log: "2026-12-30 17:00:00"
     std::string linkedLevel;            // the identity's LinkedLevelName
     long long ugcId = 0;                // its PublishedFileId
     bool inDaily = false;               // bInDailyChallenge
@@ -240,6 +241,18 @@ std::string DayOf(const uint8_t* value, const eng::Prop& prop) {
     if (ticks < 730000 * kTicksPerDay || ticks > 1100000 * kTicksPerDay) return "";
     return Day(std::chrono::sys_days{std::chrono::year{1} / 1 / 1} + std::chrono::days{ticks / kTicksPerDay});
 }
+// The same with its time of day, for the log; a text as the game has it.
+std::string MomentOf(const uint8_t* value, const eng::Prop& prop) {
+    if (eng::KindOf(prop) == "StrProperty") return eng::ReadFString(value);
+    const std::string day = DayOf(value, prop);
+    if (day.empty()) return "";
+    int64_t ticks = 0;
+    std::memcpy(&ticks, value, sizeof ticks);
+    const int seconds = static_cast<int>(ticks / 10000000 % 86400);
+    char text[16];
+    std::snprintf(text, sizeof text, " %02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    return day + text;
+}
 GameIdentity ReadGameIdentity(Obj instance) {
     GameIdentity g;
     if (!instance) return g;
@@ -258,7 +271,11 @@ GameIdentity ReadGameIdentity(Obj instance) {
             if (id) g.dailyId = std::atoll(eng::ReadFString(instance + p.offset + id.offset).c_str());
             if (const eng::Prop board = eng::FindProp(st, "LeaderboardName"); board && eng::KindOf(board) == "StrProperty")
                 g.dailyBoard = eng::ReadFString(instance + p.offset + board.offset);
-            if (const eng::Prop starts = eng::FindProp(st, "StartsAt")) g.dailyDate = DayOf(instance + p.offset + starts.offset, starts);
+            if (const eng::Prop starts = eng::FindProp(st, "StartsAt")) {
+                g.dailyDate = DayOf(instance + p.offset + starts.offset, starts);
+                g.dailyStarts = MomentOf(instance + p.offset + starts.offset, starts);
+            }
+            if (const eng::Prop ends = eng::FindProp(st, "EndsAt")) g.dailyEnds = MomentOf(instance + p.offset + ends.offset, ends);
         }
     // The leaderboard the race itself goes by: the daily's while in one, should the challenge not have named it.
     if (const eng::Prop p = eng::FindProp(cls, "CurrentLeaderboardIdentity"); g.inDaily && g.dailyBoard.empty() && p)
@@ -382,7 +399,8 @@ void ReadTrack() {
         if (const std::string now = t.key + "|" + g.dailyBoard + (t.daily ? "|1" : "|0"); g.inDaily && now != told) {
             told = now;
             hostlog::Info("race: the game is in the Daily challenge \"" + g.dailyLevel + "\" (workshop item " + std::to_string(g.dailyId) +
-                          ", " + (g.dailyDate.empty() ? "day unknown" : g.dailyDate) + ", leaderboard " +
+                          ", " + (g.dailyStarts.empty() ? "start unknown" : "from " + g.dailyStarts) +
+                          (g.dailyEnds.empty() ? ", end unknown" : " to " + g.dailyEnds) + ", leaderboard " +
                           (g.dailyBoard.empty() ? "not named" : g.dailyBoard) + "); " +
                           (t.daily ? "this map is it" : "this map isn't it: " + t.key));
         }
