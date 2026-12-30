@@ -1499,6 +1499,11 @@ bool RecordingCanPlayMap(unsigned id) {
     history::Source source;
     return OwnSource(id, source) && recording::mapspot::CanPlay(id);
 }
+bool RecordingDailyOn(unsigned id) {
+    plugins::GameWork work;
+    history::Source source;
+    return OwnSource(id, source) && recording::mapspot::DailyOn(id);
+}
 bool RecordingPlayMap(unsigned id, std::string& error) {
     plugins::GameWork work;
     history::Source source;
@@ -1752,6 +1757,7 @@ void RegisterRecording() {
     Global("array<uint>@ HistoryRuns(uint source)", asFUNCTION(RecordingHistoryRuns));
     Global("int MapRank(uint source, int &out players)", asFUNCTION(RecordingMapRank));
     Global("bool CanPlayMap(uint source)", asFUNCTION(RecordingCanPlayMap));
+    Global("bool DailyOn(uint source)", asFUNCTION(RecordingDailyOn));
     Global("bool PlayMap(uint source, string &out error)", asFUNCTION(RecordingPlayMap));
     Global("bool HistoryLocked(uint sourceOrReencode)", asFUNCTION(RecordingHistoryLocked));
     Global("bool LockHistory(uint sourceOrReencode, bool locked)", asFUNCTION(RecordingLockHistory));

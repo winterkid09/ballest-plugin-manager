@@ -16,6 +16,7 @@
 #include "json.hpp"
 #include "log.hpp"
 #include "net.hpp"
+#include "race.hpp"
 
 namespace tracks {
 namespace {
@@ -149,6 +150,94 @@ bool Open(uint64_t id) {
 
 }  // namespace
 
+bool OnMainMenu() {
+    Obj controller = game::PlayerController();
+    Obj world = controller ? eng::OuterOf(eng::OuterOf(controller)) : nullptr;
+    return world && eng::ObjName(world) == "Map_MainMenu";
+}
+
+namespace {
+
+// The Daily challenge, as the game's own Daily button starts it (read from BP_BallgameGameInstance and WBP_DailyChallenge):
+//   * the button calls RequestDailyChallengeEntry on the game instance, which asks the backend whether the Daily is still on
+//   * WBP_DailyChallenge, in the main menu, hears the answer (OnDailyChallengeEntryResolved), downloads the map and hands it to
+//     ContinueDailyChallengeFromDownloadedMap, which sets bInDailyChallenge and enters the map
+//   * DailyLaunchState goes 0 none, 1 authorizing, 2 downloading, 3 verifying, 4 on the way to the map, 5 in the Daily, and back to
+//     0 when any of it fails
+// So the whole of it is the game's own, and only the click is ours. Without that widget nothing would hear the answer: it has to be
+// up (it counts down to the Daily's end from when it is), which is why a map is left for the main menu first.
+enum class DailyStep { kNone, kMenu, kAsked };
+DailyStep gDaily = DailyStep::kNone;
+std::string gDailyDay;
+double gDailySince = 0, gDailyLook = 0, gDailyReady = 0;
+constexpr double kDailyMenuTimeout = 60, kDailyTimeout = 180, kDailySettle = 1.5;
+constexpr uint8_t kLaunchNone = 0, kLaunchTransition = 4, kCacheAvailable = 2, kCacheUnavailable = 3;
+
+bool CallInstance(Obj instance, const char* function) {
+    Obj fn = instance ? eng::FindFunction(eng::ClassOf(instance), function) : nullptr;
+    if (!fn) return false;
+    eng::Params p(fn);
+    return eng::Invoke(instance, p);
+}
+bool DailyButtonUp() {
+    Obj cls = eng::FindClass("WBP_DailyChallenge_C");
+    bool up = false;
+    if (cls) eng::ForEachObject([&](Obj o) {
+        uint64_t timer = 0;
+        if (eng::ClassOf(o) == cls && !eng::IsDefaultObject(o) && eng::IsLive(o) &&
+            eng::ReadBytes(o, "DailyCountdownTimerHandle", &timer, sizeof timer) && timer) up = true;
+        return !up;
+    });
+    return up;
+}
+void EndDaily(const std::string& state) {
+    gDaily = DailyStep::kNone;
+    gOpenState = state;
+    if (state != "open") hostlog::Warn("tracks: the Daily of " + gDailyDay + " wasn't started: " + state);
+}
+// Another map is opened instead: the game mustn't enter the Daily after it.
+void DropDaily() {
+    if (gDaily == DailyStep::kAsked) CallInstance(GameInstance(), "AbortDailyChallenge");
+    gDaily = DailyStep::kNone;
+}
+void DailyFrame() {
+    if (gDaily == DailyStep::kNone) return;
+    const double now = game::Seconds();
+    if (now >= gDailyLook - 1 && now < gDailyLook) return;
+    gDailyLook = now + 0.25;
+    Obj instance = GameInstance();
+    uint8_t launch = 0, cache = 0;
+    const bool read = instance && eng::ReadBytes(instance, "DailyLaunchState", &launch, 1) && eng::ReadBytes(instance, "DailyChallengeCacheStatus", &cache, 1);
+    if (gDaily == DailyStep::kAsked) {
+        if (read && launch >= kLaunchTransition) {
+            hostlog::Info("tracks: the game enters the Daily of " + gDailyDay);
+            EndDaily("open");
+        } else if (read && launch == kLaunchNone) {
+            EndDaily("error: the game didn't let you into the Daily. Try it from the game's menu.");
+        } else if (now - gDailySince > kDailyTimeout) {
+            DropDaily();
+            EndDaily("error: the Daily's map didn't finish downloading");
+        }
+        return;
+    }
+    if (now - gDailySince > kDailyMenuTimeout) return EndDaily("error: the game's Daily button isn't ready. Start it from the game's menu.");
+    // (the menu puts the launch state back to none a moment after it has loaded)
+    if (!read || !OnMainMenu() || launch != kLaunchNone || cache < kCacheAvailable || !DailyButtonUp()) {
+        gDailyReady = 0;
+        return;
+    }
+    if (cache >= kCacheUnavailable) return EndDaily("error: the game can't reach the Daily right now");
+    if (gDailyReady == 0) gDailyReady = now;
+    if (now - gDailyReady < kDailySettle) return;
+    if (race::LatestDaily().day != gDailyDay) return EndDaily("error: this Daily is over");
+    gDaily = DailyStep::kAsked;
+    gDailySince = now;
+    if (!CallInstance(instance, "RequestDailyChallengeEntry")) return EndDaily("error: the game has no Daily to start");
+    hostlog::Info("tracks: asked the game for the Daily of " + gDailyDay);
+}
+
+}  // namespace
+
 void LocalFrame();
 namespace {
 void TemporaryMapsFrame();
@@ -157,6 +246,7 @@ void TemporaryMapsFrame();
 void Frame() {
     LocalFrame();
     TemporaryMapsFrame();
+    DailyFrame();
     if (!gOpening) return;
     const uint32_t state = steam::ItemState(gOpening);
     if ((state & steam::kItemInstalled) && !(state & (steam::kItemDownloading | steam::kItemDownloadPending))) {
@@ -212,6 +302,7 @@ std::string Image(const std::string& level) {
 }
 
 bool Open(const std::string& level) {
+    DropDaily();
     Obj instance = GameInstance();
     Obj data = LevelData(level);
     Obj fn = instance ? eng::FindFunction(eng::ClassOf(instance), "TryEnterLevelByString") : nullptr;
@@ -299,7 +390,38 @@ std::string ResultImage(size_t index) {
 const std::vector<steam::Item>& Results() { return gResults; }
 int Total() { return gTotal; }
 
+bool OpenDaily(const std::string& day) {
+    Obj instance = GameInstance();
+    Obj enter = instance ? eng::FindFunction(eng::ClassOf(instance), "TryEnterLevelByString") : nullptr;
+    if (!enter || !eng::FindFunction(eng::ClassOf(instance), "RequestDailyChallengeEntry")) {
+        gOpenState = "error: the game has no Daily to start";
+        return false;
+    }
+    if (gDaily != DailyStep::kNone && gDailyDay == day) return true;
+    DropDaily();
+    gOpening = 0;
+    if (!OnMainMenu()) {
+        // As the game leaves a Daily that has ended: no level, and the main menu in its place.
+        eng::Params p(enter);
+        std::wstring keep;
+        eng::FString menu{};
+        MakeFString("Map_MainMenu", &keep, &menu);
+        p.Set("OverrideLevelName", menu);
+        if (!eng::Invoke(instance, p)) {
+            gOpenState = "error: the game didn't go to its main menu";
+            return false;
+        }
+    }
+    gDaily = DailyStep::kMenu;
+    gDailyDay = day;
+    gDailySince = game::Seconds();
+    gDailyLook = gDailyReady = 0;
+    gOpenState = "downloading";
+    return true;
+}
+
 bool OpenWorkshop(uint64_t id) {
+    DropDaily();
     if (!id) {
         gOpenState = "error: not a workshop id (a number)";
         return false;
@@ -831,6 +953,7 @@ static int InstallLocalMapTo(const std::wstring& source, const std::wstring& fil
 }
 
 bool OpenLocal(const std::string& name) {
+    DropDaily();
     const std::string path = LocalPath(name);
     if (path.empty()) return false;
     Obj data = LocalLevelData(path);
@@ -843,6 +966,7 @@ bool OpenLocal(const std::string& name) {
 // main menu is up again (LocalFrame), so its own playlists (the circuit's track tiles enter by index in the active
 // list) are never left pointing at these maps.
 bool OpenLocalList(const std::vector<std::string>& names, int index) {
+    DropDaily();
     if (index < 0 || index >= static_cast<int>(names.size())) {
         gOpenState = "error: no such map in the list";
         return false;

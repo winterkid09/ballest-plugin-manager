@@ -43,6 +43,11 @@ std::string PreviewImage(uint64_t id, uint64_t preview);
 
 // Opens a workshop track by id, downloading it first if needed; OpenState tells how it is going.
 bool OpenWorkshop(uint64_t id);
+// Starts the Daily challenge of a day (UTC, "2026-12-30") as the game's own Daily button does, so that the time counts for it. From a
+// map, the game goes to its main menu first. The caller sees to it that the player isn't in the track editor. OpenState is
+// "downloading" until the game enters the Daily's map.
+bool OpenDaily(const std::string& day);
+bool OnMainMenu();
 std::string OpenState();                                // "idle", "downloading", "opening", "open", "error: ..."
 // OpenState set to "error: <why>" by a caller that refused the request before it reached here (a plugin's file path).
 void RefuseOpen(const std::string& why);

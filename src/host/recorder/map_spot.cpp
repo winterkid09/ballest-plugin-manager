@@ -41,13 +41,18 @@ std::string DailyOf(uint64_t source) {
     history::Source found;
     return history::Find(source, found) ? found.daily : "";
 }
-// Whether the Daily challenge of a day (UTC, "2026-12-30") may still be going on.
+// Whether the Daily challenge of a day (UTC, "2026-12-30") is still going on: as the game says, or until the day is over when it
+// hasn't said yet.
 bool Running(const std::string& daily) {
+    if (daily.empty()) return false;
     const std::time_t now = std::time(nullptr);
+    const race::Daily latest = race::LatestDaily();
+    if (latest.day > daily) return false;
+    if (latest.day == daily && latest.ends) return now < latest.ends;
     std::tm utc{};
     char today[16] = "";
     if (!gmtime_s(&utc, &now)) std::strftime(today, sizeof today, "%Y-%m-%d", &utc);
-    return !daily.empty() && daily >= today;
+    return daily >= today;
 }
 
 uint64_t WorkshopId(const std::string& key) {
@@ -150,7 +155,8 @@ int Rank(uint64_t source, int& players) {
     return place.rank;
 }
 
-bool CanPlay(uint64_t source) { return !history::MapKey(source).empty() && !Running(DailyOf(source)); }
+bool CanPlay(uint64_t source) { return !history::MapKey(source).empty(); }
+bool DailyOn(uint64_t source) { return Running(DailyOf(source)); }
 
 bool Play(uint64_t source, std::string& error) {
     error.clear();
@@ -159,12 +165,18 @@ bool Play(uint64_t source, std::string& error) {
         error = "It isn't known which map this is. Play it once more, and it is from then on.";
         return false;
     }
-    if (Running(DailyOf(source))) {
-        error = "Start today's Daily from the game's menu.";
+    const std::string daily = DailyOf(source), problem = "error: ";
+    const bool running = Running(daily);
+    if (race::OnTrack() && race::CurrentTrack().daily) {
+        if (running && race::CurrentTrack().dailyDate == daily) return true;
+        error = "Leave the Daily first.";
         return false;
     }
-    if (race::OnTrack() && race::CurrentTrack().daily) {
-        error = "Leave the Daily first.";
+    if (running) {
+        if (race::EditorTesting()) error = "Leave the track editor first.";
+        else if (!race::OnTrack() && !tracks::OnMainMenu()) error = "Go to the game's main menu first.";
+        else if (tracks::OpenDaily(daily)) return true;
+        else error = "The Daily could not be started: " + tracks::OpenState().substr(problem.size());
         return false;
     }
     if (race::OnTrack() && !race::EditorTesting() && history::MapId(race::CurrentTrack().key) == history::MapId(key)) return true;
@@ -173,7 +185,7 @@ bool Play(uint64_t source, std::string& error) {
     else {
         const uint64_t id = WorkshopId(key);
         opened = id ? tracks::OpenWorkshop(id) : key.rfind(kLocal, 0) == 0 && tracks::OpenLocal(key.substr(kLocal.size()));
-        const std::string state = tracks::OpenState(), problem = "error: ";
+        const std::string state = tracks::OpenState();
         if (!opened && state.rfind(problem, 0) == 0) error = "The map could not be opened: " + state.substr(problem.size());
     }
     if (!opened && error.empty()) error = "The game could not open this map";

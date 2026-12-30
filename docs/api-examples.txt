@@ -494,11 +494,18 @@ int players = 0;
 const int rank = Recording::MapRank(sources[0], players);
 if (rank > 0) window.AddText("#" + rank + " of " + players);
 
+== Recording::DailyOn
+Whether a recording is of the Daily challenge that is still going on. False once it is over, and for a run outside a Daily.
+Requires a host newer than 0.40.7.
+--
+if (Recording::DailyOn(sources[0])) window.AddText("Today's Daily");
+
 == Recording::PlayMap Recording::CanPlayMap
 Starts the map a recording is of, as `Tracks::Open` and `Tracks::OpenWorkshop` do; `Tracks::OpenState` says how far it is.
 Nothing happens when the player is on that map. False, with why in `error`, when it can't be opened. `CanPlayMap` is false for a
-recording from before maps were kept, until the player has been on that map again, and for today's Daily challenge, which only
-the game's own menu starts; one that is over starts its map as usual. Requires a host newer than 0.40.7.
+recording from before maps were kept, until the player has been on that map again. A recording of the Daily challenge that is still
+going on starts that Daily, as the game's own button does, through the main menu; one of a Daily that is over starts its map as
+usual. Requires a host newer than 0.40.7.
 --
 string error;
 if (Recording::CanPlayMap(sources[0]) && !Recording::PlayMap(sources[0], error)) Log::Warn(error);

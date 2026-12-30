@@ -15,10 +15,11 @@ void Raced(const std::string& key, const std::string& daily);
 // stays while it is asked for again, every few minutes at most.
 int Rank(uint64_t source, int& players);
 // Starts the map of a run in the history, downloading it first if needed (tracks::OpenState). Nothing happens when it is
-// the one the player is on. CanPlay: whether it is known which map that is, and it isn't today's Daily challenge: that is only
-// started by the game itself. A Daily that is over starts its map as usual. Not out of a Daily: the game could still take the
-// run on the new map for one in the Daily.
+// the one the player is on. CanPlay: whether it is known which map that is. A run in the Daily challenge that is still going on
+// starts that Daily (tracks::OpenDaily), one in a Daily that is over its map as usual. Not out of a Daily: the game could still
+// take the run on the new map for one in the Daily. DailyOn: whether the run is of the Daily that is still going on.
 bool CanPlay(uint64_t source);
+bool DailyOn(uint64_t source);
 bool Play(uint64_t source, std::string& error);
 // Looks for the maps of the runs of `plugin` that have none (see history::UnknownMaps) among those the player has finished,
 // by their best times. Once each time the game runs; the rest is found when the player enters such a map (history::NoteMap).

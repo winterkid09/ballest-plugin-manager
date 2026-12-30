@@ -18,7 +18,7 @@ Shown in the game as 0.40.7.5.
 - `Recording::HistoryDaily`: the day of the Daily challenge a recorded run was raced in.
 - `Recording::HistoryMaps` and `HistoryRuns`: the recordings by map, with a search. `MapRank` gives the player's place on a map's
   leaderboard, and `PlayMap` starts the map. Each Daily challenge counts as a map of its
-  own.
+  own, and is started as the Daily until it is over (`DailyOn`).
 - `Recording::LockHistory` and `HistoryLocked`: a locked recording or re-encode is neither deleted nor cancelled. The icons
   `"lock"` and `"unlock"` for buttons.
 - `Window.StartBox` and `EndBox`: rounded boxes on a card. The line of `SetCardFrame` follows the card's rounded corners.

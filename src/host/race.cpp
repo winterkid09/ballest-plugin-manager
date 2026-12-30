@@ -276,6 +276,14 @@ GameIdentity ReadGameIdentity(Obj instance) {
                 g.dailyStarts = MomentOf(instance + p.offset + starts.offset, starts);
             }
             if (const eng::Prop ends = eng::FindProp(st, "EndsAt")) g.dailyEnds = MomentOf(instance + p.offset + ends.offset, ends);
+            // (its leaderboard's identity has them too: what the game's own countdown goes by)
+            if (const eng::Prop own = eng::FindProp(st, "LeaderboardIdentity"); own && (g.dailyDate.empty() || g.dailyEnds.empty()))
+                if (Obj identity = eng::StructOf(own)) {
+                    const uint8_t* at = instance + p.offset + own.offset;
+                    const eng::Prop from = eng::FindProp(identity, "DailyChallengeStartsAtUtc"), to = eng::FindProp(identity, "DailyChallengeEndsAtUtc");
+                    if (from && g.dailyDate.empty()) g.dailyDate = DayOf(at + from.offset, from);
+                    if (to && g.dailyEnds.empty()) g.dailyEnds = MomentOf(at + to.offset, to);
+                }
         }
     // The leaderboard the race itself goes by: the daily's while in one, should the challenge not have named it.
     if (const eng::Prop p = eng::FindProp(cls, "CurrentLeaderboardIdentity"); g.inDaily && g.dailyBoard.empty() && p)
@@ -1412,6 +1420,22 @@ int RunId() { return gRunId; }
 void NoteFinish() { gFinishedRunId = gLiveRunId; }
 bool Complete() { return gComplete; }
 const Track& CurrentTrack() { return gTrack; }
+
+Daily LatestDaily() {
+    Obj controller = game::PlayerController();
+    Obj statics = eng::FindCdo("GameplayStatics");
+    Obj instance = controller && statics ? eng::Call(statics, "GetGameInstance", controller).ReturnObj() : nullptr;
+    const GameIdentity g = ReadGameIdentity(instance);
+    Daily daily;
+    daily.day = g.dailyDate;
+    int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+    if (std::sscanf(g.dailyEnds.c_str(), "%4d-%2d-%2d%*1c%2d:%2d:%2d", &year, &month, &day, &hour, &minute, &second) >= 5) {
+        const std::chrono::year_month_day date{std::chrono::year{year}, std::chrono::month{static_cast<unsigned>(month)},
+                                               std::chrono::day{static_cast<unsigned>(day)}};
+        if (date.ok()) daily.ends = std::chrono::sys_days{date}.time_since_epoch().count() * 86400ll + hour * 3600 + minute * 60 + second;
+    }
+    return daily;
+}
 
 bool BounceAfter(int after, Bounce* out) {
     for (const Bounce& b : gBounces)

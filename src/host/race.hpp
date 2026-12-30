@@ -112,6 +112,14 @@ struct Track {
 };
 const Track& CurrentTrack();
 
+// The Daily challenge as the game last looked it up (its main menu does): the UTC day it started, "" before that, and when it ends
+// (seconds since 1970, 0 when the game doesn't say).
+struct Daily {
+    std::string day;
+    int64_t ends = 0;
+};
+Daily LatestDaily();
+
 bool SetPaused(bool paused);    // GameplayStatics.SetGamePaused
 bool Paused();
 // The game's pause menu is up, or the engine is paused. Not the same as Paused(): during a run that counts the menu leaves the
