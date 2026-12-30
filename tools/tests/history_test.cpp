@@ -557,6 +557,29 @@ void SingleFolder() {
     CloseHandle(inUse);
     history::ReloadForTest();
     assert(SourceOf(same).path.find(root + L"\\Ballest") == 0 && Exists(SourceOf(same).path) && !Exists(park));
+    // A map's folder made here opens in Explorer's Details view, and goes with its last video. One that is there stays as it is.
+    const std::wstring view = park + L"\\desktop.ini";
+    const auto has = [](const std::wstring& path, DWORD attributes) { return (GetFileAttributesW(path.c_str()) & attributes) == attributes; };
+    history::SetSingleFolder(kPlugin, false);
+    history::MoveFiles(kPlugin, root, false);
+    assert(SourceOf(done).path.find(park) == 0 && Read(view).find("FolderType=Generic") != std::string::npos);
+    // (Wine has no read-only folders)
+    SetFileAttributesW(other.c_str(), FILE_ATTRIBUTE_READONLY);
+    assert(has(view, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) && has(park, FILE_ATTRIBUTE_READONLY) == has(other, FILE_ATTRIBUTE_READONLY));
+    SetFileAttributesW(other.c_str(), FILE_ATTRIBUTE_NORMAL);
+    history::SetSingleFolder(kPlugin, true);
+    history::MoveFiles(kPlugin, root, true);
+    assert(SourceOf(done).path.find(root + L"\\Ballest") == 0 && !Exists(park));
+    std::filesystem::create_directories(park);
+    history::MakeFolderOf(park + L"\\a.mkv");
+    assert(!Exists(view));
+    // The player's own desktop.ini (an icon, say) keeps the folder.
+    Write(view, "[.ShellClassInfo]");
+    history::SetSingleFolder(kPlugin, false);
+    history::MoveFiles(kPlugin, root, false);
+    history::SetSingleFolder(kPlugin, true);
+    history::MoveFiles(kPlugin, root, true);
+    assert(Read(view) == "[.ShellClassInfo]");
     // An output folder named like the map is no map's folder.
     const std::wstring named = root + L"\\Named";
     std::filesystem::create_directories(named);

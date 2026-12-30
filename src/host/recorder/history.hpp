@@ -244,7 +244,9 @@ void ClosingNormally();                 // so an interrupted re-encode is not co
 std::wstring CleanName(const std::string& text);
 // The name of the folder in the recordings folder that everything recorded on the map `track` goes into.
 std::wstring FolderName(const std::string& track);
-void MakeFolderOf(const std::wstring& file);        // the folder `file` is in, when it is not there yet (not the ones above it)
+// Makes the folder `file` is in, when it is not there yet (not the ones above it). File Explorer opens a new one in its
+// Details view, sorted by name; one that is already there keeps the view it has.
+void MakeFolderOf(const std::wstring& file);
 
 std::string Utf8(const std::wstring& text);
 std::wstring Wide(const std::string& text);

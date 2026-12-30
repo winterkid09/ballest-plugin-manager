@@ -450,8 +450,54 @@ std::wstring FolderName(const std::string& track) {
     if (is(L"con") || is(L"prn") || is(L"aux") || is(L"nul") || numbered) name = L"_" + name;
     return name;
 }
+namespace {
+// What File Explorer itself writes into a folder optimized for "General items", shown as Details. In a folder of videos
+// it would choose large icons.
+constexpr char kDetailsView[] = "[ViewState]\r\nMode=4\r\nVid={137E7700-3573-11CF-AE69-08002B2E1262}\r\nFolderType=Generic\r\n";
+std::wstring ViewFile(const std::wstring& folder) { return folder + L"\\desktop.ini"; }
+void ShowDetailsIn(const std::wstring& folder) {
+    const HANDLE file = CreateFileW(ViewFile(folder).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    WriteFile(file, kDetailsView, sizeof kDetailsView - 1, &written, nullptr);
+    CloseHandle(file);
+    SetFileAttributesW(folder.c_str(), FILE_ATTRIBUTE_READONLY);     // (on a folder: that Explorer is to read its desktop.ini)
+}
+bool IsOurView(const std::wstring& path) {
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    char text[sizeof kDetailsView] = {};
+    DWORD read = 0;
+    const bool ours = ReadFile(file, text, sizeof text, &read, nullptr) && std::string_view(text, read) == kDetailsView;
+    CloseHandle(file);
+    return ours;
+}
+// Removes a map's folder when nothing is in it but the view it was made with.
+void RemoveIfEmpty(const std::wstring& folder) {
+    WIN32_FIND_DATAW found;
+    const HANDLE find = FindFirstFileW((folder + L"\\*").c_str(), &found);
+    if (find == INVALID_HANDLE_VALUE) return;
+    bool view = false, other = false;
+    do {
+        const std::wstring name = found.cFileName;
+        if (name == L"." || name == L"..") continue;
+        (_wcsicmp(name.c_str(), L"desktop.ini") == 0 ? view : other) = true;
+    } while (FindNextFileW(find, &found));
+    FindClose(find);
+    if (other || (view && !IsOurView(ViewFile(folder)))) return;
+    if (view) {
+        SetFileAttributesW(ViewFile(folder).c_str(), FILE_ATTRIBUTE_NORMAL);
+        DeleteFileW(ViewFile(folder).c_str());
+        SetFileAttributesW(folder.c_str(), FILE_ATTRIBUTE_NORMAL);   // (a read-only folder can't be removed)
+    }
+    RemoveDirectoryW(folder.c_str());
+}
+}
 void MakeFolderOf(const std::wstring& file) {
-    if (const size_t slash = file.find_last_of(L'\\'); slash != std::wstring::npos) CreateDirectoryW(file.substr(0, slash).c_str(), nullptr);
+    const size_t slash = file.find_last_of(L'\\');
+    if (slash == std::wstring::npos) return;
+    const std::wstring folder = file.substr(0, slash);
+    if (CreateDirectoryW(folder.c_str(), nullptr)) ShowDetailsIn(folder);
 }
 
 std::string Utf8(const std::wstring& text) {
@@ -606,7 +652,7 @@ void PlaceLocked(Source& s, const Layout& layout, Moves& moves) {
         *file = now;
         for (Job& j : gJobs)
             if (j.source == s.id && j.there == was) j.there = now;
-        if (layout.single) RemoveDirectoryW(FolderIn(was).c_str());     // (only when it is empty)
+        if (layout.single) RemoveIfEmpty(FolderIn(was));
     }
 }
 void PlaceAllLocked() {
@@ -661,7 +707,7 @@ void PlaceForgotten(const Layout& layout, Moves& moves) {
     for (const std::wstring& map : FilesLike(layout.folder + L"\\*", true)) {
         const unsigned before = moves.moved;
         place(layout.folder + L"\\" + map, map);
-        if (moves.moved != before) RemoveDirectoryW((layout.folder + L"\\" + map).c_str());       // (only when it is empty)
+        if (moves.moved != before) RemoveIfEmpty(layout.folder + L"\\" + map);
     }
 }
 }
